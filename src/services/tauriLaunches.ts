@@ -124,6 +124,7 @@ async function launch(
       profile: instance.profile,
       port: instance.port,
       autoPort: instance.autoPort,
+      safeMode: ctx.safeMode,
       env: instance.env,
       args: instance.args,
       // Rust re-aligns a stale on-disk binding with this one before spawn

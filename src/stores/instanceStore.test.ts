@@ -51,6 +51,21 @@ beforeEach(async () => {
 })
 
 describe('process panel controls', () => {
+  it('keeps safe mode and its temporary port out of the saved instance', async () => {
+    useInstanceStore.setState({ states: {} })
+    mocks.launch.mockResolvedValue({ pid: 200, port: 3085 })
+    mocks.stop.mockResolvedValue(undefined)
+    const store = useInstanceStore.getState()
+    await store.launch('test', { safeMode: true, autoOpenWebUi: false })
+    expect(mocks.launch.mock.calls[0][1]).toMatchObject({ safeMode: true })
+    expect(store.stateOf('test')).toMatchObject({ status: 'running', safeMode: true, activePort: 3085 })
+    expect(store.portsInUse().get(3085)).toBe(instance.name)
+    expect(await store.stop('test')).toBe(true)
+    await store.flushWrites()
+    expect(store.byId('test')).toEqual(instance)
+    expect(mocks.saveInstance).not.toHaveBeenCalled()
+  })
+
   it('restarts only after confirmed stop and deduplicates repeated restart clicks', async () => {
     let finishStop!: () => void
     mocks.stop.mockImplementation(() => new Promise<void>((resolve) => { finishStop = resolve }))

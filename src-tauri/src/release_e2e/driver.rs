@@ -161,7 +161,7 @@ pub(crate) async fn launch(
         &session.processes,
         &session.registry,
         &cancel,
-        &|_id: &str, _pid, _child| {},
+        &|_id: &str, _pid, _child, _safe_home| {},
         &session.root(),
         instance_id,
         version_name,
@@ -170,6 +170,7 @@ pub(crate) async fn launch(
         profile,
         port,
         auto_port,
+        false,
         env,
         args,
         None, // no API binding: the key injector is never consulted

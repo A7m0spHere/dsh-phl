@@ -30,6 +30,7 @@ export interface LaunchInstanceArgs {
   profile: string
   port: number
   autoPort: boolean
+  safeMode?: boolean
   env: Record<string, string>
   args: string[]
   /**
@@ -60,6 +61,7 @@ export async function launchInstance(args: LaunchInstanceArgs): Promise<LaunchRe
     profile: args.profile,
     port: args.port,
     autoPort: args.autoPort,
+    safeMode: args.safeMode,
     env: args.env,
     args: args.args,
     api: args.api ?? null,
@@ -73,6 +75,7 @@ export interface AdoptedProcess {
   pid: number
   port: number
   webUrl?: string | null
+  safeMode?: boolean
 }
 
 /** A previous session's process PHL declined to manage, with the reason.

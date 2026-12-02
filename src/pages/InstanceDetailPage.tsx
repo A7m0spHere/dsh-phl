@@ -315,6 +315,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
             <div className="flex items-center gap-2.5">
               <span className="truncate">{instance.name}</span>
               <StatusPill status={status} startedAt={state.startedAt} />
+              {state.safeMode && (running || busy) && <Badge tone="warn">安全模式</Badge>}
               {state.lastExit && (
                 <Tooltip
                   content={`进程异常退出（退出码 ${state.lastExit.code ?? '未知'}，运行 ${state.lastExit.ranFor}s）；日志在实例目录 logs/ 下，下次启动后消失`}
@@ -340,7 +341,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
       actions={
         <div className="flex items-center gap-2">
           {running && (
-              <Tooltip content={`localhost:${instance.port}`}>
+              <Tooltip content={`localhost:${state.activePort ?? instance.port}`}>
               <Button variant="secondary" onClick={actions.openWebUI}>
                 <ExternalLink size={13} />
                 打开 WebUI
@@ -369,7 +370,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
               </>
             ) : failed ? (
               <>
-                <RotateCcw size={13} /> 重试
+                <RotateCcw size={13} /> {state.safeMode ? '正常启动' : '重试'}
               </>
             ) : (
               <>
@@ -422,10 +423,18 @@ export function InstanceDetailPage({ id }: { id: string }) {
             transition={t(0.26)}
             className="overflow-hidden"
           >
-            <Notice tone="danger" title={state.error.title} className="mb-4">
+            <Notice tone="danger" title={state.safeMode ? `安全模式启动失败 · ${state.error.title}` : state.error.title} className="mb-4">
               <p>{state.error.detail}</p>
               {state.error.hint && <p className="mt-1 text-ink-faint">{state.error.hint}</p>}
-              <div className="mt-2.5 flex gap-2">
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {isDesktopFlag && !state.safeMode && instance.profile === 'web' &&
+                  version?.state.kind === 'installed' && runtime?.state.kind === 'installed' && (
+                  <Tooltip content="使用临时设置和工作目录，仅加载 DSH 随包组件">
+                    <Button size="sm" variant="secondary" onClick={() => void actions.startSafeMode()}>
+                      以安全模式启动
+                    </Button>
+                  </Tooltip>
+                )}
                 {(!version || version.state.kind !== 'installed') && (
                   <Button size="sm" variant="primary" onClick={() => navigate({ name: 'versions' })}>
                     {version ? `去安装 DSH ${version.name}` : '去「版本」页安装 DSH'}
@@ -444,6 +453,20 @@ export function InstanceDetailPage({ id }: { id: string }) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {running && state.safeMode && (
+        <Notice tone="warn" title="正在使用安全模式" className="mb-4">
+          本次使用 DSH 随包组件、临时设置与工作目录。停止后会清理临时目录，你可以修复原配置并重试普通启动。
+        </Notice>
+      )}
+      {running && !state.safeMode && state.lastWebuiError && (
+        <Notice tone="danger" title={state.lastWebuiError.headline} className="mb-4">
+          <p>{state.lastWebuiError.hint}</p>
+          <Button className="mt-2.5" size="sm" variant="secondary" onClick={() => void actions.startSafeMode()}>
+            停止并以安全模式启动
+          </Button>
+        </Notice>
+      )}
 
       {/* First visit: the sections rise in sequence. Every visit after that:
           `initial={false}` skips the entrance entirely, so returning to a page

@@ -24,6 +24,7 @@ import type { TrialOutcome, TrialPreview, TrialRequest } from '@/lib/desktopTria
 export interface LaunchContext {
   version: DshVersion | undefined
   runtime: Runtime | undefined
+  safeMode?: boolean
   /** Ports currently held by other running instances. */
   portsInUse: Map<number, string>
 }

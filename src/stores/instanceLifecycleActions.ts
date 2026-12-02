@@ -7,7 +7,7 @@ import { MIN_WEB_PORT } from '@/lib/ports'
 import { catalogState } from './storeRefs'
 import { useUIStore } from './uiStore'
 import { useSettingsStore } from './settingsStore'
-import type { InstanceGet, InstanceSet } from './instanceTypes'
+import type { InstanceGet, InstanceSet, LaunchOptions } from './instanceTypes'
 
 /** The resting state of every instance row. Shared with the CRUD store. */
 export const STOPPED: InstanceRuntimeState = { status: 'stopped' }
@@ -84,7 +84,7 @@ export function createLifecycleActions(
         },
       }))
       const instance = get().byId(instanceId)
-      if (instance && ranFor > 0) {
+      if (instance && !state.safeMode && ranFor > 0) {
         get().updateInstance(instanceId, {
           totalRuntime: instance.totalRuntime + ranFor,
           lastRunAt: new Date().toISOString(),
@@ -143,7 +143,7 @@ export function createLifecycleActions(
     })
   }
 
-  async function performLaunch(id: string, options?: { autoOpenWebUi?: boolean }) {
+  async function performLaunch(id: string, options?: LaunchOptions) {
     const instance = get().byId(id)
     if (!instance) return
     const current = get().stateOf(id).status
@@ -161,18 +161,21 @@ export function createLifecycleActions(
       instance.autoPort && instance.port < MIN_WEB_PORT
         ? { ...instance, port: get().suggestPort() }
         : instance
+    const safeMode = options?.safeMode === true
     const ctx = {
       version: catalog.versionById(instance.versionId),
       runtime: catalog.runtimeById(instance.runtimeId),
       portsInUse: get().portsInUse(),
+      ...(safeMode ? { safeMode } : {}),
     }
-    patch({ status: 'starting', progress: 0, phase: 'resolve-version' })
+    const launchState = safeMode ? { safeMode, activePort: launchTarget.port } : {}
+    patch({ ...launchState, status: 'starting', progress: 0, phase: 'resolve-version' })
 
     try {
       const outcome = await repository.launch(
         launchTarget,
         ctx,
-        (p) => patch({ status: 'starting', phase: p.phase, progress: p.progress }),
+        (p) => patch({ ...launchState, status: 'starting', phase: p.phase, progress: p.progress }),
         controller.signal,
       )
 
@@ -185,18 +188,19 @@ export function createLifecycleActions(
       }
 
       patch({
+        ...(safeMode ? { safeMode, activePort: outcome.port } : {}),
         status: 'running',
         progress: 1,
         pid: outcome.pid,
         startedAt: Date.now(),
         webUrl: outcome.webUrl,
       })
-      get().updateInstance(id, { lastRunAt: new Date().toISOString(), port: outcome.port })
+      if (!safeMode) get().updateInstance(id, { lastRunAt: new Date().toISOString(), port: outcome.port })
       const autoOpen = isDesktop && (options?.autoOpenWebUi ?? useSettingsStore.getState().autoOpenWebUi)
       if (autoOpen) void get().openWebUi(id)
       ui.toast({
         kind: 'success',
-        title: `${instance.name} 已就绪`,
+        title: `${instance.name} ${safeMode ? '安全模式已就绪' : '已就绪'}`,
         message: autoOpen ? 'WebUI 已在独立窗口打开' : `WebUI 运行在 localhost:${outcome.port}`,
         action: { label: '打开', run: () => void get().openWebUi(id) },
       })
@@ -211,8 +215,11 @@ export function createLifecycleActions(
           ui.toast({ kind: 'info', title: `${instance.name} 已确认退出` })
           return
         }
-        patch({ status: 'running', progress: 1, pid: err.pid, startedAt: Date.now() })
-        get().updateInstance(id, { port: err.port, lastRunAt: new Date().toISOString() })
+        patch({
+          ...(safeMode ? { safeMode, activePort: err.port } : {}),
+          status: 'running', progress: 1, pid: err.pid, startedAt: Date.now(),
+        })
+        if (!safeMode) get().updateInstance(id, { port: err.port, lastRunAt: new Date().toISOString() })
         ui.toast({
           kind: 'warn',
           title: `${instance.name} 未能确认退出，已保留为运行中`,
@@ -225,6 +232,7 @@ export function createLifecycleActions(
         ui.toast({ kind: 'info', title: `已取消启动 ${instance.name}` })
       } else if (err instanceof LaunchError) {
         patch({
+          ...(safeMode ? { safeMode } : {}),
           status: 'error',
           error: { title: err.title, detail: err.detail, hint: err.hint },
         })
@@ -274,7 +282,7 @@ export function createLifecycleActions(
     }
 
     const current = get().byId(id)
-    if (current) {
+    if (current && !state.safeMode) {
       // Saving run history takes the same instance lock as launch.
       await get().updateInstance(id, {
         totalRuntime: current.totalRuntime + ranFor,
@@ -290,7 +298,7 @@ export function createLifecycleActions(
     restarting: {},
     stoppingAll: false,
 
-    async launch(id: string, options?: { autoOpenWebUi?: boolean }) {
+    async launch(id: string, options?: LaunchOptions) {
       if (get().stoppingAll || get().restarting[id]) return
       const pending = pendingLaunches.get(id)
       if (pending) return pending
@@ -386,7 +394,7 @@ export function createLifecycleActions(
       const instance = get().byId(id)
       if (!instance) return { ok: false, reason: '实例不存在' }
       const state = get().states[id]
-      const url = state?.webUrl ?? `http://localhost:${instance.port}`
+      const url = state?.webUrl ?? `http://localhost:${state?.activePort ?? instance.port}`
       try {
         const port = Number(new URL(url).port)
         if (port > 0 && port < MIN_WEB_PORT) {

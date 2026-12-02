@@ -1,6 +1,9 @@
 //! Prepare a managed/external home under the launcher's instance lock.
 //! Restore recovery must precede directory creation or plugin/API writes.
 use super::import_launch_gate;
+use crate::api_config::ApiBinding;
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub(crate) async fn prepare(
@@ -44,4 +47,65 @@ pub(crate) async fn prepare(
     }
 
     Ok((dsh_home, workspace))
+}
+
+pub(super) async fn prepare_api(
+    root: &Path,
+    instance_dir: &Path,
+    instance_id: &str,
+    dsh_home: &Path,
+    api: Option<ApiBinding>,
+) -> Option<ApiBinding> {
+    // The latest UI binding takes priority over a pending manifest write.
+    // Existing settings.yaml stays authoritative so normal boot preserves local edits.
+    let mut manifest = crate::instances::read_manifest(instance_dir).await?;
+    if let Some(api) = api {
+        if manifest.api.as_ref() != Some(&api) {
+            let _ = crate::instances::set_instance_api(root, instance_id, &api).await;
+            manifest.api = Some(api);
+        }
+    }
+    if let Some(binding) = manifest.api.clone() {
+        if binding.inheritance != "none"
+            && binding.synced_hash.is_none()
+            && !dsh_home.join("settings.yaml").exists()
+        {
+            if let Some(applied) =
+                crate::api_config::apply_create_binding(root, instance_dir, instance_id, binding)
+                    .await
+            {
+                eprintln!("[phl] api config materialized into {instance_id} at launch");
+                manifest.api = Some(applied);
+            }
+        }
+    }
+    crate::api_config::note_launch_drift(root, instance_dir, &manifest).await;
+    manifest.api
+}
+
+pub(super) fn apply_instance_env(
+    command: &mut tokio::process::Command,
+    defaults: &[(String, String)],
+    instance: &HashMap<String, String>,
+    runtime: &str,
+) -> Result<(), String> {
+    for (key, value) in instance {
+        if key.eq_ignore_ascii_case("DSH_HOME") {
+            continue;
+        }
+        if runtime == "node-system" && key.eq_ignore_ascii_case("PATH") {
+            // Instance PATH takes precedence, with the verified Node as a fallback.
+            let fallback = defaults
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+                .map(|(_, value)| value.as_str())
+                .unwrap_or_default();
+            let merged =
+                super::process::merge_path_values(OsStr::new(value), OsStr::new(fallback))?;
+            command.env("PATH", merged);
+        } else {
+            command.env(key, value);
+        }
+    }
+    Ok(())
 }

@@ -130,7 +130,7 @@ export function LaunchDock() {
                       <span className="text-ink-faint/50">·</span>
                       {runtime?.name}
                       <span className="text-ink-faint/50">·</span>
-                      <Chip>:{target.port}</Chip>
+                      <Chip>:{state.activePort ?? target.port}</Chip>
                     </span>
                   )}
                 </motion.div>
@@ -140,7 +140,7 @@ export function LaunchDock() {
         </button>
 
         {running && (
-          <Tooltip content={`localhost:${target.port}`}>
+          <Tooltip content={`localhost:${state.activePort ?? target.port}`}>
             <Button variant="secondary" size="md" onClick={openWebUI}>
               <ExternalLink size={12} />
               打开 WebUI

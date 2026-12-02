@@ -4,7 +4,7 @@ import type { WebUiOpenResult } from '@/lib/desktop'
 export interface InstanceProcessControls {
   restarting: Record<string, true>
   stoppingAll: boolean
-  launch: (id: string, options?: { autoOpenWebUi?: boolean }) => Promise<void>
+  launch: (id: string, options?: LaunchOptions) => Promise<void>
   cancelLaunch: (id: string) => void
   stop: (id: string) => Promise<boolean>
   restart: (id: string) => Promise<boolean>
@@ -12,6 +12,11 @@ export interface InstanceProcessControls {
   stopAll: () => Promise<string[]>
   toggle: (id: string) => void
   openWebUi: (id: string) => Promise<WebUiOpenResult>
+}
+
+export interface LaunchOptions {
+  autoOpenWebUi?: boolean
+  safeMode?: boolean
 }
 
 /**

@@ -37,6 +37,9 @@ pub struct PersistedProcess {
     /// macOS birth token; legacy records fail closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_start_token: Option<String>,
+    /// The temporary directory name for a one-time safe launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safe_home: Option<String>,
 }
 
 /// Query failures are not evidence that a process exited. See `probe.rs` for
@@ -377,6 +380,7 @@ mod tests {
             started_at_ms: 1_700_000_000_000,
             exe_path: r"C:\PHL\runtimes\node-22\node.exe".into(),
             process_start_token: Some("test".into()),
+            safe_home: None,
         }
     }
 

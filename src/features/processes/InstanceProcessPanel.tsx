@@ -127,7 +127,7 @@ const ProcessRow = memo(function ProcessRow({ instance, state, sample, error, re
         </div>}
       </td>
       <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-ink-muted">
-        <div>{state.pid ?? '—'}</div><div className="mt-1">:{reading.sample?.port ?? instance.port}</div>
+        <div>{state.pid ?? '—'}</div><div className="mt-1">:{reading.sample?.port ?? state.activePort ?? instance.port}</div>
       </td>
       <td className="whitespace-nowrap px-3 py-3 tabular-nums text-ink-muted">{cpu}</td>
       <td className="whitespace-nowrap px-3 py-3 tabular-nums text-ink-muted">{reading.sample?.memoryBytes != null ? formatBytes(reading.sample.memoryBytes) : '—'}</td>

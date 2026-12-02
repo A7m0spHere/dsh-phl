@@ -183,7 +183,9 @@ export default function App() {
             : stopOnExit
               ? `有 ${running.length} 个实例正在运行，退出会一并停止它们的 DSH 进程。`
               : `有 ${running.length} 个实例正在运行。按当前设置，退出后它们的进程会被保留。`,
-          detail: running.length ? running.map((i) => `${i.name}  :${i.port}`).join('\n') : undefined,
+          detail: running.length
+            ? running.map((i) => `${i.name}  :${instances.states[i.id]?.activePort ?? i.port}`).join('\n')
+            : undefined,
           confirmLabel: '退出',
           tone: running.length && stopOnExit ? 'danger' : 'default',
         })

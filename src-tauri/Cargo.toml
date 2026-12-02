@@ -57,6 +57,7 @@ base64 = "0.22"
 semver = "1"
 dirs = "5"
 fs2 = "0.4"
+tempfile = "3"
 # Targeted process CPU/RSS sampling. Keep optional disk/network/user probes off.
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 # Session migration (P1-1): DSH persists session logs as `<session>.jsonl.zstd`

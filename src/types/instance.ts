@@ -55,6 +55,9 @@ export const LAUNCH_PHASE_LABEL: Record<LaunchPhase, string> = {
 /** Live state while an instance is starting, running or failing. */
 export interface InstanceRuntimeState {
   status: InstanceStatus
+  safeMode?: boolean
+  /** Only necessary when the process uses a port kept out of the instance config. */
+  activePort?: number
   phase?: LaunchPhase
   /** 0..1 across the whole launch sequence. */
   progress?: number

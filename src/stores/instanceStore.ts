@@ -221,6 +221,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     for (const a of report.adopted) {
       if (!get().byId(a.instanceId)) continue
       states[a.instanceId] = {
+        ...(a.safeMode ? { safeMode: true, activePort: a.port } : {}),
         status: 'running',
         progress: 1,
         pid: a.pid,
@@ -489,14 +490,14 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     for (const i of get().instances) {
       const s = get().stateOf(i.id)
       if (s.status === 'running' || s.status === 'starting' || s.status === 'stopping') {
-        map.set(i.port, i.name)
+        map.set(s.activePort ?? i.port, i.name)
       }
     }
     return map
   },
 
   suggestPort: () => {
-    const taken = new Set(get().instances.map((i) => i.port))
+    const taken = new Set([...get().instances.map((i) => i.port), ...get().portsInUse().keys()])
     // The user's configured start, not a constant: the advanced setting had
     // no consumer at all, so changing it was a silent lie (O-03).
     let port = useSettingsStore.getState().portStart || 3080
