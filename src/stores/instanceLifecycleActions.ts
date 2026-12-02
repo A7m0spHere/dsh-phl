@@ -273,14 +273,15 @@ export function createLifecycleActions(
       exitedDuringStop.delete(id)
     }
 
-    set((cur) => ({ states: { ...cur.states, [id]: STOPPED } }))
     const current = get().byId(id)
     if (current) {
-      get().updateInstance(id, {
+      // Saving run history takes the same instance lock as launch.
+      await get().updateInstance(id, {
         totalRuntime: current.totalRuntime + ranFor,
         lastRunAt: new Date().toISOString(),
       })
     }
+    set((cur) => ({ states: { ...cur.states, [id]: STOPPED } }))
     useUIStore.getState().toast({ kind: 'info', title: `${instance.name} 已停止` })
     return true
   }

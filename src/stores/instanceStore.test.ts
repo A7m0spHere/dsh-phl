@@ -68,6 +68,18 @@ describe('process panel controls', () => {
     expect(useInstanceStore.getState().restarting).toEqual({})
   })
 
+  it('waits for the stopped instance history to be saved before relaunching', async () => {
+    let finishSave!: () => void
+    mocks.stop.mockResolvedValue(undefined)
+    mocks.saveInstance.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve }))
+    mocks.launch.mockResolvedValue({ pid: 200, port: 3080, webUrl: 'http://localhost:3080/?token=new' })
+    const restarted = useInstanceStore.getState().restart('test')
+    await vi.waitFor(() => expect(mocks.saveInstance).toHaveBeenCalledTimes(1))
+    expect(mocks.launch).not.toHaveBeenCalled()
+    finishSave()
+    expect(await restarted).toBe(true)
+  })
+
   it('keeps a failed stop tracked and refuses to spawn a second process on restart', async () => {
     mocks.stop.mockRejectedValue(new Error('access denied'))
     mocks.launch.mockClear()
