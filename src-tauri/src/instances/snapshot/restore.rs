@@ -35,6 +35,29 @@ struct Journal {
     version: u32,
     instance_id: String,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bindings: Option<BindingChange>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Bindings {
+    version_id: String,
+    runtime_id: String,
+}
+
+impl From<&InstanceManifest> for Bindings {
+    fn from(manifest: &InstanceManifest) -> Self {
+        Self {
+            version_id: manifest.version_id.clone(),
+            runtime_id: manifest.runtime_id.clone(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct BindingChange {
+    previous: Bindings,
+    target: Bindings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,17 +157,28 @@ async fn read_journal(staging: &Path, id: &str) -> Result<Option<Journal>, Strin
         .await
         .map_err(|e| uncertain(staging, e))?;
     let journal: Journal = serde_json::from_slice(&raw).map_err(|e| uncertain(staging, e))?;
-    if journal.version != 1 || journal.instance_id != id {
+    if journal.instance_id != id
+        || !matches!(
+            (journal.version, &journal.bindings),
+            (1, None) | (2, Some(_))
+        )
+    {
         return Err(uncertain(staging, "事务记录版本或实例身份不匹配"));
     }
     Ok(Some(journal))
 }
 
-fn write_journal(dir: &Path, id: &str, phase: Phase) -> Result<(), String> {
+fn write_journal(
+    dir: &Path,
+    id: &str,
+    phase: Phase,
+    bindings: Option<BindingChange>,
+) -> Result<(), String> {
     let journal = Journal {
-        version: 1,
+        version: if bindings.is_some() { 2 } else { 1 },
         instance_id: id.into(),
         phase,
+        bindings,
     };
     let bytes = serde_json::to_vec(&journal).map_err(|e| e.to_string())?;
     crate::paths::write_durable(&dir.join(STAGING).join(JOURNAL), &bytes)
@@ -193,6 +227,9 @@ pub(super) async fn recover_locked(dir: &Path, manifest: &InstanceManifest) -> R
             // Promotion consumed staged_home. Never roll this current home
             // back: DSH may have written newer messages since promotion.
             (Phase::Ready, true, true, false) => {
+                if let Some(change) = journal.bindings {
+                    apply_bindings(dir, &manifest.id, change).await?;
+                }
                 remove_owned(&backup).await?;
                 remove_owned(&staging).await
             }
@@ -201,6 +238,21 @@ pub(super) async fn recover_locked(dir: &Path, manifest: &InstanceManifest) -> R
     } else {
         recover_legacy(dir, &current, &staging, &backup, has_current, has_backup).await
     }
+}
+
+async fn apply_bindings(dir: &Path, id: &str, change: BindingChange) -> Result<(), String> {
+    let mut manifest = load_manifest(dir, id).await?;
+    reject_external_write(&manifest, id, "恢复版本绑定")?;
+    let current = Bindings::from(&manifest);
+    if current == change.target {
+        return Ok(());
+    }
+    if current != change.previous {
+        return Err(uncertain(dir, "版本绑定已被其他操作修改"));
+    }
+    manifest.version_id = change.target.version_id;
+    manifest.runtime_id = change.target.runtime_id;
+    super::super::write_manifest(dir, &manifest).await
 }
 
 /// Older releases MOVED live conversations into staging. Return those before
@@ -267,6 +319,7 @@ pub(super) async fn run<F, H>(
     processes: &Processes,
     flag: &Arc<AtomicBool>,
     on_progress: &F,
+    restore_bindings: bool,
     hook: &H,
 ) -> Result<InstanceRecord, String>
 where
@@ -280,11 +333,40 @@ where
     reject_external_write(&manifest, &id, "还原快照并覆盖")?;
     let _lock = lock(&dir).await?;
     recover_locked(&dir, &manifest).await?;
+    let manifest = load_manifest(&dir, &id).await?;
     let snap_dir = snapshot_dir(&dir, snapshot_id)?;
     let raw = tokio::fs::read(snap_dir.join("snapshot.json"))
         .await
         .map_err(|e| format!("快照不可读取 {snapshot_id}：{e}"))?;
-    serde_json::from_slice::<SnapshotFile>(&raw).map_err(|e| format!("快照元数据解析失败：{e}"))?;
+    let snapshot = serde_json::from_slice::<SnapshotFile>(&raw)
+        .map_err(|e| format!("快照元数据解析失败：{e}"))?;
+    let bindings = if restore_bindings {
+        let bare_version = snapshot
+            .version_id
+            .strip_prefix("dsh-")
+            .unwrap_or(&snapshot.version_id);
+        let version = sanitize_segment(bare_version, "快照的 DSH 版本")?;
+        let runtime = sanitize_segment(&snapshot.runtime_id, "快照的 Node 运行时")?;
+        if !root
+            .join("versions")
+            .join(&version)
+            .join("lib")
+            .join("bin.js")
+            .is_file()
+        {
+            return Err(format!("请先安装快照引用的 DSH {version}"));
+        }
+        crate::launch::resolve_node(root, &runtime)?;
+        Some(BindingChange {
+            previous: Bindings::from(&manifest),
+            target: Bindings {
+                version_id: format!("dsh-{version}"),
+                runtime_id: runtime,
+            },
+        })
+    } else {
+        None
+    };
     let snap_home = snap_dir.join("dsh-home");
     let current = home_of(&dir, &manifest);
     if !plain_dir(&snap_home).await? || !plain_dir(&current).await? {
@@ -295,7 +377,7 @@ where
     tokio::fs::create_dir(&staging)
         .await
         .map_err(|e| uncertain(&dir, e))?;
-    write_journal(&dir, &id, Phase::Copying)?;
+    write_journal(&dir, &id, Phase::Copying, None)?;
     let dest_home = staging.join("dsh-home");
     let copying = async {
         let mut copied = copy_tree_with_progress(
@@ -367,7 +449,7 @@ where
         }
     };
     // Only this durable record authorizes the swap and backup retirement.
-    write_journal(&dir, &id, Phase::Ready)?;
+    write_journal(&dir, &id, Phase::Ready, bindings)?;
     hook(Point::Backup)?;
     let backup = dir.join(BACKUP);
     tokio::fs::rename(&current, &backup)

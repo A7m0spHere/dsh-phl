@@ -48,11 +48,14 @@ mod acceptance;
 /// The frontend answers with its own confirmation dialog instead of letting
 /// the window vanish under a user who has instances running.
 const CLOSE_REQUESTED: &str = "phl://close-requested";
+mod tray;
+static APP_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The window starts hidden so the user never sees an unpainted white frame.
 /// The frontend calls this once React has mounted and the theme is applied.
 #[tauri::command]
 fn app_ready(window: tauri::Window) {
+    APP_READY.store(true, std::sync::atomic::Ordering::Release);
     if let Some(main) = window.get_webview_window("main") {
         reveal(&main);
     }
@@ -261,7 +264,9 @@ macro_rules! phl_command_handler {
             plugins::health::plugin_health_check,
             plugins::health::plugin_health_repair,
             plugins::catalog::plugin_latest_version,
+            plugins::catalog::plugin_channels,
             plugins::cordis::set_plugin_enabled,
+            plugins::matrix::toggle_plugin_matrix,
             plugins::cordis::uninstall_plugin,
             instances::list_instances,
             instances::create_instance,
@@ -382,16 +387,32 @@ pub fn build_app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    configure(tauri::Builder::default())
+    let builder = tauri::Builder::default();
+    let builder = if std::env::var_os("PHL_ROOT").is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(main) = app.get_webview_window("main") {
+                reveal(&main);
+            }
+        }))
+    } else {
+        builder
+    };
+    configure(builder)
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(phl_command_handler![
             // Wry-bound: these take a `Window`/`AppHandle` of the concrete
             // runtime, so they cannot join the shared list.
             app_ready,
             exit_app,
+            tray::hide_to_tray,
+            tray::update_tray,
             launch::launch_instance,
             webui::open_or_focus_webui,
         ])
         .setup(|app| {
+            if let Err(error) = tray::install(app.handle()) {
+                eprintln!("[phl] 无法创建系统托盘: {error}");
+            }
             // Bind the process registry before any command can see it: the
             // records a previous run wrote are the input for boot adoption.
             {
@@ -445,6 +466,9 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(4));
+                if APP_READY.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
                 if let Some(window) = handle.get_webview_window("main") {
                     // Either never shown (frontend crash) or shown-but-parked:
                     // a minimized/off-screen window is just as unreachable.
@@ -465,10 +489,28 @@ pub fn run() {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = window.emit(CLOSE_REQUESTED, ());
+                    let _ = window.emit(CLOSE_REQUESTED, false);
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("PHL failed to start");
+        .build(tauri::generate_context!())
+        .expect("PHL failed to start")
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
+                if let Some(main) = app.get_webview_window("main") {
+                    api.prevent_exit();
+                    reveal(&main);
+                    let _ = main.emit(CLOSE_REQUESTED, true);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                if let Some(main) = app.get_webview_window("main") {
+                    reveal(&main);
+                }
+            }
+            _ => {}
+        });
 }

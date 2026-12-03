@@ -6,6 +6,31 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+pub(super) async fn recover_bindings_for_launch(
+    instance_dir: &Path,
+    version: &str,
+    runtime: &str,
+) -> Result<(), String> {
+    if !crate::instances::snapshot::has_pending_restore(instance_dir).await? {
+        return Ok(());
+    }
+    let mut manifest = crate::instances::read_manifest(instance_dir)
+        .await
+        .ok_or("实例清单不可读取，已保留中断的快照还原现场")?;
+    crate::instances::snapshot::recover_interrupted_restore(instance_dir, &manifest).await?;
+    manifest = crate::instances::read_manifest(instance_dir)
+        .await
+        .ok_or("恢复后无法读取实例清单")?;
+    let bound = manifest
+        .version_id
+        .strip_prefix("dsh-")
+        .unwrap_or(&manifest.version_id);
+    if bound != version || manifest.runtime_id != runtime {
+        return Err("已恢复中断的版本回滚。请重新打开 PHL 后再启动实例。".into());
+    }
+    Ok(())
+}
+
 pub(crate) async fn prepare(
     instance_dir: &Path,
     profile: &str,

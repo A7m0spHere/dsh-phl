@@ -255,12 +255,16 @@ class MockRepository implements PhlRepository {
     snapshotId: string,
     onProgress: (p: CopyProgress) => void,
     signal: AbortSignal,
+    restoreBindings = false,
   ): Promise<Instance> {
     // Mirrors the desktop path: the copy is the visible leg and is
     // cancellable; the mock "swap" is the returned record.
-    void snapshotId
     const size = 58_000_000
     await ramp(900, (p) => onProgress({ progress: p, bytesDone: Math.round(size * p), bytesTotal: size }), signal)
+    const snapshot = instance.snapshots.find((item) => item.id === snapshotId)
+    if (restoreBindings && snapshot) {
+      return { ...instance, versionId: snapshot.versionId, runtimeId: snapshot.runtimeId }
+    }
     return instance
   }
 
@@ -605,8 +609,9 @@ class MockRepository implements PhlRepository {
     instance: Instance,
     onProgress: (p: TransferProgress) => void,
     signal: AbortSignal,
+    requestedVersion?: string,
   ): Promise<{ version: string; registryId?: string; trust?: PluginTrust }> {
-    const release = plugin.releases[0]
+    const release = requestedVersion ? plugin.releases.find((item) => item.version === requestedVersion) : plugin.releases[0]
     const size = release?.size ?? 1_800_000
     const speed = rand(6_000_000, 11_000_000)
     const downloadMs = Math.max(1200, (size / speed) * 1000)
@@ -643,6 +648,19 @@ class MockRepository implements PhlRepository {
     // The mock simulates the desktop path's common case: an npm release
     // pinned to an exact version with a verified integrity.
     return { version: release?.version ?? '0.0.0', trust: 'verified' }
+  }
+
+  async listPluginChannels(plugin: Plugin): Promise<import('@/types').PluginChannelVersion[]> {
+    const selected = new Map<import('@/types').PluginChannelVersion['channel'], string>()
+    for (const release of plugin.releases) {
+      const channel = /-(alpha|dev|canary|nightly)/.test(release.version) ? 'alpha' : release.version.includes('-') ? 'beta' : 'stable'
+      if (!selected.has(channel)) selected.set(channel, release.version)
+    }
+    return [...selected].map(([channel, version]) => ({ channel, version, label: version }))
+  }
+
+  async togglePluginMatrix(_pluginId: string, _instanceIds: string[], _enabled: boolean): Promise<void> {
+    await sleep(120)
   }
 
   async setPluginEnabled(

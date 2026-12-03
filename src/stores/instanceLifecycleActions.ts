@@ -2,7 +2,7 @@ import { repository, Cancelled, KeptRunningError, LaunchError } from '@/services
 import { isDesktop, openDshWebUi, onInstanceExited, onWebuiPageError, revealPath, type WebUiOpenResult } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
 import { interpretBootFailure } from '@/lib/webuiBootFailure'
-import type { InstanceRuntimeState } from '@/types'
+import type { InstanceRuntimeState, LaunchPhase } from '@/types'
 import { MIN_WEB_PORT } from '@/lib/ports'
 import { catalogState } from './storeRefs'
 import { useUIStore } from './uiStore'
@@ -169,13 +169,17 @@ export function createLifecycleActions(
       ...(safeMode ? { safeMode } : {}),
     }
     const launchState = safeMode ? { safeMode, activePort: launchTarget.port } : {}
+    let lastPhase: LaunchPhase | undefined
     patch({ ...launchState, status: 'starting', progress: 0, phase: 'resolve-version' })
 
     try {
       const outcome = await repository.launch(
         launchTarget,
         ctx,
-        (p) => patch({ ...launchState, status: 'starting', phase: p.phase, progress: p.progress }),
+        (p) => {
+          lastPhase = p.phase
+          patch({ ...launchState, status: 'starting', phase: p.phase, progress: p.progress })
+        },
         controller.signal,
       )
 
@@ -234,7 +238,8 @@ export function createLifecycleActions(
         patch({
           ...(safeMode ? { safeMode } : {}),
           status: 'error',
-          error: { title: err.title, detail: err.detail, hint: err.hint },
+          phase: lastPhase,
+          error: { title: err.title, detail: err.detail, hint: err.hint, code: err.code },
         })
         ui.toast({
           kind: 'error',
@@ -243,7 +248,13 @@ export function createLifecycleActions(
           action: { label: '查看', run: () => ui.push({ name: 'instance', id }) },
         })
       } else {
-        patch({ status: 'error', error: { title: '未知错误', detail: parseThrownError(err).message } })
+        const parsed = parseThrownError(err)
+        patch({
+          ...(safeMode ? { safeMode } : {}),
+          status: 'error',
+          phase: lastPhase,
+          error: { title: '未知错误', detail: parsed.message, code: parsed.code ?? undefined },
+        })
       }
     } finally {
       launchControllers.delete(id)

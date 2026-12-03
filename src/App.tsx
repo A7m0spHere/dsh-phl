@@ -25,7 +25,8 @@ import { Router } from '@/components/layout/Router'
 import { QuickSwitcher } from '@/components/layout/QuickSwitcher'
 import { GuideOverlay } from '@/components/layout/GuideOverlay'
 import { SetupDialog } from '@/features/setup/SetupDialog'
-import { setupIsBusy, useSetupStore } from '@/features/setup/setupStore'
+import { useSetupStore } from '@/features/setup/setupStore'
+import { useDesktopWindowLifecycle } from '@/features/settings/useDesktopWindowLifecycle'
 
 export default function App() {
   const loadInstances = useInstanceStore((s) => s.load)
@@ -153,65 +154,7 @@ export default function App() {
   // with the address bar.
   useEffect(() => bindHistorySync(), [])
 
-  // Closing the window is the app's decision, not the OS's: Rust hands the
-  // request back so we can warn about instances that are still running.
-  useEffect(() => {
-    let unlisten: (() => void) | undefined
-    let disposed = false
-
-    void desktop
-      .onCloseRequested(async () => {
-        const ui = useUIStore.getState()
-        if (setupIsBusy(useSetupStore.getState().status)) {
-          ui.toast({ kind: 'info', title: '请先取消一键装好，等待当前操作结束后再退出' })
-          return
-        }
-        const instances = useInstanceStore.getState()
-        const stopOnExit = useSettingsStore.getState().closeStopsInstances
-        if (stopOnExit && Object.values(instances.states).some((s) => s.status === 'starting' || s.status === 'stopping')) {
-          ui.toast({ kind: 'info', title: '请先取消启动或等待启动、停止完成后再退出' })
-          return
-        }
-        const running = instances.instances.filter(
-          (i) => instances.states[i.id]?.status === 'running',
-        )
-
-        const ok = await ui.confirm({
-          title: '退出 PHL',
-          message: !running.length
-            ? '确定要退出 PHL 吗？'
-            : stopOnExit
-              ? `有 ${running.length} 个实例正在运行，退出会一并停止它们的 DSH 进程。`
-              : `有 ${running.length} 个实例正在运行。按当前设置，退出后它们的进程会被保留。`,
-          detail: running.length
-            ? running.map((i) => `${i.name}  :${instances.states[i.id]?.activePort ?? i.port}`).join('\n')
-            : undefined,
-          confirmLabel: '退出',
-          tone: running.length && stopOnExit ? 'danger' : 'default',
-        })
-
-        if (!ok) return
-
-        // The dialog above promises this; without it the setting was inert and
-        // exiting left orphaned node.exe processes holding their ports, so the
-        // next launch of the same instance failed to bind.
-        if (stopOnExit && running.length) {
-          const stopped = await Promise.all(running.map((i) => instances.stop(i.id)))
-          if (stopped.some((ok) => !ok)) return
-        }
-        await instances.flushWrites()
-        await desktop.exit()
-      })
-      .then((fn) => {
-        if (disposed) fn()
-        else unlisten = fn
-      })
-
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
-  }, [])
+  useDesktopWindowLifecycle()
 
   // A desktop app should not offer the browser's page context menu. Text
   // selection stays available inside fields and monospace values.

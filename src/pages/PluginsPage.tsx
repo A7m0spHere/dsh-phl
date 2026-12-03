@@ -9,6 +9,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import { Blocks, Search, Shuffle } from 'lucide-react'
 import { resolveUpdate } from '@/features/plugins/updateState'
+import { repairPluginHealth } from '@/features/plugins/repairHealth'
 import { cn } from '@/lib/cn'
 import { useMotion } from '@/lib/motion'
 import { sampleStratified } from '@/lib/sample'
@@ -27,6 +28,8 @@ import {
 import { useShallow } from 'zustand/react/shallow'
 import { latestRelease, type Plugin, type PluginEngineCompat } from '@/types'
 import type { PluginHealthReport } from '@/lib/desktop'
+import { parseThrownError } from '@/lib/errorCodes'
+import { isInstanceLiveForSnapshot } from '@/types/instance'
 import { repository } from '@/services'
 import { Button, Chip, Dropdown, EmptyState, Input } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
@@ -211,6 +214,7 @@ export function PluginsPage() {
    * results catch up a frame or two later.
    */
   const deferredQuery = useDeferredValue(query)
+  const states = useInstanceStore((s) => s.states)
 
   /**
    * The live catalog is 1800+ entries; rendering them all as cards freezes
@@ -315,10 +319,9 @@ export function PluginsPage() {
       if (!instance) return
       setHealthBusy(true)
       try {
-        setHealth(await repository.pluginHealthRepair(instance.id, actions))
-      } catch {
-        // The backend refuses anything but the two safe entry points; a
-        // failure leaves the current findings on screen untouched.
+        setHealth(await repairPluginHealth(instance.id, actions))
+      } catch (err) {
+        useUIStore.getState().toast({ kind: 'error', title: '插件修复失败', message: parseThrownError(err).message })
       } finally {
         setHealthBusy(false)
       }
@@ -500,7 +503,7 @@ export function PluginsPage() {
         installing={!!installState(detail.id)}
         setDetailId={setDetailId}
         setScope={setScope}
-        onInstall={(targetId) => void install(targetId, detail.id)}
+        onInstall={(targetId, requestedVersion) => void install(targetId, detail.id, requestedVersion)}
         onRequireInstance={requireInstance}
         onCreateInstance={() => push({ name: 'create' })}
       />
@@ -603,8 +606,9 @@ export function PluginsPage() {
           onGoUpdates={() => setTab('updates')}
           onGoRegistry={() => setTab('registry')}
           onRecheck={() => void recheckLatest(instance.id)}
-          health={health}
+          health={health?.instanceId === instance.id ? health : null}
           healthBusy={healthBusy}
+          healthLive={isInstanceLiveForSnapshot(states[instance.id]?.status ?? 'stopped')}
           onHealthCheck={() => void runHealthCheck()}
           onHealthRepair={(actions) => void runHealthRepair(actions)}
         />

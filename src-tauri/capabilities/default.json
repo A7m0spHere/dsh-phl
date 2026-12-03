@@ -21,6 +21,9 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "updater:default",
+    "autostart:allow-is-enabled",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
     "process:allow-restart"
   ]
 }

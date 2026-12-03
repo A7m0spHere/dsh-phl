@@ -59,6 +59,8 @@ pub struct PluginHealthReport {
     pub managed: bool,
     pub generated_at: String,
     pub findings: Vec<PluginHealthFinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_plugins: Option<Vec<crate::instances::InstalledPluginInfo>>,
 }
 
 /// The real package dirs in `node_modules` (top level plus one `@scope`
@@ -190,6 +192,55 @@ async fn check_declared(
 /// never writes (asserted by `diagnosis_does_not_touch_the_disk`).
 pub(crate) async fn collect_findings(profile: &Path) -> Vec<PluginHealthFinding> {
     let mut findings = Vec::new();
+    if let Err(error) = tokio::fs::read_dir(profile).await {
+        let evidence = if error.kind() == std::io::ErrorKind::NotFound {
+            "实例 profile 尚未初始化"
+        } else {
+            "实例 profile 目录无法读取"
+        };
+        return vec![PluginHealthFinding {
+            kind: "profile-unavailable".into(),
+            severity: "warning".into(),
+            plugin: "-".into(),
+            evidence: evidence.into(),
+            impact: "插件配置与安装状态未知".into(),
+            suggestion: "检查实例目录后重新体检".into(),
+            repairable: false,
+            action: None,
+        }];
+    }
+
+    let profile_patch = profile.join("cordis.patch.yml");
+    let home_patch = profile
+        .parent()
+        .filter(|parent| parent.ends_with("profiles"))
+        .and_then(Path::parent)
+        .map(|home| home.join("cordis.patch.yml"));
+    for (patch, layer) in std::iter::once((profile_patch, "实例 profile"))
+        .chain(home_patch.map(|path| (path, "DSH_HOME")))
+    {
+        let (kind, evidence) = match tokio::fs::read_to_string(&patch).await {
+            Ok(text) if serde_yaml::from_str::<serde_yaml::Value>(&text).is_err() => (
+                "profile-config-invalid",
+                format!("{layer} 的 cordis.patch.yml 含有无效 YAML"),
+            ),
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => (
+                "profile-config-unreadable",
+                format!("无法读取 {layer} 的 cordis.patch.yml"),
+            ),
+            _ => continue,
+        };
+        findings.push(PluginHealthFinding {
+            kind: kind.into(),
+            severity: "error".into(),
+            plugin: "-".into(),
+            evidence,
+            impact: "DSH 可能无法加载插件配置".into(),
+            suggestion: "检查本地启动日志，修复配置或还原可用的快照".into(),
+            repairable: false,
+            action: None,
+        });
+    }
 
     // 1. Install-transaction residue (安装事务残留). A journal the recovery
     //    entry cannot read gets its own finding WITHOUT a repair button —
@@ -329,6 +380,7 @@ pub async fn plugin_health_check(
         managed: manifest.management_mode != crate::instances::ManagementMode::External,
         generated_at: crate::versions::now_iso(),
         findings,
+        installed_plugins: None,
     })
 }
 
@@ -341,69 +393,56 @@ pub async fn plugin_health_repair(
     locks: State<'_, crate::resources::ResourceLocks>,
     tasks: State<'_, crate::resources::Tasks>,
     phl: State<'_, crate::paths::PhlState>,
+    processes: State<'_, crate::launch::Processes>,
     instance_id: String,
     actions: Vec<String>,
 ) -> Result<PluginHealthReport, String> {
     if actions.is_empty() {
         return Err("没有选择任何修复动作".into());
     }
-    // External-instance write gate + the manifest the action needs.
-    let profile =
-        crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修复插件环境于").await?;
+    let mut installed_plugins = None;
     for action in &actions {
-        match action.as_str() {
-            REPAIR_RECOVER_TRANSACTION => {
-                // The existing recovery entry: restores the backup, replays
-                // the registration state, and cleans the journal — with its
-                // own fail-closed semantics. Run under the shared lock.
-                let profile = profile.clone();
-                crate::resources::guarded(
-                    crate::resources::next_task_id("plugin-health-repair"),
-                    "plugin-health-repair",
-                    "恢复插件安装事务".to_string(),
-                    vec![crate::resources::Resource::Instance(instance_id.clone())],
-                    None,
-                    &locks,
-                    &tasks,
-                    move |_| async move { recover_profile_transaction(&profile).await },
-                )
-                .await?;
-            }
-            REPAIR_DISABLE_CONFLICTS => {
-                let profile = profile.clone();
-                crate::resources::guarded(
-                    crate::resources::next_task_id("plugin-health-repair"),
-                    "plugin-health-repair",
-                    "停用已知冲突插件".to_string(),
-                    vec![crate::resources::Resource::Instance(instance_id.clone())],
-                    None,
-                    &locks,
-                    &tasks,
-                    move |_| async move {
-                        super::conflicts::disable_all(&profile).await.map(|_| ())
-                    },
-                )
-                .await?;
-            }
+        let title = match action.as_str() {
+            REPAIR_RECOVER_TRANSACTION => "恢复插件安装事务",
+            REPAIR_DISABLE_CONFLICTS => "停用已知冲突插件",
             other => {
                 return Err(format!(
                     "未知的修复动作「{other}」——体检只提供有既有安全入口的两类修复，其余按建议人工处理"
                 ));
             }
-        }
+        };
+        let root = phl.root();
+        let id = &instance_id;
+        let processes = processes.inner();
+        installed_plugins = Some(
+            crate::resources::guarded(
+                crate::resources::next_task_id("plugin-health-repair"),
+                "plugin-health-repair",
+                title,
+                vec![crate::resources::Resource::Instance(instance_id.clone())],
+                None,
+                &locks,
+                &tasks,
+                move |_| async move {
+                    crate::instances::snapshot::ensure_not_running(processes, id)
+                        .map_err(|_| "实例正在运行，请先停止再修复插件".to_string())?;
+                    let profile =
+                        crate::instances::writable_profile_dir(&root, id, "修复插件环境于").await?;
+                    if action == REPAIR_RECOVER_TRANSACTION {
+                        recover_profile_transaction(&profile).await?;
+                    } else {
+                        super::conflicts::disable_all(&profile).await?;
+                    }
+                    Ok(crate::instances::scan_plugins(&profile).await)
+                },
+            )
+            .await?,
+        );
     }
     // Report the post-repair truth, not the pre-repair hopes.
-    let root = phl.root();
-    let dir = crate::instances::instance_dir(&root, &instance_id)?;
-    let manifest = crate::instances::manifest::load_manifest(&dir, &instance_id).await?;
-    let profile_after = crate::instances::profile_dir(&root, &instance_id).await?;
-    let findings = collect_findings(&profile_after).await;
-    Ok(PluginHealthReport {
-        instance_id,
-        managed: manifest.management_mode != crate::instances::ManagementMode::External,
-        generated_at: crate::versions::now_iso(),
-        findings,
-    })
+    let mut report = plugin_health_check(phl, instance_id).await?;
+    report.installed_plugins = installed_plugins;
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -466,6 +505,27 @@ mod tests {
 
     fn kinds(findings: &[PluginHealthFinding]) -> Vec<&str> {
         findings.iter().map(|f| f.kind.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn unavailable_or_malformed_profiles_do_not_report_a_clean_scan() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path();
+        let profile = home.join("profiles").join("web");
+        assert!(kinds(&collect_findings(&profile).await).contains(&"profile-unavailable"));
+
+        tokio::fs::create_dir_all(&profile).await.unwrap();
+        assert!(collect_findings(&profile).await.is_empty());
+        tokio::fs::write(home.join("cordis.patch.yml"), "plugins: [\n")
+            .await
+            .unwrap();
+        tokio::fs::create_dir(profile.join("cordis.patch.yml"))
+            .await
+            .unwrap();
+        let findings = collect_findings(&profile).await;
+        assert!(kinds(&findings).contains(&"profile-config-invalid"));
+        assert!(kinds(&findings).contains(&"profile-config-unreadable"));
+        assert!(findings.iter().all(|finding| !finding.repairable));
     }
 
     fn dir_listing(dir: &Path, out: &mut Vec<String>) {

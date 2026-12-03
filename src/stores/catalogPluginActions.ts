@@ -1,5 +1,6 @@
 import { Cancelled, repository } from '@/services'
-import type { InstalledPlugin } from '@/types'
+import { isInstanceLiveForSnapshot, type InstalledPlugin } from '@/types'
+import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
 import { instanceState } from './storeRefs'
@@ -81,20 +82,29 @@ export function createPluginActions(
   controllers: TransferControllers,
 ): PluginActions {
   return {
-    async installPlugin(instanceId, pluginId) {
+    async installPlugin(instanceId, pluginId, requestedVersion) {
       const instance = instanceState().byId(instanceId)
       const plugin = get().pluginById(pluginId)
       if (!instance || !plugin) return
       const key = pluginKey(instanceId, pluginId)
-      if (get().pluginTransfers[key]) return
+      if (get().pluginTransfers[key] || controllers.has(key)) return
 
       const controller = new AbortController()
       controllers.set(key, controller)
       const patch = (transfer: PluginTransferState) =>
         set((current) => ({ pluginTransfers: { ...current.pluginTransfers, [key]: transfer } }))
 
-      patch({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
       try {
+        const installed = instance.plugins.some((item) => item.pluginId === pluginId)
+        if (isDesktop && installed && instance.managementMode !== 'external') {
+          const store = instanceState()
+          if (isInstanceLiveForSnapshot(store.stateOf(instanceId).status)) {
+            useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再保存恢复点并更新插件' })
+            return
+          }
+          if (!(await store.createSnapshot(instanceId))) return
+        }
+        patch({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
         patch({ stage: 'preparing', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         const { version, registryId, trust, engineCompat } = await repository.installPlugin(
@@ -113,6 +123,7 @@ export function createPluginActions(
               bytesPerSec: progress.bytesPerSec ?? 0,
             }),
           controller.signal,
+          requestedVersion,
         )
         // The badge must match what Rust just committed to disk: `trust`
         // arrives on the outcome and is patched straight onto the row, so
@@ -155,7 +166,7 @@ export function createPluginActions(
             kind: 'error',
             title: `${plugin.name} 安装失败`,
             message: reason,
-            action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId) },
+            action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion) },
           })
         }
       } finally {

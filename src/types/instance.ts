@@ -1,5 +1,6 @@
 import type { InstalledPlugin } from './plugin'
 import type { ApiBinding, ApiInheritance } from './apiConfig'
+import type { PhlErrCode } from '@/lib/errorCodes'
 
 /**
  * The Instance is PHL's first-class citizen. Everything an environment needs
@@ -65,7 +66,7 @@ export interface InstanceRuntimeState {
   startedAt?: number
   /** Authenticated `dsh web` URL captured at launch; WebUI links prefer it. */
   webUrl?: string
-  error?: { title: string; detail: string; hint?: string }
+  error?: { title: string; detail: string; hint?: string; code?: PhlErrCode }
   /**
    * The process died with a non-zero code while we believed it was running.
    * The crash toast is transient; the fact is not — this stays on the card

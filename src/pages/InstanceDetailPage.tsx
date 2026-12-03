@@ -57,6 +57,8 @@ import { RecentOperations } from '@/features/operations/RecentOperations'
 import { DependencyRetryCard } from '@/features/operations/DependencyRetryCard'
 import { isLegacyRuntimeId } from '@/types/runtime'
 import { EnvironmentHealthCard } from '@/components/instance/EnvironmentHealthCard'
+import { InstanceRecovery } from '@/features/recovery/InstanceRecovery'
+import { confirmRestoreSnapshot } from '@/features/recovery/restoreSnapshot'
 
 /* ------------------------------------------------------------------ *
  * context panel — sibling instances, so switching stays one click away
@@ -125,7 +127,6 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const dismissError = useInstanceStore((s) => s.dismissError)
   const setFocus = useInstanceStore((s) => s.setFocus)
   const update = useInstanceStore((s) => s.updateInstance)
-  const restoreSnapshot = useInstanceStore((s) => s.restoreSnapshot)
   const deleteSnapshot = useInstanceStore((s) => s.deleteSnapshot)
   const snapshotTransfer = useInstanceStore((s) => s.snapshotTransfers[id])
   const snapshotOp = useInstanceStore((s) => s.snapshotOps[id])
@@ -197,7 +198,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
   }
 
   const saveEdit = async () => {
-    if (!instance || saving) return
+    if (!instance || saving || snapshotOp) return
     // The number input's min/max only style the spinner: a cleared field is
     // Number('') === 0 and the browser hands it through. The create wizard
     // gates this at its own port field; the edit form used to persist
@@ -211,6 +212,15 @@ export function InstanceDetailPage({ id }: { id: string }) {
       return
     }
     setSaving(true)
+    const bindingChanged = (resolveBoundVersion(versions, instance.versionId)?.id ?? instance.versionId) !== edit.versionId ||
+      instance.runtimeId !== edit.runtimeId
+    const canBackUpBinding = isDesktopFlag && instance.managementMode !== 'external' &&
+      resolveBoundVersion(versions, instance.versionId)?.state.kind === 'installed' &&
+      runtimes.some((item) => item.id === instance.runtimeId && item.state.kind === 'installed')
+    if (bindingChanged && canBackUpBinding && !(await useInstanceStore.getState().createSnapshot(instance.id))) {
+      setSaving(false)
+      return
+    }
     // Persisted-confirmed, not fire-and-forget: `updateInstance` is an
     // optimistic queue whose write lands asynchronously, and a failure used
     // to arrive after this toast had already claimed success (#5). Only the
@@ -228,7 +238,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
     toast({
       kind: 'success',
       title: '实例配置已更新',
-      message: '下次启动时生效。',
+      message: bindingChanged && canBackUpBinding ? '已保留更新前的恢复快照，下次启动时生效。' : '下次启动时生效。',
     })
   }
 
@@ -414,57 +424,14 @@ export function InstanceDetailPage({ id }: { id: string }) {
           </motion.div>
         )}
 
-        {failed && state.error && (
-          <motion.div
-            key="error"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={t(0.26)}
-            className="overflow-hidden"
-          >
-            <Notice tone="danger" title={state.safeMode ? `安全模式启动失败 · ${state.error.title}` : state.error.title} className="mb-4">
-              <p>{state.error.detail}</p>
-              {state.error.hint && <p className="mt-1 text-ink-faint">{state.error.hint}</p>}
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {isDesktopFlag && !state.safeMode && instance.profile === 'web' &&
-                  version?.state.kind === 'installed' && runtime?.state.kind === 'installed' && (
-                  <Tooltip content="使用临时设置和工作目录，仅加载 DSH 随包组件">
-                    <Button size="sm" variant="secondary" onClick={() => void actions.startSafeMode()}>
-                      以安全模式启动
-                    </Button>
-                  </Tooltip>
-                )}
-                {(!version || version.state.kind !== 'installed') && (
-                  <Button size="sm" variant="primary" onClick={() => navigate({ name: 'versions' })}>
-                    {version ? `去安装 DSH ${version.name}` : '去「版本」页安装 DSH'}
-                  </Button>
-                )}
-                {runtime && runtime.state.kind !== 'installed' && (
-                  <Button size="sm" variant="primary" onClick={() => navigate({ name: 'runtimes' })}>
-                    去安装 {runtime.name}
-                  </Button>
-                )}
-                <Button size="sm" variant="secondary" onClick={() => dismissError(instance.id)}>
-                  忽略
-                </Button>
-              </div>
-            </Notice>
-          </motion.div>
-        )}
       </AnimatePresence>
+
+      <InstanceRecovery key={instance.id} instance={instance} state={state} version={version} runtime={runtime}
+        onSafeStart={actions.startSafeMode} onDismiss={() => dismissError(instance.id)} />
 
       {running && state.safeMode && (
         <Notice tone="warn" title="正在使用安全模式" className="mb-4">
           本次使用 DSH 随包组件、临时设置与工作目录。停止后会清理临时目录，你可以修复原配置并重试普通启动。
-        </Notice>
-      )}
-      {running && !state.safeMode && state.lastWebuiError && (
-        <Notice tone="danger" title={state.lastWebuiError.headline} className="mb-4">
-          <p>{state.lastWebuiError.hint}</p>
-          <Button className="mt-2.5" size="sm" variant="secondary" onClick={() => void actions.startSafeMode()}>
-            停止并以安全模式启动
-          </Button>
         </Notice>
       )}
 
@@ -488,7 +455,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                   <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>
                     取消
                   </Button>
-                  <Button size="xs" variant="primary" disabled={saving} onClick={() => void saveEdit()}>
+                  <Button size="xs" variant="primary" disabled={saving || !!snapshotOp} onClick={() => void saveEdit()}>
                     {saving ? '保存中…' : '保存'}
                   </Button>
                 </>
@@ -1000,15 +967,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                             !!snapshotOp || running || busy ||
                             !!deletingSnapshots[`${instance.id}:${snap.id}`]
                           }
-                          onClick={async () => {
-                            const ok = await confirm({
-                              title: `回滚到「${snap.label}」`,
-                              message: '当前 dsh-home 里的插件与配置会被快照内容整体替换；会话与附件保留现网，不参与回滚。',
-                              detail: `快照记录：DSH ${snap.versionId} · ${snap.runtimeId} · ${snap.pluginCount} 个插件。回滚不改变实例当前引用的 DSH 版本与 Runtime。`,
-                              confirmLabel: '回滚',
-                            })
-                            if (ok) await restoreSnapshot(instance.id, snap.id)
-                          }}
+                          onClick={() => void confirmRestoreSnapshot(instance.id, snap)}
                         >
                           回滚
                         </Button>

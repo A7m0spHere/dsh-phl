@@ -178,6 +178,7 @@ pub async fn list_instances(
     registry: State<'_, crate::launch::Registry>,
     locks: State<'_, crate::resources::ResourceLocks>,
 ) -> Result<Vec<InstanceRecord>, String> {
+    crate::plugins::matrix::recover_pending(&state.root(), &processes, &registry, &locks).await?;
     snapshot::recover_pending_restores(&state.root(), &processes, &registry, &locks).await?;
     list_instances_inner(&state.root()).await
 }

@@ -107,7 +107,7 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
       snapshotControllers.get(id)?.abort()
     },
 
-    async restoreSnapshot(id: string, snapshotId: string) {
+    async restoreSnapshot(id: string, snapshotId: string, restoreBindings = false) {
       const instance = get().byId(id)
       if (!instance) return
       // One snapshot copy per instance at a time — the same guard create uses;
@@ -130,17 +130,26 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
       set((cur) => ({ snapshotOps: { ...cur.snapshotOps, [id]: 'restore' as const } }))
       patchTransfer(id, { progress: 0, bytesDone: 0, bytesTotal: 0 })
       try {
+        if (restoreBindings) await get().flushWrites()
         const fresh = await repository.restoreSnapshot(
           instance,
           snapshotId,
           (p) => patchTransfer(id, p),
           controller.signal,
+          restoreBindings,
         )
         // 还原换掉了整个 dsh-home：插件列表由磁盘反推，必须以还原后的为准。
-        get().updateInstance(id, { plugins: fresh.plugins })
+        set((state) => ({
+          instances: state.instances.map((item) => item.id === id ? {
+            ...item,
+            plugins: fresh.plugins,
+            ...(restoreBindings ? { versionId: fresh.versionId, runtimeId: fresh.runtimeId } : {}),
+          } : item),
+        }))
         useUIStore
           .getState()
-          .toast({ kind: 'success', title: '已还原快照', message: '插件与配置已回到快照时的状态。' })
+          .toast({ kind: 'success', title: '已还原快照', message: restoreBindings
+            ? '版本、Node、插件与配置已回到快照时的状态。' : '插件与配置已回到快照时的状态。' })
       } catch (err) {
         if (err instanceof Cancelled) {
           useUIStore.getState().toast({ kind: 'info', title: '已取消还原快照' })

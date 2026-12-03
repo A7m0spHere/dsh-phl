@@ -6,7 +6,7 @@ import { useMotion } from '@/lib/motion'
 import { useCatalogStore } from '@/stores'
 import type { PluginCatalogOrigin } from '@/services'
 import { PLUGIN_CATEGORY_LABELS, type Plugin, type PluginCategory } from '@/types'
-import { Button, Dropdown, EmptyState, Input, Notice, Skeleton, Tooltip } from '@/components/ui'
+import { Badge, Button, Dropdown, EmptyState, Input, Notice, Skeleton, Tooltip } from '@/components/ui'
 import { RegistryCard } from './RegistryCard'
 
 /** 把回退链里的 base URL 翻成人话；未知源退化为 hostname。 */
@@ -117,6 +117,16 @@ export function PluginRegistryView(p: PluginRegistryViewProps) {
         >
           你配置的下载源暂时不可用，本次目录由备用源提供，更新时效可能稍逊。
         </Notice>
+      )}
+      {!!p.pluginsOrigin?.sources?.length && (
+        <div aria-label="插件目录来源" className="mb-3 flex flex-wrap items-center gap-1.5">
+          {p.pluginsOrigin.sources.map((source) => (
+            <Badge key={source.name} tone={source.state === 'live' ? 'neutral' : 'warn'}>
+              {source.name} · {source.state === 'unavailable' ? '暂不可用' : source.state === 'cache'
+                ? '缓存 ' + source.count : source.count}
+            </Badge>
+          ))}
+        </div>
       )}
       {p.catalogLoading && p.catalogCount === 0 ? (
         <div className="space-y-2" aria-hidden>

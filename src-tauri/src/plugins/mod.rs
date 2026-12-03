@@ -23,6 +23,7 @@ pub(crate) mod deps;
 pub(crate) mod engines;
 pub(crate) mod health;
 pub(crate) mod install;
+pub(crate) mod matrix;
 pub(crate) mod resolve;
 pub(crate) mod security;
 
@@ -96,6 +97,8 @@ pub struct PluginMeta {
     pub stars: Option<u64>,
     pub added_at: Option<String>,
     pub releases: Vec<PluginReleaseMeta>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub catalogs: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -166,6 +169,7 @@ pub struct PluginCatalogWire {
     /// The registry's own `updated` stamp (YYYY-MM-DD), when present.
     pub updated: Option<String>,
     pub plugins: Vec<PluginMeta>,
+    pub sources: Vec<catalog::CatalogSourceStatus>,
 }
 
 pub(crate) fn source_kind(source: &PluginSourceWire) -> &'static str {

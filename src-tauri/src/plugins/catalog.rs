@@ -11,11 +11,22 @@ use super::{
 };
 use crate::paths::PhlState;
 
+mod sources;
+pub(crate) use sources::CatalogSourceStatus;
+mod channels;
+
+#[tauri::command]
+pub async fn plugin_channels(
+    source: PluginSourceWire,
+    registry_base: String,
+) -> Result<Vec<channels::ChannelVersion>, String> {
+    channels::load(source, &registry_base).await
+}
+
 /* ------------------------------ registry ------------------------------ */
 
 #[derive(Deserialize)]
 struct RegistryFile {
-    #[serde(default)]
     plugins: Vec<RegistryEntry>,
     /// The registry's own freshness stamp. Carried to the UI: a mirror that
     /// stopped syncing still serves a *parseable* file, so `updated` is the
@@ -124,6 +135,7 @@ fn map_registry_entry(entry: RegistryEntry) -> Option<PluginMeta> {
         stars: entry.stars,
         added_at: entry.added,
         releases: Vec::new(),
+        catalogs: vec!["awesome-dsh-plugin".into()],
     })
 }
 
@@ -183,7 +195,63 @@ pub async fn list_dsh_plugins(
     // frontend has no business knowing where PHL stores data.
     let cache_dir = phl.root().join("cache");
     let preferred = registry_base.trim().trim_end_matches('/').to_string();
-    let bases = candidate_bases(&preferred);
+    let (primary, alternatives) = tokio::join!(
+        fetch_primary(&preferred, &cache_dir),
+        sources::load(&cache_dir)
+    );
+    let (mut catalog, primary_status) = match primary {
+        Ok(catalog) => {
+            let status = CatalogSourceStatus::available(
+                "awesome-dsh-plugin",
+                catalog.from_cache,
+                catalog.plugins.len(),
+            );
+            (catalog, status)
+        }
+        Err(_)
+            if alternatives
+                .iter()
+                .any(|source| source.status.state != "unavailable") =>
+        {
+            (
+                PluginCatalogWire {
+                    served_from: String::new(),
+                    used_fallback: true,
+                    from_cache: false,
+                    updated: None,
+                    plugins: Vec::new(),
+                    sources: Vec::new(),
+                },
+                CatalogSourceStatus::unavailable("awesome-dsh-plugin"),
+            )
+        }
+        Err(error) => return Err(error),
+    };
+    catalog.sources.push(primary_status);
+    let mut datasets = vec![std::mem::take(&mut catalog.plugins)];
+    for source in alternatives {
+        datasets.push(source.plugins);
+        catalog.sources.push(source.status);
+    }
+    if catalog.served_from.is_empty() {
+        if let Some(source) = catalog
+            .sources
+            .iter()
+            .find(|source| source.state != "unavailable")
+        {
+            catalog.served_from = source.name.into();
+        }
+    }
+    catalog.from_cache = !catalog.sources.iter().any(|source| source.state == "live");
+    catalog.plugins = sources::merge(datasets);
+    Ok(catalog)
+}
+
+async fn fetch_primary(
+    preferred: &str,
+    cache_dir: &std::path::Path,
+) -> Result<PluginCatalogWire, String> {
+    let bases = candidate_bases(preferred);
 
     let mut last_err = String::from("没有可用的注册表源");
     for base in &bases {
@@ -195,15 +263,16 @@ pub async fn list_dsh_plugins(
                     // launch still has a real catalog to show.
                     {
                         let path = cache_dir.join("plugin-catalog.json");
-                        let _ = tokio::fs::create_dir_all(&cache_dir).await;
+                        let _ = tokio::fs::create_dir_all(cache_dir).await;
                         let _ = tokio::fs::write(&path, &text).await;
                     }
                     return Ok(PluginCatalogWire {
                         served_from: base.clone(),
-                        used_fallback: !preferred.is_empty() && base != &preferred,
+                        used_fallback: !preferred.is_empty() && base != preferred,
                         from_cache: false,
                         updated,
                         plugins: map_registry_file(file),
+                        sources: Vec::new(),
                     });
                 }
                 Err(e) => last_err = e,
@@ -225,6 +294,7 @@ pub async fn list_dsh_plugins(
                     from_cache: true,
                     updated,
                     plugins: map_registry_file(file),
+                    sources: Vec::new(),
                 });
             }
         }

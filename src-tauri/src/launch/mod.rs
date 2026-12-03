@@ -694,6 +694,9 @@ pub(crate) async fn run_launch(
     creds: &crate::credentials::Creds,
     on_progress: &Channel<LaunchEvent>,
 ) -> Result<LaunchOutcome, String> {
+    if crate::plugins::matrix::pending(root)? {
+        return Err("存在中断的插件批量操作。请重新打开 PHL 完成恢复后再启动。".into());
+    }
     // Every one of these is pasted into a path or an argv — same whitelist as
     // everywhere else front-end input lands in the filesystem.
     let instance_id = sanitize_version(instance_id)?;
@@ -715,6 +718,10 @@ pub(crate) async fn run_launch(
         return Err(format!(
             "PHL 目前仅支持 web 面启动（--port 只在 `dsh web` 上解析），实例 profile 是「{profile}」"
         ));
+    }
+
+    if !safe_mode {
+        home::recover_bindings_for_launch(&instance_dir, &version_name, &runtime_name).await?;
     }
 
     // A version extracted before dependency installs existed (or whose

@@ -1,0 +1,344 @@
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use super::{http_client, PluginMeta, PluginSourceWire, REGISTRY_TIMEOUT};
+
+const MAX_RESPONSE: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Serialize)]
+pub struct CatalogSourceStatus {
+    pub name: &'static str,
+    pub state: &'static str,
+    pub count: usize,
+}
+
+impl CatalogSourceStatus {
+    pub fn available(name: &'static str, cache: bool, count: usize) -> Self {
+        Self {
+            name,
+            state: if cache { "cache" } else { "live" },
+            count,
+        }
+    }
+
+    pub fn unavailable(name: &'static str) -> Self {
+        Self {
+            name,
+            state: "unavailable",
+            count: 0,
+        }
+    }
+}
+
+pub(super) struct Dataset {
+    pub status: CatalogSourceStatus,
+    pub plugins: Vec<PluginMeta>,
+}
+
+type Parse = fn(&Value) -> Option<Vec<PluginMeta>>;
+
+pub(super) async fn load(cache: &Path) -> [Dataset; 3] {
+    let (market, community, github) = tokio::join!(
+        load_source(cache, "dsh-market", &[
+            "https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json",
+            "https://dshmarket.com/index.json",
+        ], market_index),
+        load_source(cache, "dsh-plug.in", &["https://dsh-plug.in/api/plugins.json"], plug_in),
+        load_source(cache, "GitHub", &[
+            "https://api.github.com/search/repositories?q=topic%3Adsh-plugin+archived%3Afalse&sort=stars&per_page=100",
+        ], github_search),
+    );
+    [market, community, github]
+}
+
+async fn fetch(url: &str) -> Option<Vec<u8>> {
+    let mut response = http_client()
+        .get(url)
+        .timeout(REGISTRY_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_RESPONSE {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes)
+}
+
+async fn load_source(cache: &Path, name: &'static str, urls: &[&str], parse: Parse) -> Dataset {
+    let cache_path = cache.join(format!("plugin-index-{name}.json"));
+    for url in urls {
+        let Some(bytes) = fetch(url).await else {
+            continue;
+        };
+        if let Some(plugins) = parse_bytes(&bytes, parse) {
+            if tokio::fs::create_dir_all(cache).await.is_ok() {
+                let _ = crate::paths::write_durable(&cache_path, &bytes);
+            }
+            return Dataset {
+                status: CatalogSourceStatus::available(name, false, plugins.len()),
+                plugins,
+            };
+        }
+    }
+    if let Ok(bytes) = tokio::fs::read(cache_path).await {
+        if let Some(plugins) = parse_bytes(&bytes, parse) {
+            return Dataset {
+                status: CatalogSourceStatus::available(name, true, plugins.len()),
+                plugins,
+            };
+        }
+    }
+    Dataset {
+        status: CatalogSourceStatus::unavailable(name),
+        plugins: Vec::new(),
+    }
+}
+
+fn parse_bytes(bytes: &[u8], parse: Parse) -> Option<Vec<PluginMeta>> {
+    if bytes.len() > MAX_RESPONSE {
+        return None;
+    }
+    parse(&serde_json::from_slice(bytes).ok()?)
+}
+
+fn repo_slug(value: &str) -> Option<&str> {
+    let value = value
+        .strip_prefix("https://github.com/")
+        .unwrap_or(value)
+        .trim_end_matches('/');
+    let value = value.strip_suffix(".git").unwrap_or(value);
+    let (owner, repo) = value.split_once('/')?;
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    (valid(owner) && valid(repo)).then_some(value)
+}
+
+fn package_name(value: &str) -> Option<&str> {
+    super::super::resolve::sanitize_pkg_path(value).ok()?;
+    let valid = if let Some(scoped) = value.strip_prefix('@') {
+        scoped
+            .split_once('/')
+            .is_some_and(|(scope, name)| !scope.contains('@') && !name.contains(['/', '@']))
+    } else {
+        !value.contains(['/', '@'])
+    };
+    valid.then_some(value)
+}
+
+fn localized(value: &Value) -> &str {
+    value
+        .as_str()
+        .or_else(|| value["zh"].as_str())
+        .or_else(|| value["zh-CN"].as_str())
+        .or_else(|| value["en"].as_str())
+        .or_else(|| value["en-US"].as_str())
+        .unwrap_or_default()
+}
+
+fn make_plugin(
+    catalog: &'static str,
+    repo: Option<&str>,
+    npm: Option<&str>,
+    title: &str,
+    summary: &str,
+) -> Option<PluginMeta> {
+    let id = repo.or(npm)?.to_string();
+    let official = repo.is_some_and(|name| name.starts_with("deepseek-ai/"))
+        || npm.is_some_and(|name| name.starts_with("@deepseek-ai/"));
+    Some(PluginMeta {
+        name: if title.is_empty() {
+            id.rsplit('/').next().unwrap_or(&id).into()
+        } else {
+            title.into()
+        },
+        author: repo
+            .and_then(|name| name.split_once('/'))
+            .map(|(owner, _)| owner)
+            .unwrap_or(catalog)
+            .into(),
+        source: if let Some(pkg) = npm {
+            PluginSourceWire::Npm { pkg: pkg.into() }
+        } else {
+            PluginSourceWire::Github { repo: repo?.into() }
+        },
+        repo_url: repo.map(|repo| format!("https://github.com/{repo}")),
+        id,
+        summary: summary.into(),
+        summary_en: None,
+        screenshots: Vec::new(),
+        category: "dev".into(),
+        official,
+        downloads: 0,
+        stars: None,
+        added_at: None,
+        releases: Vec::new(),
+        catalogs: vec![catalog.into()],
+    })
+}
+
+fn market_index(value: &Value) -> Option<Vec<PluginMeta>> {
+    if value["format"].as_u64()? != 1 {
+        return None;
+    }
+    Some(
+        value["plugins"]
+            .as_array()?
+            .iter()
+            .filter_map(|entry| {
+                let repo = entry["repository"]["url"].as_str().and_then(repo_slug);
+                let has_npm_version = entry["versions"].as_array().is_some_and(|versions| {
+                    versions
+                        .iter()
+                        .any(|version| version["source"]["type"] == "npm")
+                });
+                let npm = has_npm_version
+                    .then(|| entry["name"].as_str().and_then(package_name))
+                    .flatten();
+                let mut plugin = make_plugin(
+                    "dsh-market",
+                    repo,
+                    npm,
+                    localized(&entry["title"]),
+                    localized(&entry["description"]),
+                )?;
+                if let Some(category) = entry["metadata"]["category"].as_str() {
+                    plugin.category = category.into();
+                }
+                Some(plugin)
+            })
+            .collect(),
+    )
+}
+
+fn plug_in(value: &Value) -> Option<Vec<PluginMeta>> {
+    Some(
+        value
+            .as_array()?
+            .iter()
+            .filter_map(|entry| {
+                let repo = entry["urls"]["repository"].as_str().and_then(repo_slug);
+                let npm = entry["id"].as_str().and_then(package_name);
+                let summary = entry["description"]
+                    .as_array()
+                    .and_then(|items| {
+                        items
+                            .iter()
+                            .find(|item| item["language"] == "zh-CN")
+                            .or_else(|| items.first())
+                    })
+                    .and_then(|item| item["content"].as_str())
+                    .unwrap_or_default();
+                make_plugin("dsh-plug.in", repo, npm, localized(&entry["name"]), summary)
+            })
+            .collect(),
+    )
+}
+
+fn github_search(value: &Value) -> Option<Vec<PluginMeta>> {
+    Some(
+        value["items"]
+            .as_array()?
+            .iter()
+            .filter_map(|entry| {
+                let mut plugin = make_plugin(
+                    "GitHub",
+                    entry["full_name"].as_str().and_then(repo_slug),
+                    None,
+                    localized(&entry["name"]),
+                    localized(&entry["description"]),
+                )?;
+                plugin.stars = entry["stargazers_count"].as_u64();
+                Some(plugin)
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn merge(datasets: Vec<Vec<PluginMeta>>) -> Vec<PluginMeta> {
+    let mut out: Vec<PluginMeta> = Vec::new();
+    let mut seen = HashMap::new();
+    for plugin in datasets.into_iter().flatten() {
+        let repo = plugin
+            .repo_url
+            .as_deref()
+            .and_then(repo_slug)
+            .map(|value| format!("repo:{}", value.to_ascii_lowercase()));
+        let npm = match &plugin.source {
+            PluginSourceWire::Npm { pkg } => Some(format!("npm:{}", pkg.to_ascii_lowercase())),
+            _ => None,
+        };
+        let id = format!("id:{}", plugin.id.to_ascii_lowercase());
+        let keys = [Some(id), repo, npm];
+        let existing = keys.iter().flatten().find_map(|key| seen.get(key).copied());
+        let index = if let Some(index) = existing {
+            let existing: &mut PluginMeta = &mut out[index];
+            for source in plugin.catalogs {
+                if !existing.catalogs.contains(&source) {
+                    existing.catalogs.push(source);
+                }
+            }
+            index
+        } else {
+            out.push(plugin);
+            out.len() - 1
+        };
+        for key in keys.into_iter().flatten() {
+            seen.entry(key).or_insert(index);
+        }
+    }
+    out.sort_by(|left, right| {
+        right
+            .downloads
+            .cmp(&left.downloads)
+            .then(left.id.cmp(&right.id))
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidates_from_different_catalog_formats_share_a_single_install_identity() {
+        let a = market_index(&serde_json::json!({"format":1,"plugins":[{
+            "name":"@team/demo", "title":"curated", "repository":{"url":"https://github.com/team/demo"},
+            "versions":[{"source":{"type":"npm"}}]
+        }]})).unwrap();
+        let b = plug_in(
+            &serde_json::json!([{"id":"@team/demo","name":{"zh-CN":"社区"},
+            "urls":{"repository":"https://github.com/Team/Demo.git"}}]),
+        )
+        .unwrap();
+        let c =
+            github_search(&serde_json::json!({"items":[{"full_name":"team/demo","name":"demo"}]}))
+                .unwrap();
+        let merged = merge(vec![a, b, c]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, "team/demo");
+        assert_eq!(merged[0].catalogs, ["dsh-market", "dsh-plug.in", "GitHub"]);
+        assert_eq!(
+            merged[0].source,
+            PluginSourceWire::Npm {
+                pkg: "@team/demo".into()
+            }
+        );
+        assert!(repo_slug("https://example.test/team/demo").is_none());
+        assert!(market_index(&serde_json::json!({"format":2,"plugins":[]})).is_none());
+    }
+}

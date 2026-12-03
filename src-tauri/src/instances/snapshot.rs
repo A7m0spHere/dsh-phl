@@ -329,6 +329,7 @@ pub async fn restore_instance_snapshot(
     transfer_id: String,
     id: String,
     snapshot_id: String,
+    restore_bindings: Option<bool>,
     on_progress: Channel<CloneProgress>,
 ) -> Result<InstanceRecord, String> {
     let flag = transfers.take(&transfer_id);
@@ -336,7 +337,11 @@ pub async fn restore_instance_snapshot(
         transfer_id.clone(),
         "snapshot-restore",
         format!("恢复快照 {snapshot_id} → {id}"),
-        vec![crate::resources::Resource::Instance(id.clone())],
+        vec![if restore_bindings == Some(true) {
+            crate::resources::Resource::DataRoot
+        } else {
+            crate::resources::Resource::Instance(id.clone())
+        }],
         Some(flag.clone()),
         &locks,
         &tasks,
@@ -354,6 +359,7 @@ pub async fn restore_instance_snapshot(
                 &snapshot_id,
                 &processes,
                 &flag,
+                restore_bindings.unwrap_or(false),
                 &|p: CloneProgress| {
                     task.set_progress(Some(p.progress));
                     let _ = on_progress.send(p);
@@ -388,6 +394,7 @@ pub(crate) async fn restore_snapshot_inner(
         snapshot_id,
         processes,
         &Arc::new(AtomicBool::new(false)),
+        false,
         &|_| {},
     )
     .await
@@ -399,11 +406,19 @@ pub(crate) async fn restore_snapshot_with<F: Fn(CloneProgress) + Send + Sync>(
     snapshot_id: &str,
     processes: &Processes,
     flag: &Arc<AtomicBool>,
+    restore_bindings: bool,
     on_progress: &F,
 ) -> Result<InstanceRecord, String> {
-    restore::run(root, id, snapshot_id, processes, flag, on_progress, &|_| {
-        Ok(())
-    })
+    restore::run(
+        root,
+        id,
+        snapshot_id,
+        processes,
+        flag,
+        on_progress,
+        restore_bindings,
+        &|_| Ok(()),
+    )
     .await
 }
 
@@ -603,9 +618,17 @@ mod tests {
         // first act is checking the flag, so the restore must abort before
         // the swap and leave the live home exactly as it was.
         let flag = Arc::new(AtomicBool::new(true));
-        let err = restore_snapshot_with(&root, id, "snap-1", &fake_processes(), &flag, &|_| {})
-            .await
-            .unwrap_err();
+        let err = restore_snapshot_with(
+            &root,
+            id,
+            "snap-1",
+            &fake_processes(),
+            &flag,
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
         assert!(err.contains("cancelled"), "{err}");
         assert!(dir.join("dsh-home").join("profiles").join("web").exists());
         assert!(!dir.join(".phl-restore").exists(), "staging cleaned up");

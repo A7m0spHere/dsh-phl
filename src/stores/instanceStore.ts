@@ -84,7 +84,7 @@ export interface InstanceState extends InstanceProcessControls {
   ensureExitListener: () => void
 
   createSnapshot: (id: string) => Promise<Snapshot | null>
-  restoreSnapshot: (id: string, snapshotId: string) => Promise<void>
+  restoreSnapshot: (id: string, snapshotId: string, restoreBindings?: boolean) => Promise<void>
   /** Abort the copy leg of the instance's in-flight create/restore. */
   cancelSnapshot: (id: string) => void
   deleteSnapshot: (id: string, snapshotId: string) => Promise<void>

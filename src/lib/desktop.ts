@@ -92,11 +92,13 @@ export const desktop = {
     return currentWindow().onResized(handler)
   },
 
-  async onCloseRequested(handler: () => void): Promise<Unlisten> {
+  async onCloseRequested(handler: (quit: boolean) => void): Promise<Unlisten> {
     if (!isDesktop) return () => {}
-    return currentWindow().listen('phl://close-requested', () => handler())
+    return currentWindow().listen<boolean>('phl://close-requested', ({ payload }) => handler(payload === true))
   },
 }
+
+export { hideToTray, loginStartupEnabled, onTrayRequest, setLoginStartup, updateTray } from './desktopTray'
 
 // §M2: the native folder picker moved to `desktopShell.ts` (with reveal/open).
 export { chooseDirectory } from './desktopShell'
@@ -150,6 +152,8 @@ export {
   pluginHealthCheck,
   pluginHealthRepair,
   pluginLatestVersion,
+  pluginChannels,
+  togglePluginMatrix,
   setPluginEnabled,
   uninstallPlugin,
 } from './desktopPlugins'
