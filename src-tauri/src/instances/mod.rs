@@ -81,6 +81,8 @@ pub struct InstanceRecord {
     pub import_failures: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin_matrix_recovery: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_recovery: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -191,8 +193,12 @@ pub(crate) async fn list_with_recovery(
 ) -> Result<Vec<InstanceRecord>, String> {
     let matrix_recovery =
         crate::plugins::matrix::recover_pending(root, processes, registry, locks).await;
-    snapshot::recover_pending_restores(root, processes, registry, locks).await?;
+    let mut snapshot_failures =
+        snapshot::recover_pending_restores(root, processes, registry, locks).await?;
     let mut instances = list_instances_inner(root).await?;
+    for instance in &mut instances {
+        instance.snapshot_recovery = snapshot_failures.remove(&instance.manifest.id);
+    }
     if let Err(error) = matrix_recovery {
         let affected = crate::plugins::matrix::affected_instances(root).await;
         for instance in &mut instances {
@@ -864,6 +870,7 @@ pub(crate) async fn build_record(dir: &Path, manifest: InstanceManifest) -> Inst
         readiness: readiness.wire().map(str::to_string),
         import_failures,
         plugin_matrix_recovery: None,
+        snapshot_recovery: None,
         manifest,
     }
 }

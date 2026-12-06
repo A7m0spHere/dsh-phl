@@ -58,7 +58,7 @@ import { DependencyRetryCard } from '@/features/operations/DependencyRetryCard'
 import { isLegacyRuntimeId } from '@/types/runtime'
 import { EnvironmentHealthCard } from '@/components/instance/EnvironmentHealthCard'
 import { InstanceRecovery } from '@/features/recovery/InstanceRecovery'
-import { PluginMatrixRecoveryNotice } from '@/features/recovery/PluginMatrixRecoveryNotice'
+import { RecoveryPendingNotices } from '@/features/recovery/RecoveryPendingNotices'
 import { catalogPluginForInstall } from '@/lib/pluginIdentity'
 import { confirmRestoreSnapshot } from '@/features/recovery/restoreSnapshot'
 
@@ -431,7 +431,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
       <InstanceRecovery key={instance.id} instance={instance} state={state} version={version} runtime={runtime}
         onSafeStart={actions.startSafeMode} onDismiss={() => dismissError(instance.id)} />
 
-      {instance.pluginMatrixRecovery && <PluginMatrixRecoveryNotice reason={instance.pluginMatrixRecovery} />}
+      <RecoveryPendingNotices instance={instance} />
 
       {running && state.safeMode && (
         <Notice tone="warn" title="正在使用安全模式" className="mb-4">

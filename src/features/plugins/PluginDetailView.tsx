@@ -70,6 +70,10 @@ export function PluginDetailView(props: PluginDetailProps) {
   const choice = channels?.find((item) => item.version === selection)
   const selectedLabel = choice?.label ?? (!canChooseChannel ? latestRelease(detail)?.version : undefined)
   const alreadyInstalled = !!installedVersion && (installedVersion === selectedLabel || !canChooseChannel)
+  const offerDefaultBranch = detail.source.kind === 'github' && !installedVersion &&
+    !choice && (channelError !== null || channels?.length === 0)
+  const requestedVersion = offerDefaultBranch ? 'HEAD' : choice?.version
+  const installLabel = offerDefaultBranch ? '安装默认分支（版本可能变化）' : ('安装 ' + (selectedLabel ?? '')).trim()
 
   return (
     <PageShell
@@ -224,9 +228,9 @@ export function PluginDetailView(props: PluginDetailProps) {
                     </div>
                   )}
                   <Button className="mt-2" variant="primary" block
-                    disabled={installing || alreadyInstalled || (canChooseChannel && !choice)}
-                    onClick={() => onRequireInstance((target) => onInstall(target.id, choice?.version))}>
-                    {installing ? '正在安装…' : alreadyInstalled ? '已安装此版本' : ('安装 ' + (selectedLabel ?? '')).trim()}
+                    disabled={installing || alreadyInstalled || (canChooseChannel && !requestedVersion)}
+                    onClick={() => onRequireInstance((target) => onInstall(target.id, requestedVersion))}>
+                    {installing ? '正在安装…' : alreadyInstalled ? '已安装此版本' : installLabel}
                   </Button>
                 </div>
               </>

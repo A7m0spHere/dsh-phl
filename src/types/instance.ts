@@ -169,6 +169,7 @@ export interface Instance {
    */
   importFailures?: string[]
   pluginMatrixRecovery?: string
+  snapshotRecovery?: string
   managementMode?: ManagementMode
   source?: InstanceSourceKind
   /** Absolute external DSH_HOME, present only when `managementMode` is external. */

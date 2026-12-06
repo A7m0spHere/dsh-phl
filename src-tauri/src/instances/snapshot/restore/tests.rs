@@ -187,10 +187,52 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
         current.version_id
     );
 
-    recover(&f.dir(), &current).await.unwrap();
-    let recovered = load_manifest(&f.dir(), ID).await.unwrap();
-    assert_eq!(recovered.version_id, "dsh-0.1.0");
-    assert_eq!(recovered.runtime_id, "node-22");
+    let mut sibling = manifest();
+    sibling.id = "healthy-sibling".into();
+    crate::instances::create_instance_inner(&f.root, sibling)
+        .await
+        .unwrap();
+    let mut changed = current.clone();
+    changed.version_id = "dsh-0.3.0".into();
+    crate::instances::manifest::write_manifest(&f.dir(), &changed)
+        .await
+        .unwrap();
+    let processes = Processes::default();
+    let registry = crate::launch::Registry::default();
+    let locks = crate::resources::ResourceLocks::default();
+    let listed = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
+        .await
+        .unwrap();
+    let affected = listed
+        .iter()
+        .find(|record| record.manifest.id == ID)
+        .unwrap();
+    assert!(affected
+        .snapshot_recovery
+        .as_deref()
+        .unwrap()
+        .contains("版本绑定已被其他操作修改"));
+    let healthy = listed
+        .iter()
+        .find(|record| record.manifest.id == "healthy-sibling")
+        .unwrap();
+    assert!(healthy.snapshot_recovery.is_none());
+    assert!(f.stage().join(JOURNAL).is_file() && f.backup().exists());
+
+    crate::instances::manifest::write_manifest(&f.dir(), &current)
+        .await
+        .unwrap();
+    let recovered = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
+        .await
+        .unwrap();
+    assert_eq!(recovered.len(), 2);
+    let record = recovered
+        .iter()
+        .find(|record| record.manifest.id == ID)
+        .unwrap();
+    assert!(record.snapshot_recovery.is_none());
+    assert_eq!(record.manifest.version_id, "dsh-0.1.0");
+    assert_eq!(record.manifest.runtime_id, "node-22");
     assert_eq!(
         std::fs::read(f.home().join("settings.yaml")).unwrap(),
         b"snapshot-config"
@@ -755,7 +797,7 @@ fn crash_worker() {
     let point = std::env::var("PHL_SNAPSHOT_CRASH_POINT").unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         if point == "recover" {
-            super::super::recover_pending_restores(
+            let failures = super::super::recover_pending_restores(
                 &root,
                 &Processes::default(),
                 &crate::launch::Registry::default(),
@@ -763,6 +805,7 @@ fn crash_worker() {
             )
             .await
             .unwrap();
+            assert!(failures.is_empty(), "{failures:?}");
         } else {
             run(
                 &root,

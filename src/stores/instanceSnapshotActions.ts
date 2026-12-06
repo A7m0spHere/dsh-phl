@@ -143,6 +143,7 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
           instances: state.instances.map((item) => item.id === id ? {
             ...item,
             plugins: fresh.plugins,
+            snapshotRecovery: undefined,
             ...(restoreBindings ? { versionId: fresh.versionId, runtimeId: fresh.runtimeId } : {}),
           } : item),
         }))

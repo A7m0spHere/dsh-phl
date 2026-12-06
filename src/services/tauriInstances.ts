@@ -112,6 +112,7 @@ function fromRecord(record: desktop.RemoteInstanceRecord): Instance {
       : null,
     importFailures: record.importFailures ?? [],
     pluginMatrixRecovery: record.pluginMatrixRecovery,
+    snapshotRecovery: record.snapshotRecovery,
     managementMode: record.managementMode ?? 'managed-copy',
     source: record.source ?? 'created',
     externalHome: record.externalHome ?? null,
