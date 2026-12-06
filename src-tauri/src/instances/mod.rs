@@ -79,6 +79,10 @@ pub struct InstanceRecord {
     /// record — empty for a healthy instance (R4-01).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub import_failures: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin_matrix_recovery: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_recovery: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -178,8 +182,36 @@ pub async fn list_instances(
     registry: State<'_, crate::launch::Registry>,
     locks: State<'_, crate::resources::ResourceLocks>,
 ) -> Result<Vec<InstanceRecord>, String> {
-    snapshot::recover_pending_restores(&state.root(), &processes, &registry, &locks).await?;
-    list_instances_inner(&state.root()).await
+    list_with_recovery(&state.root(), &processes, &registry, &locks).await
+}
+
+pub(crate) async fn list_with_recovery(
+    root: &Path,
+    processes: &Processes,
+    registry: &crate::launch::Registry,
+    locks: &crate::resources::ResourceLocks,
+) -> Result<Vec<InstanceRecord>, String> {
+    let matrix_recovery =
+        crate::plugins::matrix::recover_pending(root, processes, registry, locks).await;
+    let mut snapshot_failures =
+        snapshot::recover_pending_restores(root, processes, registry, locks).await?;
+    let mut instances = list_instances_inner(root).await?;
+    for instance in &mut instances {
+        instance.snapshot_recovery = snapshot_failures.remove(&instance.manifest.id);
+    }
+    if let Err(error) = matrix_recovery {
+        let affected = crate::plugins::matrix::affected_instances(root).await;
+        for instance in &mut instances {
+            if affected
+                .as_ref()
+                .is_ok_and(|ids| !ids.contains(&instance.manifest.id))
+            {
+                continue;
+            }
+            instance.plugin_matrix_recovery = Some(error.clone());
+        }
+    }
+    Ok(instances)
 }
 
 /// The plain listing, shared with `run_diagnostics`, which walks instances
@@ -837,6 +869,8 @@ pub(crate) async fn build_record(dir: &Path, manifest: InstanceManifest) -> Inst
         snapshots: scan_snapshots(dir).await,
         readiness: readiness.wire().map(str::to_string),
         import_failures,
+        plugin_matrix_recovery: None,
+        snapshot_recovery: None,
         manifest,
     }
 }
@@ -937,6 +971,15 @@ async fn collect_packages(
             .await;
             continue;
         }
+        // Use the full scoped name; a bare leaf could alias an unrelated package.
+        let name = if allow_scopes {
+            name
+        } else {
+            format!(
+                "{}/{name}",
+                dir.file_name().unwrap_or_default().to_string_lossy()
+            )
+        };
         if let Ok(raw) = tokio::fs::read_to_string(path.join("phl-plugin.json")).await {
             let Ok(marker) = serde_json::from_str::<PluginMarker>(&raw) else {
                 continue;
@@ -950,9 +993,14 @@ async fn collect_packages(
             if plugin_id.is_empty() {
                 continue;
             }
+            let registry_id = if marker.registry_id.is_empty() {
+                name
+            } else {
+                marker.registry_id
+            };
             out.push(InstalledPluginInfo {
-                enabled: !disabled.contains(&marker.registry_id),
-                registry_id: marker.registry_id,
+                enabled: !disabled.contains(&registry_id),
+                registry_id,
                 plugin_id,
                 version: marker.version,
                 trust: if marker.trust.is_empty() {
@@ -966,15 +1014,6 @@ async fn collect_packages(
             });
             continue;
         }
-        // Use the full scoped name; a bare leaf could alias an unrelated package.
-        let name = if allow_scopes {
-            name
-        } else {
-            format!(
-                "{}/{name}",
-                dir.file_name().unwrap_or_default().to_string_lossy()
-            )
-        };
         if let Some(&disabled_here) = declared.get(&name) {
             let manifest = package_json_manifest(&path).await;
             let version = manifest.as_ref().map(manifest_version).unwrap_or_default();
@@ -1692,7 +1731,7 @@ mod tests {
         std::fs::create_dir_all(modules.join("solo")).unwrap();
         std::fs::write(
             modules.join("solo").join("phl-plugin.json"),
-            r#"{"pluginId":"who/solo","version":"0.3.1","registryId":"solo"}"#,
+            r#"{"pluginId":"who/solo","version":"0.3.1"}"#,
         )
         .unwrap();
         std::fs::create_dir_all(modules.join(".phl-tmp-junk")).unwrap();
@@ -1725,6 +1764,10 @@ mod tests {
         assert_eq!(widget.registry_id, "@acme/widget");
 
         let solo = plugins.iter().find(|p| p.plugin_id == "who/solo").unwrap();
+        assert_eq!(
+            solo.registry_id, "solo",
+            "use the package path for legacy markers"
+        );
         assert!(
             !solo.enabled,
             "cordis.patch.yml is the enabled-state source"

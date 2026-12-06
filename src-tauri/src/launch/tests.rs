@@ -58,6 +58,7 @@ fn uncertain_or_live_registration_blocks_a_second_launch() {
             started_at_ms: 1000,
             exe_path: "node.exe".into(),
             process_start_token: Some("live-start".into()),
+            safe_home: None,
         };
         registry.remember(rec.clone());
         // Covers a durable record that boot could not adopt into memory.
@@ -108,6 +109,7 @@ fn reused_registration_is_forgotten_without_touching_the_other_process() {
         started_at_ms: 1000,
         exe_path: "node.exe".into(),
         process_start_token: Some("old-start".into()),
+        safe_home: None,
     });
     ensure_launch_available(&processes, &registry, "inst", |_| registry::Probe {
         state: ProcessState::Alive,
@@ -164,6 +166,7 @@ async fn termination_faults_keep_rows_until_exit_is_observed() {
                 started_at_ms: 0,
                 exe_path: "x".into(),
                 process_start_token: None,
+                safe_home: None,
             });
             let kill = if kill_ok {
                 Ok(())
@@ -226,6 +229,7 @@ async fn kept_child_exit_clears_rows_and_delivers_one_notification() {
         started_at_ms: 0,
         exe_path: "x".into(),
         process_start_token: None,
+        safe_home: None,
     });
     assert!(finish_termination(
         &processes,
@@ -706,6 +710,7 @@ async fn termination_is_forgotten_only_once_exit_is_confirmed() {
         started_at_ms: 0,
         exe_path: "x".into(),
         process_start_token: None,
+        safe_home: None,
     });
     terminate_and_forget(
         &processes,
@@ -752,6 +757,7 @@ async fn termination_is_forgotten_only_once_exit_is_confirmed() {
         started_at_ms: 0,
         exe_path: "x".into(),
         process_start_token: None,
+        safe_home: None,
     });
     terminate_and_forget(
         &processes,
@@ -800,6 +806,7 @@ async fn a_stop_takes_a_real_tree_down_and_forgets_the_rows() {
         started_at_ms: 0,
         exe_path: "x".into(),
         process_start_token: None,
+        safe_home: None,
     });
     assert_eq!(probe_process(pid).state, ProcessState::Alive);
 
@@ -842,6 +849,7 @@ async fn a_stop_of_a_process_that_died_after_the_keep_clears_the_rows() {
         started_at_ms: 0,
         exe_path: "x".into(),
         process_start_token: None,
+        safe_home: None,
     });
     // `stop_permission`'s decide() gate accepts a dead pid, and the stop
     // core clears the rows against it.
@@ -882,6 +890,7 @@ fn stop_refuses_a_pid_the_registry_does_not_own() {
         started_at_ms: 0,
         exe_path: "C:\\node.exe".into(),
         process_start_token: None,
+        safe_home: None,
     });
     let err = stop_permission(&registry, "inst", std::process::id()).unwrap_err();
     assert!(err.contains("身份无法确认"), "{err}");

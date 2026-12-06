@@ -49,6 +49,7 @@ import { AccentPicker, InstanceColourLegend } from '@/features/settings/appearan
 import { MigrationOverlay } from '@/features/settings/MigrationOverlay'
 import { DiagnosticsSection } from '@/features/settings/DiagnosticsSection'
 import { UpdateSection } from '@/features/settings/UpdateSection'
+import { LoginStartupRow } from '@/features/settings/LoginStartupRow'
 import { ROOT_PRESETS, SECTIONS } from '@/features/settings/consts'
 
 /** 残留目录名：窄列下截断，悬停才揭示全名（真截断才提示）。 */
@@ -118,7 +119,6 @@ export function SettingsPage() {
     useShallow((s) => ({
       root: s.root,
       reset: s.reset,
-      startup: s.startup,
       minimizeToTray: s.minimizeToTray,
       closeStopsInstances: s.closeStopsInstances,
       autoOpenWebUi: s.autoOpenWebUi,
@@ -260,28 +260,13 @@ export function SettingsPage() {
         {section === 'general' && (
           <PageSection>
             <div className="rounded-lg bg-surface px-4 ring-1 ring-inset ring-line">
-              <SettingRow
-                title="启动 PHL 时"
-                description="计划中的能力，尚未接入启动流程 —— 当前设置不会生效"
-                control={
-                  <Select
-                    disabled
-                    value={settings.startup}
-                    onChange={(e) => settings.set('startup', e.target.value as never)}
-                    className="w-[168px]"
-                  >
-                    <option value="none">不做任何事</option>
-                    <option value="last">恢复上次运行的实例</option>
-                    <option value="favorites">启动所有置顶实例</option>
-                  </Select>
-                }
-              />
+              <LoginStartupRow />
               <SettingRow
                 title="关闭窗口时最小化到托盘"
-                description="托盘驻留尚未实现；关闭窗口即退出（实例可继续运行，见下）"
+                description="关闭窗口后继续后台运行，可从托盘打开窗口或退出。"
                 control={
                   <Switch
-                    disabled
+                    disabled={!desktop.isDesktop}
                     checked={settings.minimizeToTray}
                     onChange={(v) => settings.set('minimizeToTray', v)}
                     label="关闭窗口时最小化到托盘"

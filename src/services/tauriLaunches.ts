@@ -101,6 +101,7 @@ async function launch(
       '端口被占用',
       `端口 ${instance.port} 正在被实例「${ctx.portsInUse.get(instance.port)}」使用。`,
       '开启自动分配端口，或先停止占用该端口的实例。',
+      'port-conflict',
     )
   }
 
@@ -124,6 +125,7 @@ async function launch(
       profile: instance.profile,
       port: instance.port,
       autoPort: instance.autoPort,
+      safeMode: ctx.safeMode,
       env: instance.env,
       args: instance.args,
       // Rust re-aligns a stale on-disk binding with this one before spawn
@@ -137,11 +139,12 @@ async function launch(
     // The kept-alive check runs BEFORE the abort fallback: a cancellation
     // whose termination could not be confirmed is not a clean cancel — the
     // process is alive and the backend still manages it (R3).
-    const kept = parseKeptRunning(parseThrownError(err).message)
+    const parsed = parseThrownError(err)
+    const kept = parseKeptRunning(parsed.message)
     if (kept) throw kept
     if (signal.aborted) throw new Cancelled()
     if (err instanceof LaunchError) throw err
-    throw new LaunchError('启动失败', parseThrownError(err).message)
+    throw new LaunchError('启动失败', parsed.message, parsed.hint ?? undefined, parsed.code ?? undefined)
   } finally {
     signal.removeEventListener('abort', onAbort)
   }

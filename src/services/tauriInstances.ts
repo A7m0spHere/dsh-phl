@@ -111,6 +111,8 @@ function fromRecord(record: desktop.RemoteInstanceRecord): Instance {
       ? (record.readiness as Instance['readiness'])
       : null,
     importFailures: record.importFailures ?? [],
+    pluginMatrixRecovery: record.pluginMatrixRecovery,
+    snapshotRecovery: record.snapshotRecovery,
     managementMode: record.managementMode ?? 'managed-copy',
     source: record.source ?? 'created',
     externalHome: record.externalHome ?? null,
@@ -257,7 +259,7 @@ export const tauriInstanceOverrides: Pick<
       signal.removeEventListener('abort', onAbort)
     }
   },
-  restoreSnapshot: async (instance, snapshotId, onProgress, signal) => {
+  restoreSnapshot: async (instance, snapshotId, onProgress, signal, restoreBindings) => {
     // Same shape as createSnapshot: a transfer id the cancel flag lives
     // under, and an abort that reaches `cancel_transfer` so the copier on
     // the Rust side stops between files instead of running to the end.
@@ -271,6 +273,7 @@ export const tauriInstanceOverrides: Pick<
         transferId,
         snapshotId,
         onProgress,
+        restoreBindings,
       )
       // No post-await `signal.aborted` check: once the swap has run, the
       // restore HAPPENED. The backend reports its own `"cancelled"` (which
@@ -279,8 +282,9 @@ export const tauriInstanceOverrides: Pick<
       // their dsh-home was actually replaced.
       return instanceFromRecord(record)
     } catch (err) {
-      if (signal.aborted) throw new Cancelled()
-      throw err instanceof Error ? err : new Error(String(err))
+      const error = err instanceof Error ? err : new Error(String(err))
+      if (error.message === 'cancelled') throw new Cancelled()
+      throw error
     } finally {
       signal.removeEventListener('abort', onAbort)
     }

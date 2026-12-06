@@ -1,5 +1,6 @@
 import type { InstalledPlugin } from './plugin'
 import type { ApiBinding, ApiInheritance } from './apiConfig'
+import type { PhlErrCode } from '@/lib/errorCodes'
 
 /**
  * The Instance is PHL's first-class citizen. Everything an environment needs
@@ -55,6 +56,9 @@ export const LAUNCH_PHASE_LABEL: Record<LaunchPhase, string> = {
 /** Live state while an instance is starting, running or failing. */
 export interface InstanceRuntimeState {
   status: InstanceStatus
+  safeMode?: boolean
+  /** Only necessary when the process uses a port kept out of the instance config. */
+  activePort?: number
   phase?: LaunchPhase
   /** 0..1 across the whole launch sequence. */
   progress?: number
@@ -62,7 +66,7 @@ export interface InstanceRuntimeState {
   startedAt?: number
   /** Authenticated `dsh web` URL captured at launch; WebUI links prefer it. */
   webUrl?: string
-  error?: { title: string; detail: string; hint?: string }
+  error?: { title: string; detail: string; hint?: string; code?: PhlErrCode }
   /**
    * The process died with a non-zero code while we believed it was running.
    * The crash toast is transient; the fact is not — this stays on the card
@@ -164,6 +168,8 @@ export interface Instance {
    * a failure stays visible after the toast is gone.
    */
   importFailures?: string[]
+  pluginMatrixRecovery?: string
+  snapshotRecovery?: string
   managementMode?: ManagementMode
   source?: InstanceSourceKind
   /** Absolute external DSH_HOME, present only when `managementMode` is external. */

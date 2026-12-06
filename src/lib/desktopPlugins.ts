@@ -1,6 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
-import type { PluginSource, PluginEngineCompat } from '@/types'
+import type { PluginSource, PluginEngineCompat, PluginCatalogSource, PluginChannelVersion, PluginMatrixTarget } from '@/types'
+import type { RemoteInstanceRecord } from './desktopInstances'
 
 /**
  * The plugin half of the desktop bridge (§M2 domain split): catalog listing,
@@ -14,6 +15,7 @@ export type RemotePluginSource = PluginSource
 /** Mirrors the Rust `PluginMeta`. Live registry entries carry `releases: []`. */
 export interface RemotePluginMeta {
   id: string
+  catalogs?: string[]
   name: string
   author: string
   category: string
@@ -47,6 +49,7 @@ export interface RemotePluginCatalog {
   fromCache: boolean
   updated: string | null
   plugins: RemotePluginMeta[]
+  sources?: PluginCatalogSource[]
 }
 
 export async function listDshPlugins(catalogBase: string): Promise<RemotePluginCatalog> {
@@ -160,7 +163,7 @@ export async function pluginHealthCheck(instanceId: string): Promise<PluginHealt
 export async function pluginHealthRepair(
   instanceId: string,
   actions: string[],
-): Promise<PluginHealthReport> {
+): Promise<PluginHealthReport & { installedPlugins?: RemoteInstanceRecord['plugins'] }> {
   if (!isDesktop) throw new Error('插件体检修复仅在桌面应用内可用')
   return invoke<PluginHealthReport>('plugin_health_repair', { instanceId, actions })
 }
@@ -171,6 +174,15 @@ export async function pluginLatestVersion(
 ): Promise<{ version: string | null }> {
   if (!isDesktop) return { version: null }
   return invoke('plugin_latest_version', { source, registryBase })
+}
+
+export async function pluginChannels(source: RemotePluginSource, registryBase: string): Promise<PluginChannelVersion[]> {
+  if (!isDesktop) return []
+  return invoke('plugin_channels', { source, registryBase })
+}
+
+export async function togglePluginMatrix(targets: PluginMatrixTarget[], enabled: boolean): Promise<void> {
+  if (isDesktop) await invoke('toggle_plugin_matrix', { request: { targets, enabled } })
 }
 
 export async function setPluginEnabled(

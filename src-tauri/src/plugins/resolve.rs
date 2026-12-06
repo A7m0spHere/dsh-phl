@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use tauri::ipc::Channel;
 
-use super::security::resolve_commit;
+use super::security::{normalize_commit_sha, resolve_commit, resolve_commit_at_ref};
 use super::{http_client, PluginProgressEvent, PluginSourceWire, HTTP_TIMEOUT};
 
 /* --------------------------- npm resolution --------------------------- */
@@ -15,19 +15,21 @@ pub(crate) struct Packument {
     #[serde(rename = "dist-tags", default)]
     pub(crate) dist_tags: std::collections::HashMap<String, String>,
     #[serde(default)]
-    versions: std::collections::HashMap<String, PackumentVersion>,
+    pub(crate) versions: std::collections::HashMap<String, PackumentVersion>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct PackumentVersion {
     #[serde(default)]
-    dist: NpmDist,
+    pub(crate) dist: NpmDist,
+    #[serde(default)]
+    pub(crate) engines: std::collections::HashMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize, Default)]
 pub(crate) struct NpmDist {
     #[serde(default)]
-    tarball: String,
+    pub(crate) tarball: String,
     #[serde(default)]
     integrity: Option<String>,
 }
@@ -107,8 +109,34 @@ pub(crate) async fn resolve_source(
         }),
         PluginSourceWire::Github { repo } => {
             let repo = repo.trim_matches('/');
-            if repo.split('/').count() != 2 {
+            if repo.split('/').count() != 2
+                || sanitize_pkg_path(repo).is_err()
+                || repo.contains('@')
+            {
                 return Err(format!("非法的 GitHub 仓库: {repo}"));
+            }
+            if let Some(reference) = requested_version.filter(|value| *value != "HEAD") {
+                let sha = match (reference.len() == 40)
+                    .then(|| normalize_commit_sha(reference))
+                    .flatten()
+                {
+                    Some(sha) => sha,
+                    None => resolve_commit_at_ref(repo, reference)
+                        .await
+                        .ok_or_else(|| {
+                            format!("无法确认 {repo} 的 GitHub 版本 {reference}，请重试")
+                        })?,
+                };
+                return Ok(ResolvedSource {
+                    url: format!("https://codeload.github.com/{repo}/tar.gz/{sha}"),
+                    integrity: None,
+                    version: if reference == sha {
+                        sha[..7].to_owned()
+                    } else {
+                        reference.to_owned()
+                    },
+                    commit: Some(sha),
+                });
             }
             // Pin to the commit whenever it can be resolved: a HEAD tarball
             // is a moving target, and an install that cannot say what bytes

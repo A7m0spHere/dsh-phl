@@ -219,6 +219,7 @@ mod tests {
                 started_at_ms: probe.created_at_ms.unwrap(),
                 exe_path: probe.exe_path.unwrap(),
                 process_start_token: probe.process_start_token,
+                safe_home: None,
             }),
         }
     }

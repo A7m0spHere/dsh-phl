@@ -28,7 +28,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # image-png: the window/taskbar icon is picked from the generated PNG ladder at
 # the display's scale factor (see apply_taskbar_icon in lib.rs).
-tauri = { version = "2", features = ["image-png"] }
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
 tauri-plugin-dialog = "2"
 # In-app updates: the updater verifies a minisign signature against the pubkey
 # in tauri.conf.json before installing; process is only needed to relaunch.
@@ -37,6 +37,8 @@ tauri-plugin-dialog = "2"
 # that otherwise pulls the vulnerable zip 4.x dependency into Windows builds.
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-process = "2"
+tauri-plugin-autostart = "=2.5.1"
+tauri-plugin-single-instance = "=2.3.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 实例 dsh-home/settings.yaml 的读-合并-写（api_config）
@@ -57,6 +59,7 @@ base64 = "0.22"
 semver = "1"
 dirs = "5"
 fs2 = "0.4"
+tempfile = "3"
 # Targeted process CPU/RSS sampling. Keep optional disk/network/user probes off.
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 # Session migration (P1-1): DSH persists session logs as `<session>.jsonl.zstd`

@@ -43,19 +43,36 @@ pub(crate) fn compute_trust(source: &PluginSourceWire, resolved: &ResolvedSource
 /// every failure (offline, rate limit, proxy down) degrades to HEAD, which
 /// the trust model then labels unverified rather than failing the install.
 pub(crate) async fn resolve_commit(repo: &str) -> Option<String> {
+    resolve_commit_at_ref(repo, "HEAD").await
+}
+
+pub(crate) async fn resolve_commit_at_ref(repo: &str, reference: &str) -> Option<String> {
     const MIRRORS: &[&str] = &["https://gh-proxy.com/"];
-    let api = format!("https://api.github.com/repos/{repo}/commits/HEAD");
-    let mut urls: Vec<String> = MIRRORS.iter().map(|m| format!("{m}{api}")).collect();
-    urls.push(api);
+    let (owner, name) = repo.split_once('/')?;
+    let mut api = url::Url::parse("https://api.github.com/repos/").ok()?;
+    api.path_segments_mut()
+        .ok()?
+        .pop_if_empty()
+        .push(owner)
+        .push(name)
+        .push("commits")
+        .push(reference);
+    let mut urls = vec![api.to_string()];
+    urls.extend(MIRRORS.iter().map(|m| format!("{m}{api}")));
     for url in urls {
-        let response = http_client()
+        let Ok(response) = http_client()
             .get(&url)
             .timeout(std::time::Duration::from_secs(5))
             .header("Accept", "application/vnd.github+json")
             .send()
             .await
-            .ok()?;
-        let value: serde_json::Value = response.json().await.ok()?;
+            .and_then(reqwest::Response::error_for_status)
+        else {
+            continue;
+        };
+        let Ok(value) = response.json::<serde_json::Value>().await else {
+            continue;
+        };
         if let Some(sha) = value.get("sha").and_then(|s| s.as_str()) {
             if let Some(sha) = normalize_commit_sha(sha) {
                 return Some(sha);

@@ -888,6 +888,7 @@ async fn real_dsh_02x_compatibility_matrix() {
             started_at_ms: crate::versions::now_millis() as i64,
             exe_path: exe.to_string_lossy().into_owned(),
             process_start_token: None,
+            safe_home: None,
         };
         let adoption = crate::launch::registry::decide(&record, &probe);
         assert!(

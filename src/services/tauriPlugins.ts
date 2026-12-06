@@ -67,6 +67,7 @@ async function listPlugins(): Promise<PluginCatalog> {
         usedFallback: remote.usedFallback,
         fromCache: remote.fromCache,
         updated: remote.updated,
+        ...(remote.sources ? { sources: remote.sources } : {}),
       },
     }
   } catch (err) {
@@ -86,6 +87,7 @@ async function installPlugin(
   instance: Instance,
   onProgress: (p: TransferProgress) => void,
   signal: AbortSignal,
+  requestedVersion?: string,
 ): Promise<{
   version: string
   registryId?: string
@@ -103,6 +105,7 @@ async function installPlugin(
       transferId,
       pluginId: plugin.id,
       source: plugin.source,
+      version: requestedVersion,
       registryBase: npmRegistryBase(),
       instanceId: instance.id,
       onProgress,
@@ -150,7 +153,8 @@ async function pluginHealthCheck(instanceId: string) {
 
 /** User-chosen safe repairs (issue #9); answers with the fresh report. */
 async function pluginHealthRepair(instanceId: string, actions: string[]) {
-  return desktop.pluginHealthRepair(instanceId, actions)
+  const { installedPlugins, ...report } = await desktop.pluginHealthRepair(instanceId, actions)
+  return { ...report, installedPlugins: installedPlugins?.map((plugin) => ({ ...plugin, trust: asPluginTrust(plugin.trust) })) }
 }
 
 /** The repository overrides, spread into the desktop repository selection. */
@@ -161,6 +165,8 @@ export const tauriPluginOverrides: Pick<
   | 'setPluginEnabled'
   | 'uninstallPlugin'
   | 'latestPluginVersion'
+  | 'listPluginChannels'
+  | 'togglePluginMatrix'
   | 'installedPluginCompat'
   | 'pluginHealthCheck'
   | 'pluginHealthRepair'
@@ -168,6 +174,8 @@ export const tauriPluginOverrides: Pick<
   listPlugins,
   installPlugin,
   latestPluginVersion,
+  listPluginChannels: (plugin) => desktop.pluginChannels(plugin.source, npmRegistryBase()),
+  togglePluginMatrix: (targets, enabled) => desktop.togglePluginMatrix(targets, enabled),
   installedPluginCompat,
   pluginHealthCheck,
   pluginHealthRepair,

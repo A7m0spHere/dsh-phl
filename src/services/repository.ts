@@ -7,11 +7,15 @@ import type {
   LaunchPhase,
   OfficialDesktopInfo,
   Plugin,
+  PluginCatalogSource,
+  PluginChannelVersion,
+  PluginMatrixTarget,
   ProcessSample,
   Runtime,
   Snapshot,
 } from '@/types'
 import type { RuntimeConversionOutcome, RuntimeConversionPreview } from '@/lib/desktopRuntimes'
+import type { PhlErrCode } from '@/lib/errorCodes'
 import type { EnvironmentDiff, EnvironmentFacts } from '@/lib/desktopEnvironment'
 import type { TrialOutcome, TrialPreview, TrialRequest } from '@/lib/desktopTrial'
 /**
@@ -24,6 +28,7 @@ import type { TrialOutcome, TrialPreview, TrialRequest } from '@/lib/desktopTria
 export interface LaunchContext {
   version: DshVersion | undefined
   runtime: Runtime | undefined
+  safeMode?: boolean
   /** Ports currently held by other running instances. */
   portsInUse: Map<number, string>
 }
@@ -48,6 +53,7 @@ export class LaunchError extends Error {
     public title: string,
     public detail: string,
     public hint?: string,
+    public code?: PhlErrCode,
   ) {
     super(title)
     this.name = 'LaunchError'
@@ -171,6 +177,7 @@ export interface PluginCatalogOrigin {
   fromCache: boolean
   /** The registry's own `updated` stamp (YYYY-MM-DD), when present. */
   updated: string | null
+  sources?: PluginCatalogSource[]
 }
 
 export interface PluginCatalog {
@@ -230,6 +237,7 @@ export interface PhlRepository {
     snapshotId: string,
     onProgress: (p: CopyProgress) => void,
     signal: AbortSignal,
+    restoreBindings?: boolean,
   ): Promise<Instance>
 
   deleteSnapshot(instance: Instance, snapshotId: string): Promise<void>
@@ -342,6 +350,7 @@ export interface PhlRepository {
     instance: Instance,
     onProgress: (p: TransferProgress) => void,
     signal: AbortSignal,
+    requestedVersion?: string,
   ): Promise<{
     version: string
     registryId?: string
@@ -373,6 +382,8 @@ export interface PhlRepository {
    * updates tab without hammering npm for the whole catalog.
    */
   latestPluginVersion(plugin: Plugin): Promise<string | null>
+  listPluginChannels(plugin: Plugin): Promise<PluginChannelVersion[]>
+  togglePluginMatrix(targets: PluginMatrixTarget[], enabled: boolean): Promise<void>
 
   /**
    * Per-plugin `engines.dsh` verdicts (issue #10) for one instance's
@@ -399,7 +410,7 @@ export interface PhlRepository {
   pluginHealthRepair(
     instanceId: string,
     actions: string[],
-  ): Promise<import('@/lib/desktop').PluginHealthReport>
+  ): Promise<import('@/lib/desktop').PluginHealthReport & { installedPlugins?: InstalledPlugin[] }>
 
   /**
    * The official DeepSeek Harness desktop app, seen as a machine singleton

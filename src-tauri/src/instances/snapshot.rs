@@ -6,12 +6,11 @@
 //! staged copy leaves the snapshot's own copies out (`SkipRule::Restore`)
 //! and copies of the live directories join it before the swap. The snapshot itself
 //! still holds the full home, so its sessions stay reachable by hand for
-//! disaster recovery. The snapshot records which DSH version and Runtime
-//! the instance referenced, but the instance keeps its current binding:
-//! re-pointing a live instance at a version that may since have been deleted
-//! would trade a recoverable state for an unrunnable one. The UI says so
-//! instead of implying a full rollback.
+//! disaster recovery. Environment-only restore keeps the current version
+//! bindings. Explicit rollback also restores the recorded bindings after
+//! checking that the referenced DSH and Runtime are available.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -168,42 +167,52 @@ pub(crate) async fn recover_pending_restores(
     processes: &Processes,
     registry: &crate::launch::Registry,
     locks: &crate::resources::ResourceLocks,
-) -> Result<(), String> {
+) -> Result<HashMap<String, String>, String> {
+    let mut failures = HashMap::new();
     let mut entries = match tokio::fs::read_dir(instances_root(root)).await {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(failures),
         Err(e) => return Err(e.to_string()),
     };
     while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if crate::paths::is_hidden_tree_name(&name)
-            || !entry.file_type().await.map_err(|e| e.to_string())?.is_dir()
-        {
+        if crate::paths::is_hidden_tree_name(&name) {
             continue;
         }
         let Ok(id) = sanitize_segment(&name, "实例 id") else {
             continue; // Unrelated/orphan directories are not restore targets.
         };
+        match entry.file_type().await {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) => {
+                failures.insert(id, error.to_string());
+                continue;
+            }
+        }
         let Ok(_held) = locks.acquire(&[crate::resources::Resource::Instance(id.clone())]) else {
             continue; // An active restore owns its staging directory.
         };
-        if !has_pending_restore(&entry.path()).await? {
-            continue;
+        let dir = entry.path();
+        let result = async {
+            if !has_pending_restore(&dir).await? {
+                return Ok(());
+            }
+            crate::launch::ensure_launch_available(
+                processes,
+                registry,
+                &id,
+                crate::launch::probe_process,
+            )?;
+            let manifest = load_manifest(&dir, &id).await?;
+            recover_interrupted_restore(&dir, &manifest).await
         }
-        if crate::launch::ensure_launch_available(
-            processes,
-            registry,
-            &id,
-            crate::launch::probe_process,
-        )
-        .is_err()
-        {
-            continue; // Keep a running/uncertain process and its home untouched.
+        .await;
+        if let Err(error) = result {
+            failures.insert(id, error);
         }
-        let manifest = load_manifest(&entry.path(), &id).await?;
-        recover_interrupted_restore(&entry.path(), &manifest).await?;
     }
-    Ok(())
+    Ok(failures)
 }
 
 pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
@@ -329,6 +338,7 @@ pub async fn restore_instance_snapshot(
     transfer_id: String,
     id: String,
     snapshot_id: String,
+    restore_bindings: Option<bool>,
     on_progress: Channel<CloneProgress>,
 ) -> Result<InstanceRecord, String> {
     let flag = transfers.take(&transfer_id);
@@ -336,7 +346,11 @@ pub async fn restore_instance_snapshot(
         transfer_id.clone(),
         "snapshot-restore",
         format!("恢复快照 {snapshot_id} → {id}"),
-        vec![crate::resources::Resource::Instance(id.clone())],
+        vec![if restore_bindings == Some(true) {
+            crate::resources::Resource::DataRoot
+        } else {
+            crate::resources::Resource::Instance(id.clone())
+        }],
         Some(flag.clone()),
         &locks,
         &tasks,
@@ -354,6 +368,7 @@ pub async fn restore_instance_snapshot(
                 &snapshot_id,
                 &processes,
                 &flag,
+                restore_bindings.unwrap_or(false),
                 &|p: CloneProgress| {
                     task.set_progress(Some(p.progress));
                     let _ = on_progress.send(p);
@@ -388,6 +403,7 @@ pub(crate) async fn restore_snapshot_inner(
         snapshot_id,
         processes,
         &Arc::new(AtomicBool::new(false)),
+        false,
         &|_| {},
     )
     .await
@@ -399,11 +415,19 @@ pub(crate) async fn restore_snapshot_with<F: Fn(CloneProgress) + Send + Sync>(
     snapshot_id: &str,
     processes: &Processes,
     flag: &Arc<AtomicBool>,
+    restore_bindings: bool,
     on_progress: &F,
 ) -> Result<InstanceRecord, String> {
-    restore::run(root, id, snapshot_id, processes, flag, on_progress, &|_| {
-        Ok(())
-    })
+    restore::run(
+        root,
+        id,
+        snapshot_id,
+        processes,
+        flag,
+        on_progress,
+        restore_bindings,
+        &|_| Ok(()),
+    )
     .await
 }
 
@@ -603,9 +627,17 @@ mod tests {
         // first act is checking the flag, so the restore must abort before
         // the swap and leave the live home exactly as it was.
         let flag = Arc::new(AtomicBool::new(true));
-        let err = restore_snapshot_with(&root, id, "snap-1", &fake_processes(), &flag, &|_| {})
-            .await
-            .unwrap_err();
+        let err = restore_snapshot_with(
+            &root,
+            id,
+            "snap-1",
+            &fake_processes(),
+            &flag,
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
         assert!(err.contains("cancelled"), "{err}");
         assert!(dir.join("dsh-home").join("profiles").join("web").exists());
         assert!(!dir.join(".phl-restore").exists(), "staging cleaned up");

@@ -9,6 +9,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import { Blocks, Search, Shuffle } from 'lucide-react'
 import { resolveUpdate } from '@/features/plugins/updateState'
+import { repairPluginHealth } from '@/features/plugins/repairHealth'
 import { cn } from '@/lib/cn'
 import { useMotion } from '@/lib/motion'
 import { sampleStratified } from '@/lib/sample'
@@ -27,6 +28,8 @@ import {
 import { useShallow } from 'zustand/react/shallow'
 import { latestRelease, type Plugin, type PluginEngineCompat } from '@/types'
 import type { PluginHealthReport } from '@/lib/desktop'
+import { parseThrownError } from '@/lib/errorCodes'
+import { isInstanceLiveForSnapshot } from '@/types/instance'
 import { repository } from '@/services'
 import { Button, Chip, Dropdown, EmptyState, Input } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
@@ -41,6 +44,7 @@ import {
 } from '@/features/plugins/visuals'
 import { PluginDiscovery } from '@/features/plugins/discovery'
 import { PluginDetailView } from '@/features/plugins/PluginDetailView'
+import { catalogPluginForInstall, matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { PluginRegistryView } from '@/features/plugins/PluginRegistryView'
 import { PluginInstalledView } from '@/features/plugins/PluginInstalledView'
 
@@ -70,12 +74,12 @@ export function PluginsPanel() {
   const updatable = useMemo(() => {
     if (!instance) return 0
     return instance.plugins.filter((ip) => {
-      const meta = plugins.find((p) => p.id === ip.pluginId)
+      const meta = catalogPluginForInstall(plugins, ip)
       if (!meta || ip.linked || ip.manageable === false) return false
       // Same pure rule the row uses (§M4/R5) — the tab count and the list can
       // never disagree about what counts as updatable.
       return resolveUpdate({
-        check: latestVersions[ip.pluginId],
+        check: latestVersions[meta.id],
         seedLatest: latestRelease(meta)?.version,
         installedVersion: ip.version,
         linked: !!ip.linked,
@@ -211,6 +215,7 @@ export function PluginsPage() {
    * results catch up a frame or two later.
    */
   const deferredQuery = useDeferredValue(query)
+  const states = useInstanceStore((s) => s.states)
 
   /**
    * The live catalog is 1800+ entries; rendering them all as cards freezes
@@ -315,10 +320,9 @@ export function PluginsPage() {
       if (!instance) return
       setHealthBusy(true)
       try {
-        setHealth(await repository.pluginHealthRepair(instance.id, actions))
-      } catch {
-        // The backend refuses anything but the two safe entry points; a
-        // failure leaves the current findings on screen untouched.
+        setHealth(await repairPluginHealth(instance.id, actions))
+      } catch (err) {
+        useUIStore.getState().toast({ kind: 'error', title: '插件修复失败', message: parseThrownError(err).message })
       } finally {
         setHealthBusy(false)
       }
@@ -368,7 +372,7 @@ export function PluginsPage() {
   )
 
   const reroll = useCallback(() => {
-    const installedIds = new Set(instance?.plugins.map((ip) => ip.pluginId) ?? [])
+    const installedIds = new Set(instance?.plugins.map((ip) => catalogPluginForInstall(plugins, ip)?.id) ?? [])
     const eligible = plugins.filter((p) => !installedIds.has(p.id))
     const recent = new Set(picksSeen)
     const fresh = eligible.filter((p) => !recent.has(p.id))
@@ -396,8 +400,8 @@ export function PluginsPage() {
     const q = query.trim().toLowerCase()
     return instance.plugins
       .map((ip) => {
-        const meta = plugins.find((p) => p.id === ip.pluginId)
-        const check = latestVersions[ip.pluginId]
+        const meta = catalogPluginForInstall(plugins, ip)
+        const check = latestVersions[meta?.id ?? ip.pluginId]
         // Single source of truth for the update interpretation (§M4/R5): the
         // "not up to date" claim only fires when we KNOW a newer version, and
         // checking / error / unresolvable render as an explicit state below.
@@ -436,13 +440,14 @@ export function PluginsPage() {
     if (!instance) return c
     for (const ip of instance.plugins) {
       if (ip.linked || ip.manageable === false) continue
-      const st = latestVersions[ip.pluginId]?.status
+      const meta = catalogPluginForInstall(plugins, ip)
+      const st = latestVersions[meta?.id ?? ip.pluginId]?.status
       if (st === 'checking') c.checking++
       else if (st === 'error') c.failed++
       else if (st === 'unresolvable') c.unresolvable++
     }
     return c
-  }, [instance, latestVersions])
+  }, [instance, latestVersions, plugins])
 
   // Only the instance-scoped views (installed / updates) require an instance.
   // The market itself is always browsable — installs are where a target
@@ -466,8 +471,10 @@ export function PluginsPage() {
 
   const installState = (pluginId: string) =>
     instance ? transferStages[pluginKey(instance.id, pluginId)] : undefined
-  const installedEntry = (pluginId: string) =>
-    instance?.plugins.find((ip) => ip.pluginId === pluginId)
+  const installedEntry = (pluginId: string) => {
+    const plugin = pluginIndex.get(pluginId)
+    return plugin && instance?.plugins.find((ip) => matchesInstalledPlugin(plugin, ip))
+  }
 
   /** Installs need a target instance; browsing never does. */
   const requireInstance = (run: (target: NonNullable<typeof instance>) => void) => {
@@ -500,7 +507,7 @@ export function PluginsPage() {
         installing={!!installState(detail.id)}
         setDetailId={setDetailId}
         setScope={setScope}
-        onInstall={(targetId) => void install(targetId, detail.id)}
+        onInstall={(targetId, requestedVersion) => void install(targetId, detail.id, requestedVersion)}
         onRequireInstance={requireInstance}
         onCreateInstance={() => push({ name: 'create' })}
       />
@@ -603,8 +610,9 @@ export function PluginsPage() {
           onGoUpdates={() => setTab('updates')}
           onGoRegistry={() => setTab('registry')}
           onRecheck={() => void recheckLatest(instance.id)}
-          health={health}
+          health={health?.instanceId === instance.id ? health : null}
           healthBusy={healthBusy}
+          healthLive={isInstanceLiveForSnapshot(states[instance.id]?.status ?? 'stopped')}
           onHealthCheck={() => void runHealthCheck()}
           onHealthRepair={(actions) => void runHealthRepair(actions)}
         />

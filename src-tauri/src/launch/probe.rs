@@ -693,6 +693,7 @@ mod tests {
             started_at_ms: old_probe.created_at_ms.unwrap(),
             exe_path: old_probe.exe_path.clone().unwrap(),
             process_start_token: old_probe.process_start_token.clone(),
+            safe_home: None,
         };
         assert_eq!(
             crate::launch::registry::decide(&live_record, &old_probe),
@@ -707,6 +708,7 @@ mod tests {
             started_at_ms: old_probe.created_at_ms.unwrap(),
             exe_path: old_probe.exe_path.clone().unwrap(),
             process_start_token: old_probe.process_start_token.clone(),
+            safe_home: None,
         };
         assert!(matches!(
             crate::launch::registry::decide(&record, &new_probe),
@@ -722,6 +724,7 @@ mod tests {
             started_at_ms: old_probe.created_at_ms.unwrap(),
             exe_path: new_probe.exe_path.clone().unwrap(),
             process_start_token: old_probe.process_start_token.clone(),
+            safe_home: None,
         };
         assert!(matches!(
             crate::launch::registry::decide(&same_named_new_path, &new_probe),
@@ -761,6 +764,7 @@ mod tests {
             started_at_ms: first_probe.created_at_ms.unwrap(),
             exe_path: first_probe.exe_path.clone().unwrap(),
             process_start_token: first_probe.process_start_token.clone(),
+            safe_home: None,
         };
         assert!(matches!(
             crate::launch::registry::decide(&reused_same_path, &second_probe),
@@ -784,6 +788,7 @@ mod tests {
             started_at_ms: 1_700_000_000_000,
             exe_path: "/tmp/node".into(),
             process_start_token: None,
+            safe_home: None,
         };
         let probe = Probe {
             state: ProcessState::Alive,

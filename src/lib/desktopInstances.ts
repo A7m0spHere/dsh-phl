@@ -54,6 +54,8 @@ export interface RemoteInstanceRecord {
    */
   readiness?: string | null
   importFailures?: string[]
+  pluginMatrixRecovery?: string
+  snapshotRecovery?: string
   managementMode?: 'managed-copy' | 'external' | 'pack-installed'
   source?: 'created' | 'adopted' | 'phlpack'
   externalHome?: string | null
@@ -85,7 +87,7 @@ export interface RemoteSnapshotInfo {
 /** The manifest fields Rust persists — the record minus everything derived. */
 export type RemoteInstanceManifest = Omit<
   RemoteInstanceRecord,
-  'dshHome' | 'workspace' | 'plugins' | 'snapshots'
+  'dshHome' | 'workspace' | 'plugins' | 'snapshots' | 'pluginMatrixRecovery' | 'snapshotRecovery'
 >
 
 /**
@@ -170,11 +172,12 @@ export async function restoreInstanceSnapshot(
   transferId: string,
   snapshotId: string,
   onProgress: (event: { progress: number; bytesDone: number; bytesTotal: number }) => void,
+  restoreBindings = false,
 ): Promise<RemoteInstanceRecord> {
   if (!isDesktop) throw new Error('还原快照仅在桌面端可用')
   const channel = new Channel<Parameters<typeof onProgress>[0]>()
   channel.onmessage = onProgress
-  return invoke('restore_instance_snapshot', { id, transferId, snapshotId, onProgress: channel })
+  return invoke('restore_instance_snapshot', { id, transferId, snapshotId, restoreBindings, onProgress: channel })
 }
 
 export async function deleteInstanceSnapshot(id: string, snapshotId: string): Promise<void> {

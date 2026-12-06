@@ -34,6 +34,7 @@ pub(crate) mod home;
 pub(crate) mod probe;
 pub(crate) mod process;
 pub(crate) mod registry;
+mod safe;
 
 pub(crate) use registry::{
     decide, latest_launch_log, probe_process, Adoption, PersistedProcess, Probe, ProcessState,
@@ -211,6 +212,7 @@ pub async fn launch_instance(
     profile: String,
     port: u16,
     auto_port: bool,
+    safe_mode: Option<bool>,
     env: HashMap<String, String>,
     args: Vec<String>,
     // The UI's current binding, authoritative against the manifest: an
@@ -231,8 +233,8 @@ pub async fn launch_instance(
     // gate can drive the *same* code headlessly (`release_e2e::driver`).
     let retain_child = {
         let app = app.clone();
-        move |id: &str, pid: u32, child: tokio::process::Child| {
-            watch_child_process(app.clone(), id.to_string(), pid, child)
+        move |id: &str, pid: u32, child: tokio::process::Child, safe_home: Option<String>| {
+            watch_child_process(app.clone(), id.to_string(), pid, child, safe_home)
         }
     };
     let result = run_launch(
@@ -248,6 +250,7 @@ pub async fn launch_instance(
         &profile,
         port,
         auto_port,
+        safe_mode.unwrap_or(false),
         env,
         args,
         api,
@@ -454,6 +457,10 @@ pub(crate) async fn terminate_or_gone(
     instance_id: &str,
     pid: u32,
 ) -> Result<(), String> {
+    let safe_home = registry
+        .record_of(instance_id)
+        .filter(|record| record.pid == pid)
+        .and_then(|record| record.safe_home);
     let kill = terminate_tree(pid, TERM_GRACE).await;
     finish_termination(
         processes,
@@ -464,7 +471,11 @@ pub(crate) async fn terminate_or_gone(
         || probe_process(pid).state,
         EXIT_CONFIRM_WINDOW,
     )
-    .await
+    .await?;
+    if let Some(name) = safe_home {
+        let _ = tokio::task::spawn_blocking(move || safe::clean_up(Some(&name))).await;
+    }
+    Ok(())
 }
 
 /// Not running in the map → nothing to do; the exit event (or its absence)
@@ -501,6 +512,7 @@ pub struct AdoptedProcess {
     pub pid: u32,
     pub port: u16,
     pub web_url: Option<String>,
+    pub safe_mode: bool,
 }
 
 #[derive(Serialize)]
@@ -548,6 +560,9 @@ pub async fn adopt_processes<R: tauri::Runtime>(
             // chain's last step and runs before any command of this session
             // can have re-registered the instance.
             let alive = probe_process(rec.pid).state != ProcessState::Exited;
+            if !alive {
+                safe::clean_up(rec.safe_home.as_deref());
+            }
             registry.forget(&rec.instance_id);
             report.dropped.push(DroppedProcess {
                 instance_id: rec.instance_id,
@@ -576,6 +591,7 @@ pub async fn adopt_processes<R: tauri::Runtime>(
                     pid: rec.pid,
                     port: rec.port,
                     web_url,
+                    safe_mode: rec.safe_home.is_some(),
                 });
                 // Adopted must not mean unobserved: without this, an adopted
                 // DSH that crashes after the PHL restart keeps its entry, its
@@ -586,6 +602,9 @@ pub async fn adopt_processes<R: tauri::Runtime>(
                 reason,
                 keep_running,
             } => {
+                if probe.state == ProcessState::Exited {
+                    safe::clean_up(rec.safe_home.as_deref());
+                }
                 if probe.state != ProcessState::Unknown {
                     registry.forget_pid(&rec.instance_id, rec.pid);
                 }
@@ -617,6 +636,9 @@ fn watch_adopted_process<R: tauri::Runtime>(app: AppHandle<R>, rec: PersistedPro
             {
                 continue;
             }
+            if probe.state == ProcessState::Exited {
+                safe::clean_up(rec.safe_home.as_deref());
+            }
             let instance_id = rec.instance_id.clone();
             let ours = app
                 .try_state::<Processes>()
@@ -646,6 +668,8 @@ fn watch_adopted_process<R: tauri::Runtime>(app: AppHandle<R>, rec: PersistedPro
 
 /* ------------------------------- launch ------------------------------- */
 
+type RetainChild<'a> = dyn Fn(&str, u32, tokio::process::Child, Option<String>) + Send + Sync + 'a;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_launch(
     processes: &Processes,
@@ -656,7 +680,7 @@ pub(crate) async fn run_launch(
     // app passes `watch_child_process`; the headless gate passes a recorder —
     // the child stays alive and the gate stops it through the production
     // `terminate_or_gone` path.
-    retain_child: &(dyn Fn(&str, u32, tokio::process::Child) + Send + Sync),
+    retain_child: &RetainChild<'_>,
     root: &Path,
     instance_id: &str,
     version_name: &str,
@@ -665,6 +689,7 @@ pub(crate) async fn run_launch(
     profile: &str,
     port: u16,
     auto_port: bool,
+    safe_mode: bool,
     env: HashMap<String, String>,
     args: Vec<String>,
     api: Option<crate::api_config::ApiBinding>,
@@ -674,6 +699,7 @@ pub(crate) async fn run_launch(
     // Every one of these is pasted into a path or an argv — same whitelist as
     // everywhere else front-end input lands in the filesystem.
     let instance_id = sanitize_version(instance_id)?;
+    crate::plugins::matrix::ensure_launch_ready(root, &instance_id).await?;
     let version_name = sanitize_version(version_name)?;
     let runtime_name = sanitize_version(runtime_name)?;
     let profile = sanitize_version(profile)?;
@@ -692,6 +718,10 @@ pub(crate) async fn run_launch(
         return Err(format!(
             "PHL 目前仅支持 web 面启动（--port 只在 `dsh web` 上解析），实例 profile 是「{profile}」"
         ));
+    }
+
+    if !safe_mode {
+        home::recover_bindings_for_launch(&instance_dir, &version_name, &runtime_name).await?;
     }
 
     // A version extracted before dependency installs existed (or whose
@@ -730,45 +760,14 @@ pub(crate) async fn run_launch(
         .map_err(|e| format!("安装 DSH {version_name} 的依赖失败: {e}"))?;
     }
 
-    let (dsh_home, workspace) = home::prepare(&instance_dir, &profile).await?;
-
-    // Pre-launch API handling. Two things happen, and the difference between
-    // them is the whole design:
-    //  - the UI's binding wins over a stale on-disk manifest (an edit-save is
-    //    fire-and-forget and can still be in flight);
-    //  - PHL materializes only when the instance has NO settings.yaml at all
-    //    (a create that ran without a library, or a deleted file). Anything
-    //    that already exists on disk is the instance's truth: local edits are
-    //    observed and logged, never rewritten — overwrite is a human click.
-    let mut launch_binding: Option<crate::api_config::ApiBinding> = None;
-    if let Some(mut manifest) = crate::instances::read_manifest(&instance_dir).await {
-        if let Some(api) = api {
-            if manifest.api.as_ref() != Some(&api) {
-                let _ = crate::instances::set_instance_api(root, &instance_id, &api).await;
-                manifest.api = Some(api);
-            }
-        }
-        if let Some(binding) = manifest.api.clone() {
-            if binding.inheritance != "none"
-                && binding.synced_hash.is_none()
-                && !dsh_home.join("settings.yaml").exists()
-            {
-                if let Some(applied) = crate::api_config::apply_create_binding(
-                    root,
-                    &instance_dir,
-                    &instance_id,
-                    binding,
-                )
-                .await
-                {
-                    eprintln!("[phl] api config materialized into {instance_id} at launch");
-                    manifest.api = Some(applied);
-                }
-            }
-        }
-        launch_binding = manifest.api.clone();
-        crate::api_config::note_launch_drift(root, &instance_dir, &manifest).await;
-    }
+    let (mut safe_home, dsh_home, workspace, launch_binding) = if safe_mode {
+        let (directory, home, workspace) = safe::prepare().await?;
+        (Some(directory), home, workspace, None)
+    } else {
+        let (home, workspace) = home::prepare(&instance_dir, &profile).await?;
+        let binding = home::prepare_api(root, &instance_dir, &instance_id, &home, api).await;
+        (None, home, workspace, binding)
+    };
     let _ = on_progress.send(LaunchEvent {
         stage: "prepare-home".into(),
         progress: 0.12,
@@ -797,8 +796,14 @@ pub(crate) async fn run_launch(
         detail: Some(format!(":{port}")),
     });
 
-    let (program, cmd_args, env_pairs) =
-        build_command(root, &version_name, &runtime_name, port, &args, &dsh_home)?;
+    let (program, cmd_args, env_pairs) = build_command(
+        root,
+        &version_name,
+        &runtime_name,
+        port,
+        if safe_mode { &[] } else { &args },
+        &dsh_home,
+    )?;
     let _ = on_progress.send(LaunchEvent {
         stage: "spawn".into(),
         progress: 0.36,
@@ -812,7 +817,11 @@ pub(crate) async fn run_launch(
     // Rotation/retention: the newest 10 launch logs survive; older ones are
     // swept so a long-lived instance's `logs/` cannot grow without bound.
     process::prune_launch_logs(&logs_dir, 10).await;
-    let log_path = logs_dir.join(format!("launch-{}.log", now_iso().replace(':', "-")));
+    let log_path = logs_dir.join(format!(
+        "launch-{}{}.log",
+        now_iso().replace(':', "-"),
+        if safe_mode { "-safe" } else { "" }
+    ));
     let log = process::open_launch_log(&log_path).map_err(|e| format!("无法打开日志文件: {e}"))?;
 
     let mut command = tokio::process::Command::new(&program);
@@ -820,29 +829,10 @@ pub(crate) async fn run_launch(
     for (key, value) in &env_pairs {
         command.env(key, value);
     }
-    // Instance env last, so a user-provided variable overrides the defaults —
-    // except DSH_HOME: it IS the isolation boundary, and an instance env that
-    // quietly redirected it would point the process into some other instance.
-    for (key, value) in &env {
-        if !key.eq_ignore_ascii_case("DSH_HOME") {
-            if runtime_name == "node-system" && key.eq_ignore_ascii_case("PATH") {
-                // Keep the instance's PATH first, matching its existing
-                // override priority, and append the verified system Node path
-                // as a fallback so DSH's child processes can still run Node.
-                let launch_path = env_pairs
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
-                    .map(|(_, value)| value.as_str())
-                    .unwrap_or_default();
-                let merged = process::merge_path_values(
-                    std::ffi::OsStr::new(value),
-                    std::ffi::OsStr::new(launch_path),
-                )?;
-                command.env("PATH", merged);
-            } else {
-                command.env(key, value);
-            }
-        }
+    if safe_mode {
+        safe::scrub_boot_environment(&mut command);
+    } else {
+        home::apply_instance_env(&mut command, &env_pairs, &env, &runtime_name)?;
     }
     // Launch-time key injection (the cc-switch model): providers bound to
     // this instance may carry a key stored in PHL's local library. DSH reads
@@ -882,6 +872,9 @@ pub(crate) async fn run_launch(
         .spawn()
         .map_err(|e| format!("无法启动 DSH 进程: {e}"))?;
     let pid = child.id().ok_or("进程已启动但没有 PID")?;
+    let safe_name = safe_home
+        .as_ref()
+        .and_then(|directory| safe::directory_name(directory.path()));
     let started_at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -903,7 +896,15 @@ pub(crate) async fn run_launch(
         started_at_ms,
         exe_path,
         process_start_token: identity.process_start_token,
+        safe_home: safe_name.clone(),
     });
+    let mut retain = |child| {
+        if let Some(directory) = safe_home.take() {
+            // The watcher cleans this after confirmed exit. Retained children can outlive PHL.
+            let _ = directory.keep();
+        }
+        retain_child(&instance_id, pid, child, safe_name.clone());
+    };
 
     // Readiness is the port answering *and* this boot's own `dsh web:` line —
     // see `process::await_readiness` for why the URL is part of it. The loop
@@ -946,7 +947,7 @@ pub(crate) async fn run_launch(
             {
                 Ok(()) => Err("cancelled".into()),
                 Err(e) => {
-                    retain_child(&instance_id, pid, child);
+                    retain(child);
                     Err(e)
                 }
             };
@@ -980,7 +981,7 @@ pub(crate) async fn run_launch(
                     "等待 120 秒仍未就绪，已终止进程。\n--- 日志末尾 ---\n{tail}"
                 )),
                 Err(e) => {
-                    retain_child(&instance_id, pid, child);
+                    retain(child);
                     Err(format!("{e}。\n--- 日志末尾 ---\n{tail}"))
                 }
             };
@@ -1007,7 +1008,7 @@ pub(crate) async fn run_launch(
         detail: Some(format!("localhost:{port}")),
     });
 
-    retain_child(&instance_id, pid, child);
+    retain(child);
 
     Ok(LaunchOutcome { pid, port, web_url })
 }
@@ -1044,11 +1045,13 @@ fn watch_child_process<R: tauri::Runtime>(
     watcher_id: String,
     pid: u32,
     child: tokio::process::Child,
+    safe_home: Option<String>,
 ) {
     // Single source of truth for "no longer running": the watcher removes the
     // map entry (by pid, so a relaunched instance's entry survives) and
     // notifies the frontend for both crashes and clean shutdowns.
     tokio::spawn(observe_child_exit(child, move |status| {
+        safe::clean_up(safe_home.as_deref());
         // Decide before the entry is removed: a fast restart has already
         // registered the new pid, and this exit must not take that window down.
         let ours = match (

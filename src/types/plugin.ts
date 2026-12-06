@@ -128,8 +128,28 @@ export interface PluginEngineCompat {
   reason: string
 }
 
+export interface PluginCatalogSource {
+  name: string
+  state: 'live' | 'cache' | 'unavailable'
+  count: number
+}
+
+export interface PluginChannelVersion {
+  channel: 'stable' | 'beta' | 'alpha'
+  version: string
+  label: string
+  dshRange?: string | null
+}
+
+export interface PluginMatrixTarget {
+  instanceId: string
+  pluginId: string
+  registryId?: string
+}
+
 export interface Plugin {
   id: string
+  catalogs?: string[]
   name: string
   author: string
   category: PluginCategory

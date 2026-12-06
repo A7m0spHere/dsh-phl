@@ -1,11 +1,15 @@
+import { useEffect, useState } from 'react'
 import { ArrowLeft, Github, Package2 } from 'lucide-react'
 import { openExternal } from '@/lib/desktop'
 import { formatDate } from '@/lib/format'
-import { latestRelease, PLUGIN_CATEGORY_LABELS, type Plugin, type PluginCategory } from '@/types'
-import { Badge, Button, Dropdown } from '@/components/ui'
+import { parseThrownError } from '@/lib/errorCodes'
+import { repository } from '@/services'
+import { latestRelease, PLUGIN_CATEGORY_LABELS, type Plugin, type PluginCategory, type PluginChannelVersion } from '@/types'
+import { Badge, Button, Dropdown, Field, Select } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
 import { InstanceTile } from '@/components/instance'
 import { AuthorBadge, PluginAvatar, Popularity, SourceBadge, TransferInline } from './visuals'
+import { PluginMatrix } from './PluginMatrix'
 
 /** The props the detail view needs; all state stays in PluginsPage. */
 export interface PluginDetailProps {
@@ -20,10 +24,12 @@ export interface PluginDetailProps {
   installing: boolean
   setDetailId: (id: string | null) => void
   setScope: (id: string) => void
-  onInstall: (id: string) => void
+  onInstall: (id: string, requestedVersion?: string) => void
   onRequireInstance: (run: (target: { id: string }) => void) => void
   onCreateInstance: () => void
 }
+
+const CHANNEL_LABELS = { stable: '稳定版', beta: '测试版', alpha: '开发版' } as const
 
 export function PluginDetailView(props: PluginDetailProps) {
   const {
@@ -41,6 +47,33 @@ export function PluginDetailView(props: PluginDetailProps) {
     onCreateInstance,
   } = props
   const detailNpmPkg = detail.source.kind === 'npm' ? detail.source.pkg : null
+  const [channels, setChannels] = useState<PluginChannelVersion[] | null>(null)
+  const [selection, setSelection] = useState('')
+  const [channelError, setChannelError] = useState<string | null>(null)
+  const [request, setRequest] = useState(0)
+  const canChooseChannel = detail.source.kind !== 'tarball'
+  useEffect(() => {
+    if (!canChooseChannel) return
+    let active = true
+    setChannels(null)
+    setSelection('')
+    setChannelError(null)
+    void repository.listPluginChannels(detail).then((items) => {
+      if (!active) return
+      setChannels(items)
+      setSelection(items.find((item) => item.channel === 'stable')?.version ?? '')
+    }, (err) => {
+      if (active) setChannelError(parseThrownError(err).message)
+    })
+    return () => { active = false }
+  }, [detail, canChooseChannel, request])
+  const choice = channels?.find((item) => item.version === selection)
+  const selectedLabel = choice?.label ?? (!canChooseChannel ? latestRelease(detail)?.version : undefined)
+  const alreadyInstalled = !!installedVersion && (installedVersion === selectedLabel || !canChooseChannel)
+  const offerDefaultBranch = detail.source.kind === 'github' && !installedVersion &&
+    !choice && (channelError !== null || channels?.length === 0)
+  const requestedVersion = offerDefaultBranch ? 'HEAD' : choice?.version
+  const installLabel = offerDefaultBranch ? '安装默认分支（版本可能变化）' : ('安装 ' + (selectedLabel ?? '')).trim()
 
   return (
     <PageShell
@@ -75,6 +108,7 @@ export function PluginDetailView(props: PluginDetailProps) {
                   <h2 className="text-lg font-medium text-ink">{detail.name}</h2>
                   {detail.official && <Badge tone="accent">官方</Badge>}
                   <SourceBadge plugin={detail} />
+                  {detail.catalogs?.map((source) => <Badge key={source} tone="neutral">{source}</Badge>)}
                   <Badge tone="outline">
                     {PLUGIN_CATEGORY_LABELS[detail.category as PluginCategory] ?? detail.category}
                   </Badge>
@@ -178,19 +212,26 @@ export function PluginDetailView(props: PluginDetailProps) {
                   插件只装入这个实例的 profile（{instance.profile}），不影响其他实例。
                 </div>
                 <div className="mt-3">
-                  {installedVersion ? (
-                    <Badge tone="neutral">已安装</Badge>
-                  ) : installing ? (
-                    <Badge tone="warn">正在安装…</Badge>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      block
-                      onClick={() => onRequireInstance((target) => onInstall(target.id))}
-                    >
-                      安装 {latestRelease(detail)?.version ?? ''}
-                    </Button>
+                  {installedVersion && <Badge tone="neutral">当前版本 {installedVersion}</Badge>}
+                  {canChooseChannel && (
+                    <div className="mt-2 space-y-2">
+                      <Field label="版本通道" hint={choice ? (choice.dshRange ? '要求 DSH ' + choice.dshRange : 'DSH 兼容性未知') : undefined}>
+                        <Select value={selection} onChange={(event) => setSelection(event.target.value)} disabled={installing || !channels?.length}>
+                          <option value="">{channels ? '请选择可用版本' : channelError ? '查询失败' : '正在查询版本…'}</option>
+                          {channels?.map((item) => (
+                            <option key={item.channel} value={item.version}>{CHANNEL_LABELS[item.channel]} · {item.label}</option>
+                          ))}
+                        </Select>
+                      </Field>
+                      {channelError && <div className="text-xs text-warn">版本查询失败。<Button size="xs" variant="ghost" onClick={() => setRequest((n) => n + 1)}>重试</Button></div>}
+                      {channels?.length === 0 && <p className="text-xs text-ink-faint">该来源暂无可选版本。</p>}
+                    </div>
                   )}
+                  <Button className="mt-2" variant="primary" block
+                    disabled={installing || alreadyInstalled || (canChooseChannel && !requestedVersion)}
+                    onClick={() => onRequireInstance((target) => onInstall(target.id, requestedVersion))}>
+                    {installing ? '正在安装…' : alreadyInstalled ? '已安装此版本' : installLabel}
+                  </Button>
                 </div>
               </>
             ) : (
@@ -204,6 +245,7 @@ export function PluginDetailView(props: PluginDetailProps) {
               </>
             )}
           </div>
+          <PluginMatrix key={detail.id} catalogPlugin={detail} stableVersion={channels?.find((item) => item.channel === 'stable')?.label} />
         </div>
       </div>
     </PageShell>

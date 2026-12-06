@@ -101,7 +101,7 @@ impl Fixture {
     }
     fn prepare(&self, phase: Phase) {
         std::fs::create_dir_all(self.stage().join("dsh-home")).unwrap();
-        write_journal(&self.dir(), ID, phase).unwrap();
+        write_journal(&self.dir(), ID, phase, None).unwrap();
     }
     async fn recover(&self) -> Result<(), String> {
         recover(&self.dir(), &manifest()).await
@@ -117,6 +117,7 @@ impl Fixture {
             &Processes::default(),
             &Arc::new(AtomicBool::new(false)),
             &|_| {},
+            false,
             hook,
         )
         .await
@@ -139,6 +140,105 @@ fn manifest() -> InstanceManifest {
         "favorite": false, "env": {}, "args": []
     }))
     .unwrap()
+}
+
+#[tokio::test]
+async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversations() {
+    let f = Fixture::new("bindings-after-promotion").await;
+    let mut current = manifest();
+    current.version_id = "dsh-0.2.0".into();
+    current.runtime_id = "node-24".into();
+    crate::instances::manifest::write_manifest(&f.dir(), &current)
+        .await
+        .unwrap();
+    let meta = f.dir().join("snapshots").join(SNAP).join("snapshot.json");
+    let mut snapshot: SnapshotFile =
+        serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+    snapshot.runtime_id = "node-22".into();
+    std::fs::write(&meta, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    write(&f.root.join("versions/0.1.0/lib/bin.js"), b"fixture");
+    write(
+        &crate::launch::runtime_bin_dir(&f.root, "node-22").join(crate::launch::node_binary()),
+        b"fixture",
+    );
+
+    let live = conversations(&f.home());
+    let interrupted = run(
+        &f.root,
+        ID,
+        SNAP,
+        &Processes::default(),
+        &Arc::new(AtomicBool::new(false)),
+        &|_| {},
+        true,
+        &|point| {
+            if point == Point::Promoted {
+                Err("interrupted".into())
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .await;
+    assert_eq!(interrupted.unwrap_err(), "interrupted");
+    assert!(f.backup().exists());
+    assert_eq!(
+        load_manifest(&f.dir(), ID).await.unwrap().version_id,
+        current.version_id
+    );
+
+    let mut sibling = manifest();
+    sibling.id = "healthy-sibling".into();
+    crate::instances::create_instance_inner(&f.root, sibling)
+        .await
+        .unwrap();
+    let mut changed = current.clone();
+    changed.version_id = "dsh-0.3.0".into();
+    crate::instances::manifest::write_manifest(&f.dir(), &changed)
+        .await
+        .unwrap();
+    let processes = Processes::default();
+    let registry = crate::launch::Registry::default();
+    let locks = crate::resources::ResourceLocks::default();
+    let listed = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
+        .await
+        .unwrap();
+    let affected = listed
+        .iter()
+        .find(|record| record.manifest.id == ID)
+        .unwrap();
+    assert!(affected
+        .snapshot_recovery
+        .as_deref()
+        .unwrap()
+        .contains("版本绑定已被其他操作修改"));
+    let healthy = listed
+        .iter()
+        .find(|record| record.manifest.id == "healthy-sibling")
+        .unwrap();
+    assert!(healthy.snapshot_recovery.is_none());
+    assert!(f.stage().join(JOURNAL).is_file() && f.backup().exists());
+
+    crate::instances::manifest::write_manifest(&f.dir(), &current)
+        .await
+        .unwrap();
+    let recovered = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
+        .await
+        .unwrap();
+    assert_eq!(recovered.len(), 2);
+    let record = recovered
+        .iter()
+        .find(|record| record.manifest.id == ID)
+        .unwrap();
+    assert!(record.snapshot_recovery.is_none());
+    assert_eq!(record.manifest.version_id, "dsh-0.1.0");
+    assert_eq!(record.manifest.runtime_id, "node-22");
+    assert_eq!(
+        std::fs::read(f.home().join("settings.yaml")).unwrap(),
+        b"snapshot-config"
+    );
+    assert_eq!(conversations(&f.home()), live);
+    assert!(!f.stage().exists() && !f.backup().exists());
 }
 
 fn write(path: &Path, bytes: &[u8]) {
@@ -472,6 +572,7 @@ async fn cancellation_after_copying_sessions_never_moves_the_originals() {
         &Processes::default(),
         &flag,
         &|_| {},
+        false,
         &|point| {
             if point == Point::SessionsCopied {
                 flag.store(true, Ordering::SeqCst);
@@ -696,7 +797,7 @@ fn crash_worker() {
     let point = std::env::var("PHL_SNAPSHOT_CRASH_POINT").unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         if point == "recover" {
-            super::super::recover_pending_restores(
+            let failures = super::super::recover_pending_restores(
                 &root,
                 &Processes::default(),
                 &crate::launch::Registry::default(),
@@ -704,6 +805,7 @@ fn crash_worker() {
             )
             .await
             .unwrap();
+            assert!(failures.is_empty(), "{failures:?}");
         } else {
             run(
                 &root,
@@ -712,6 +814,7 @@ fn crash_worker() {
                 &Processes::default(),
                 &Arc::new(AtomicBool::new(false)),
                 &|_| {},
+                false,
                 &|at| {
                     if format!("{at:?}") == point {
                         std::fs::write(root.join("crash.ready"), b"ready").unwrap();

@@ -10,6 +10,7 @@ import {
   Package,
   Pencil,
   Play,
+  Shield,
   Square,
   Camera,
   Download,
@@ -23,6 +24,7 @@ import {
   chooseSaveFile,
   exportInstanceBundle,
   exportInstanceTemplate,
+  isDesktop,
 
   openExternal,
   previewInstanceExport,
@@ -47,6 +49,18 @@ export function useInstanceActions(instance: Instance | undefined) {
   // re-renders the card list when navigation happens, so the 查看详情 entry
   // can hide itself on the page that already *is* the detail.
   const onDetailPage = useUIStore((s) => s.route.name === 'instance' && s.route.id === id)
+
+  const startSafeMode = useCallback(async () => {
+    if (!id || !isDesktop) return
+    const lifecycle = useInstanceStore.getState()
+    const state = lifecycle.stateOf(id)
+    if (state.status === 'running' && state.lastWebuiError && !state.safeMode) {
+      if (!(await lifecycle.stop(id))) return
+    } else if (state.status !== 'stopped' && state.status !== 'error') {
+      return
+    }
+    await lifecycle.launch(id, { safeMode: true })
+  }, [id])
 
   const clone = useCallback(async () => {
     if (!instance) return
@@ -147,7 +161,7 @@ export function useInstanceActions(instance: Instance | undefined) {
     // The launch-captured URL carries DSH's per-boot auth token; the bare
     // host:port only works if the log line was never found.
     const state = useInstanceStore.getState().stateOf(instance!.id)
-    return state.webUrl ?? `http://localhost:${instance!.port}`
+    return state.webUrl ?? `http://localhost:${state.activePort ?? instance!.port}`
   }
 
   /** The single "打开 WebUI" entry: embedded window per instance (browser
@@ -263,6 +277,13 @@ export function useInstanceActions(instance: Instance | undefined) {
         icon: running ? <Square size={13} /> : <Play size={13} />,
         onSelect: () => store.toggle(id),
       },
+      ...(isDesktop ? [{
+        id: 'safe-start',
+        label: '以安全模式启动',
+        icon: <Shield size={13} />,
+        disabled: status !== 'stopped' && status !== 'error',
+        onSelect: startSafeMode,
+      }] : []),
       {
         id: 'open',
         label: '打开 WebUI',
@@ -351,7 +372,7 @@ export function useInstanceActions(instance: Instance | undefined) {
         onSelect: remove,
       },
     ]
-  }, [instance, id, store, ui, onDetailPage, rename, clone, snapshot, remove, revealFolder, openWebUI, openWebUIInBrowser])
+  }, [instance, id, store, ui, onDetailPage, rename, clone, snapshot, remove, revealFolder, openWebUI, openWebUIInBrowser, startSafeMode])
 
   return {
     clone,
@@ -362,6 +383,7 @@ export function useInstanceActions(instance: Instance | undefined) {
     revealFolder,
     openWebUI,
     openWebUIInBrowser,
+    startSafeMode,
     exportBundle,
     menuItems,
   }

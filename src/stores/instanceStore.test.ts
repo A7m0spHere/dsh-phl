@@ -51,6 +51,21 @@ beforeEach(async () => {
 })
 
 describe('process panel controls', () => {
+  it('keeps safe mode and its temporary port out of the saved instance', async () => {
+    useInstanceStore.setState({ states: {} })
+    mocks.launch.mockResolvedValue({ pid: 200, port: 3085 })
+    mocks.stop.mockResolvedValue(undefined)
+    const store = useInstanceStore.getState()
+    await store.launch('test', { safeMode: true, autoOpenWebUi: false })
+    expect(mocks.launch.mock.calls[0][1]).toMatchObject({ safeMode: true })
+    expect(store.stateOf('test')).toMatchObject({ status: 'running', safeMode: true, activePort: 3085 })
+    expect(store.portsInUse().get(3085)).toBe(instance.name)
+    expect(await store.stop('test')).toBe(true)
+    await store.flushWrites()
+    expect(store.byId('test')).toEqual(instance)
+    expect(mocks.saveInstance).not.toHaveBeenCalled()
+  })
+
   it('restarts only after confirmed stop and deduplicates repeated restart clicks', async () => {
     let finishStop!: () => void
     mocks.stop.mockImplementation(() => new Promise<void>((resolve) => { finishStop = resolve }))
@@ -66,6 +81,18 @@ describe('process panel controls', () => {
     expect(mocks.launch).toHaveBeenCalledTimes(1)
     expect(useInstanceStore.getState().stateOf('test').pid).toBe(200)
     expect(useInstanceStore.getState().restarting).toEqual({})
+  })
+
+  it('waits for the stopped instance history to be saved before relaunching', async () => {
+    let finishSave!: () => void
+    mocks.stop.mockResolvedValue(undefined)
+    mocks.saveInstance.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve }))
+    mocks.launch.mockResolvedValue({ pid: 200, port: 3080, webUrl: 'http://localhost:3080/?token=new' })
+    const restarted = useInstanceStore.getState().restart('test')
+    await vi.waitFor(() => expect(mocks.saveInstance).toHaveBeenCalledTimes(1))
+    expect(mocks.launch).not.toHaveBeenCalled()
+    finishSave()
+    expect(await restarted).toBe(true)
   })
 
   it('keeps a failed stop tracked and refuses to spawn a second process on restart', async () => {
