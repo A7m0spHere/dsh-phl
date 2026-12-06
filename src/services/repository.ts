@@ -9,6 +9,7 @@ import type {
   Plugin,
   PluginCatalogSource,
   PluginChannelVersion,
+  PluginMatrixTarget,
   ProcessSample,
   Runtime,
   Snapshot,
@@ -382,7 +383,7 @@ export interface PhlRepository {
    */
   latestPluginVersion(plugin: Plugin): Promise<string | null>
   listPluginChannels(plugin: Plugin): Promise<PluginChannelVersion[]>
-  togglePluginMatrix(pluginId: string, instanceIds: string[], enabled: boolean): Promise<void>
+  togglePluginMatrix(targets: PluginMatrixTarget[], enabled: boolean): Promise<void>
 
   /**
    * Per-plugin `engines.dsh` verdicts (issue #10) for one instance's

@@ -141,6 +141,12 @@ export interface PluginChannelVersion {
   dshRange?: string | null
 }
 
+export interface PluginMatrixTarget {
+  instanceId: string
+  pluginId: string
+  registryId?: string
+}
+
 export interface Plugin {
   id: string
   catalogs?: string[]

@@ -1,6 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
-import type { PluginSource, PluginEngineCompat, PluginCatalogSource, PluginChannelVersion } from '@/types'
+import type { PluginSource, PluginEngineCompat, PluginCatalogSource, PluginChannelVersion, PluginMatrixTarget } from '@/types'
 import type { RemoteInstanceRecord } from './desktopInstances'
 
 /**
@@ -181,8 +181,8 @@ export async function pluginChannels(source: RemotePluginSource, registryBase: s
   return invoke('plugin_channels', { source, registryBase })
 }
 
-export async function togglePluginMatrix(pluginId: string, instanceIds: string[], enabled: boolean): Promise<void> {
-  if (isDesktop) await invoke('toggle_plugin_matrix', { pluginId, instanceIds, enabled })
+export async function togglePluginMatrix(targets: PluginMatrixTarget[], enabled: boolean): Promise<void> {
+  if (isDesktop) await invoke('toggle_plugin_matrix', { request: { targets, enabled } })
 }
 
 export async function setPluginEnabled(

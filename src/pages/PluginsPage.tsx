@@ -44,6 +44,7 @@ import {
 } from '@/features/plugins/visuals'
 import { PluginDiscovery } from '@/features/plugins/discovery'
 import { PluginDetailView } from '@/features/plugins/PluginDetailView'
+import { catalogPluginForInstall, matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { PluginRegistryView } from '@/features/plugins/PluginRegistryView'
 import { PluginInstalledView } from '@/features/plugins/PluginInstalledView'
 
@@ -73,12 +74,12 @@ export function PluginsPanel() {
   const updatable = useMemo(() => {
     if (!instance) return 0
     return instance.plugins.filter((ip) => {
-      const meta = plugins.find((p) => p.id === ip.pluginId)
+      const meta = catalogPluginForInstall(plugins, ip)
       if (!meta || ip.linked || ip.manageable === false) return false
       // Same pure rule the row uses (§M4/R5) — the tab count and the list can
       // never disagree about what counts as updatable.
       return resolveUpdate({
-        check: latestVersions[ip.pluginId],
+        check: latestVersions[meta.id],
         seedLatest: latestRelease(meta)?.version,
         installedVersion: ip.version,
         linked: !!ip.linked,
@@ -371,7 +372,7 @@ export function PluginsPage() {
   )
 
   const reroll = useCallback(() => {
-    const installedIds = new Set(instance?.plugins.map((ip) => ip.pluginId) ?? [])
+    const installedIds = new Set(instance?.plugins.map((ip) => catalogPluginForInstall(plugins, ip)?.id) ?? [])
     const eligible = plugins.filter((p) => !installedIds.has(p.id))
     const recent = new Set(picksSeen)
     const fresh = eligible.filter((p) => !recent.has(p.id))
@@ -399,8 +400,8 @@ export function PluginsPage() {
     const q = query.trim().toLowerCase()
     return instance.plugins
       .map((ip) => {
-        const meta = plugins.find((p) => p.id === ip.pluginId)
-        const check = latestVersions[ip.pluginId]
+        const meta = catalogPluginForInstall(plugins, ip)
+        const check = latestVersions[meta?.id ?? ip.pluginId]
         // Single source of truth for the update interpretation (§M4/R5): the
         // "not up to date" claim only fires when we KNOW a newer version, and
         // checking / error / unresolvable render as an explicit state below.
@@ -439,13 +440,14 @@ export function PluginsPage() {
     if (!instance) return c
     for (const ip of instance.plugins) {
       if (ip.linked || ip.manageable === false) continue
-      const st = latestVersions[ip.pluginId]?.status
+      const meta = catalogPluginForInstall(plugins, ip)
+      const st = latestVersions[meta?.id ?? ip.pluginId]?.status
       if (st === 'checking') c.checking++
       else if (st === 'error') c.failed++
       else if (st === 'unresolvable') c.unresolvable++
     }
     return c
-  }, [instance, latestVersions])
+  }, [instance, latestVersions, plugins])
 
   // Only the instance-scoped views (installed / updates) require an instance.
   // The market itself is always browsable — installs are where a target
@@ -469,8 +471,10 @@ export function PluginsPage() {
 
   const installState = (pluginId: string) =>
     instance ? transferStages[pluginKey(instance.id, pluginId)] : undefined
-  const installedEntry = (pluginId: string) =>
-    instance?.plugins.find((ip) => ip.pluginId === pluginId)
+  const installedEntry = (pluginId: string) => {
+    const plugin = pluginIndex.get(pluginId)
+    return plugin && instance?.plugins.find((ip) => matchesInstalledPlugin(plugin, ip))
+  }
 
   /** Installs need a target instance; browsing never does. */
   const requireInstance = (run: (target: NonNullable<typeof instance>) => void) => {

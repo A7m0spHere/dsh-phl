@@ -659,7 +659,7 @@ class MockRepository implements PhlRepository {
     return [...selected].map(([channel, version]) => ({ channel, version, label: version }))
   }
 
-  async togglePluginMatrix(_pluginId: string, _instanceIds: string[], _enabled: boolean): Promise<void> {
+  async togglePluginMatrix(): Promise<void> {
     await sleep(120)
   }
 

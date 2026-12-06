@@ -241,7 +241,7 @@ export function PluginDetailView(props: PluginDetailProps) {
               </>
             )}
           </div>
-          <PluginMatrix key={detail.id} pluginId={detail.id} stableVersion={channels?.find((item) => item.channel === 'stable')?.label} />
+          <PluginMatrix key={detail.id} catalogPlugin={detail} stableVersion={channels?.find((item) => item.channel === 'stable')?.label} />
         </div>
       </div>
     </PageShell>

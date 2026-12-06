@@ -668,6 +668,8 @@ fn watch_adopted_process<R: tauri::Runtime>(app: AppHandle<R>, rec: PersistedPro
 
 /* ------------------------------- launch ------------------------------- */
 
+type RetainChild<'a> = dyn Fn(&str, u32, tokio::process::Child, Option<String>) + Send + Sync + 'a;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_launch(
     processes: &Processes,
@@ -678,7 +680,7 @@ pub(crate) async fn run_launch(
     // app passes `watch_child_process`; the headless gate passes a recorder —
     // the child stays alive and the gate stops it through the production
     // `terminate_or_gone` path.
-    retain_child: &(dyn Fn(&str, u32, tokio::process::Child, Option<String>) + Send + Sync),
+    retain_child: &RetainChild<'_>,
     root: &Path,
     instance_id: &str,
     version_name: &str,
@@ -694,12 +696,10 @@ pub(crate) async fn run_launch(
     creds: &crate::credentials::Creds,
     on_progress: &Channel<LaunchEvent>,
 ) -> Result<LaunchOutcome, String> {
-    if crate::plugins::matrix::pending(root)? {
-        return Err("存在中断的插件批量操作。请重新打开 PHL 完成恢复后再启动。".into());
-    }
     // Every one of these is pasted into a path or an argv — same whitelist as
     // everywhere else front-end input lands in the filesystem.
     let instance_id = sanitize_version(instance_id)?;
+    crate::plugins::matrix::ensure_launch_ready(root, &instance_id).await?;
     let version_name = sanitize_version(version_name)?;
     let runtime_name = sanitize_version(runtime_name)?;
     let profile = sanitize_version(profile)?;

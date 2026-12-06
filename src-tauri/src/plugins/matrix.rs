@@ -23,13 +23,55 @@ struct Change {
     after: String,
 }
 
-pub(crate) fn pending(root: &Path) -> Result<bool, String> {
+fn pending(root: &Path) -> Result<bool, String> {
     match std::fs::symlink_metadata(root.join(JOURNAL_NAME)) {
         Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => Ok(true),
         Ok(_) => Err("插件批量操作记录不是普通文件，已保留现场".into()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(format!("无法检查插件批量操作记录: {error}")),
     }
+}
+
+async fn read_journal(root: &Path) -> Result<Vec<Change>, String> {
+    if !pending(root)? {
+        return Ok(Vec::new());
+    }
+    let bytes = match tokio::fs::read(root.join(JOURNAL_NAME)).await {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("无法读取插件批量操作记录: {error}")),
+    };
+    let changes: Vec<Change> = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("插件批量操作记录不可读取，已保留现场: {error}"))?;
+    let mut seen = HashSet::new();
+    if changes.is_empty()
+        || changes.iter().any(|change| {
+            !seen.insert(&change.instance_id)
+                || sanitize_segment(&change.instance_id, "实例 id").is_err()
+        })
+    {
+        return Err("插件批量操作记录包含无效或重复的实例，已保留现场".into());
+    }
+    Ok(changes)
+}
+
+pub(crate) async fn affected_instances(root: &Path) -> Result<HashSet<String>, String> {
+    Ok(read_journal(root)
+        .await?
+        .into_iter()
+        .map(|change| change.instance_id)
+        .collect())
+}
+
+pub(crate) async fn ensure_launch_ready(root: &Path, instance_id: &str) -> Result<(), String> {
+    if read_journal(root)
+        .await?
+        .iter()
+        .any(|change| change.instance_id == instance_id)
+    {
+        return Err("此实例有待恢复的插件批量操作，请在实例详情中重试恢复后再启动。".into());
+    }
+    Ok(())
 }
 
 async fn patch_file(root: &Path, id: &str, expected_profile: &str) -> Result<PathBuf, String> {
@@ -59,19 +101,22 @@ async fn read_patch(path: &Path) -> Result<Option<String>, String> {
 }
 
 async fn rollback(root: &Path, processes: &Processes, registry: &Registry) -> Result<(), String> {
-    if !pending(root)? {
+    let changes = read_journal(root).await?;
+    rollback_changes(root, processes, registry, changes).await
+}
+
+async fn rollback_changes(
+    root: &Path,
+    processes: &Processes,
+    registry: &Registry,
+    changes: Vec<Change>,
+) -> Result<(), String> {
+    if changes.is_empty() {
         return Ok(());
     }
     let journal = root.join(JOURNAL_NAME);
-    let changes: Vec<Change> =
-        serde_json::from_slice(&tokio::fs::read(&journal).await.map_err(|e| e.to_string())?)
-            .map_err(|e| format!("插件批量操作记录不可读取，已保留现场: {e}"))?;
     let mut paths = Vec::with_capacity(changes.len());
-    let mut seen = HashSet::new();
     for change in &changes {
-        if !seen.insert(&change.instance_id) {
-            return Err("插件批量操作记录包含重复的实例".into());
-        }
         ensure_launch_available(processes, registry, &change.instance_id, probe_process)?;
         let path = patch_file(root, &change.instance_id, &change.profile_name).await?;
         let current = read_patch(&path).await?;
@@ -86,6 +131,12 @@ async fn rollback(root: &Path, processes: &Processes, registry: &Registry) -> Re
     for (change, (path, restore)) in changes.into_iter().zip(paths) {
         if !restore {
             continue;
+        }
+        if read_patch(&path).await?.as_deref() != Some(change.after.as_str()) {
+            return Err(format!(
+                "实例 {} 的插件配置已另行修改，已保留恢复记录",
+                change.instance_id
+            ));
         }
         match change.before {
             Some(text) => write_durable(&path, text.as_bytes())?,
@@ -105,13 +156,39 @@ pub(crate) async fn recover_pending(
     registry: &Registry,
     locks: &ResourceLocks,
 ) -> Result<(), String> {
-    if !pending(root)? {
+    let affected = affected_instances(root).await?;
+    if affected.is_empty() {
         return Ok(());
     }
+    let resources: Vec<_> = affected.iter().cloned().map(Resource::Instance).collect();
     let _lock = locks
-        .acquire(&[Resource::DataRoot])
+        .acquire(&resources)
         .map_err(|error| error.to_string())?;
-    rollback(root, processes, registry).await
+    // A bulk operation may have finished between the first read and the lock.
+    // Only recover a journal for which every instance is now locked.
+    let changes = read_journal(root).await?;
+    if changes
+        .iter()
+        .any(|change| !affected.contains(&change.instance_id))
+    {
+        return Err("插件批量操作记录已更新，请重试恢复。".into());
+    }
+    rollback_changes(root, processes, registry, changes).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatrixRequest {
+    targets: Vec<MatrixTarget>,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MatrixTarget {
+    instance_id: String,
+    plugin_id: String,
+    registry_id: Option<String>,
 }
 
 #[tauri::command]
@@ -121,11 +198,10 @@ pub async fn toggle_plugin_matrix(
     registry: State<'_, Registry>,
     locks: State<'_, ResourceLocks>,
     tasks: State<'_, Tasks>,
-    plugin_id: String,
-    instance_ids: Vec<String>,
-    enabled: bool,
+    request: MatrixRequest,
 ) -> Result<(), String> {
-    if instance_ids.is_empty() {
+    let MatrixRequest { targets, enabled } = request;
+    if targets.is_empty() {
         return Err("请选择要更改的实例".into());
     }
     guarded(
@@ -146,8 +222,8 @@ pub async fn toggle_plugin_matrix(
             let mut seen = HashSet::new();
             let mut paths = Vec::new();
             let mut changes = Vec::new();
-            for id in &instance_ids {
-                let id = sanitize_segment(id, "实例 id")?;
+            for target in &targets {
+                let id = sanitize_segment(&target.instance_id, "实例 id")?;
                 if !seen.insert(id.clone()) {
                     continue;
                 }
@@ -165,7 +241,13 @@ pub async fn toggle_plugin_matrix(
                 let plugin = scan_plugins(profile)
                     .await
                     .into_iter()
-                    .find(|plugin| plugin.plugin_id == plugin_id)
+                    .find(|plugin| {
+                        plugin.plugin_id == target.plugin_id
+                            && target
+                                .registry_id
+                                .as_ref()
+                                .is_none_or(|id| &plugin.registry_id == id)
+                    })
                     .ok_or_else(|| format!("实例 {id} 没有安装此插件"))?;
                 let registry_id = super::sanitize_pkg_path(&plugin.registry_id)?;
                 if plugin.linked
@@ -262,6 +344,7 @@ mod tests {
         let root = work.path();
         let a = fixture(root, "matrix-a").await;
         let b = fixture(root, "matrix-b").await;
+        fixture(root, "matrix-unaffected").await;
         let before = "[]\r\n";
         let after = "- id: plugin\n  disabled: true\n";
         let journal = root.join(JOURNAL_NAME);
@@ -277,21 +360,41 @@ mod tests {
         write_durable(&a, after.as_bytes()).unwrap();
         write_durable(&b, b"# changed elsewhere\n[]\n").unwrap();
         write_durable(&journal, &serde_json::to_vec(&changes).unwrap()).unwrap();
-        assert!(rollback(root, &Processes::default(), &Registry::default())
+        let processes = Processes::default();
+        let registry = Registry::default();
+        let locks = ResourceLocks::default();
+        let _unrelated = locks
+            .acquire(&[Resource::Instance("matrix-unaffected".into())])
+            .unwrap();
+        let listed = crate::instances::list_with_recovery(root, &processes, &registry, &locks)
             .await
-            .is_err());
+            .unwrap();
+        assert_eq!(listed.len(), 3);
+        for record in listed {
+            let id = &record.manifest.id;
+            let involved = id != "matrix-unaffected";
+            assert_eq!(record.plugin_matrix_recovery.is_some(), involved, "{id}");
+            assert_eq!(
+                ensure_launch_ready(root, id).await.is_err(),
+                involved,
+                "{id}"
+            );
+        }
         assert_eq!(std::fs::read_to_string(&a).unwrap(), after);
+        assert_eq!(
+            std::fs::read_to_string(&b).unwrap(),
+            "# changed elsewhere\n[]\n"
+        );
         assert!(journal.is_file());
 
         write_durable(&b, before.as_bytes()).unwrap();
-        recover_pending(
-            root,
-            &Processes::default(),
-            &Registry::default(),
-            &ResourceLocks::default(),
-        )
-        .await
-        .unwrap();
+        let listed = crate::instances::list_with_recovery(root, &processes, &registry, &locks)
+            .await
+            .unwrap();
+        assert!(listed
+            .iter()
+            .all(|record| record.plugin_matrix_recovery.is_none()));
+        assert!(ensure_launch_ready(root, "matrix-a").await.is_ok());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), before);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), before);
         assert!(!journal.exists());

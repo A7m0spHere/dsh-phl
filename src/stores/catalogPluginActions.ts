@@ -2,6 +2,7 @@ import { Cancelled, repository } from '@/services'
 import { isInstanceLiveForSnapshot, type InstalledPlugin } from '@/types'
 import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
+import { catalogPluginForInstall, matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
 import { instanceState } from './storeRefs'
 import { useUIStore } from './uiStore'
@@ -67,11 +68,13 @@ function launchLatestChecks(get: CatalogGet, set: CatalogSet, instanceId: string
   if (!instance) return []
   const runs: Promise<void>[] = []
   for (const installed of instance.plugins) {
-    if (installed.linked || installed.manageable === false || !get().pluginById(installed.pluginId)) continue
-    const current = get().latestVersions[installed.pluginId]
+    if (installed.linked || installed.manageable === false) continue
+    const plugin = catalogPluginForInstall(get().plugins, installed)
+    if (!plugin) continue
+    const current = get().latestVersions[plugin.id]
     if (current?.status === 'checking') continue
     if (!force && current !== undefined && current.status !== 'error') continue
-    runs.push(startLatestCheck(get, set, installed.pluginId))
+    runs.push(startLatestCheck(get, set, plugin.id))
   }
   return runs
 }
@@ -95,7 +98,7 @@ export function createPluginActions(
         set((current) => ({ pluginTransfers: { ...current.pluginTransfers, [key]: transfer } }))
 
       try {
-        const installed = instance.plugins.some((item) => item.pluginId === pluginId)
+        const installed = instance.plugins.some((item) => matchesInstalledPlugin(plugin, item))
         if (isDesktop && installed && instance.managementMode !== 'external') {
           const store = instanceState()
           if (isInstanceLiveForSnapshot(store.stateOf(instanceId).status)) {
@@ -130,10 +133,10 @@ export function createPluginActions(
         // the correct level shows immediately instead of waiting for the
         // next full disk reload of the instance record.
         patchInstancePlugins(instanceId, (plugins) =>
-          plugins.some((installed) => installed.pluginId === pluginId)
+          plugins.some((installed) => matchesInstalledPlugin(plugin, installed))
             ? plugins.map((installed) =>
-                installed.pluginId === pluginId
-                  ? { ...installed, version, registryId, enabled: true, ...(trust ? { trust } : {}) }
+                matchesInstalledPlugin(plugin, installed)
+                  ? { ...installed, pluginId, version, registryId, enabled: true, ...(trust ? { trust } : {}) }
                   : installed,
               )
             : [...plugins, { pluginId, version, registryId, enabled: true, ...(trust ? { trust } : {}) }],
@@ -201,7 +204,7 @@ export function createPluginActions(
       if (pluginToggles.has(key)) return
       pluginToggles.add(key)
       try {
-        const label = get().pluginById(pluginId)?.name ?? pluginId
+        const label = catalogPluginForInstall(get().plugins, installed)?.name ?? pluginId
         if (!installed.linked) {
           try {
             await repository.setPluginEnabled(instance, installed, enabled)
@@ -236,7 +239,7 @@ export function createPluginActions(
       if (!instance) return
       const removed = instance.plugins.find((plugin) => plugin.pluginId === pluginId)
       if (!removed) return
-      const label = get().pluginById(pluginId)?.name ?? pluginId
+      const label = catalogPluginForInstall(get().plugins, removed)?.name ?? pluginId
       if (!removed.linked) {
         // Pending on the card while the tree walk runs: before this the row
         // sat unchanged (or vanished, for pinned rows) until the command

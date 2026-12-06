@@ -1,44 +1,44 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button } from '@/components/ui'
 import { parseThrownError } from '@/lib/errorCodes'
+import { matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { repository } from '@/services'
 import { useInstanceStore, useUIStore } from '@/stores'
-import { isInstanceLiveForSnapshot, type PluginEngineCompat } from '@/types'
+import { refreshPluginMatrixRecovery } from '@/stores/instanceMatrixRecovery'
+import { isInstanceLiveForSnapshot, type Plugin, type PluginEngineCompat } from '@/types'
 
-export function PluginMatrix({ pluginId, stableVersion }: { pluginId: string; stableVersion?: string }) {
+export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: Plugin; stableVersion?: string }) {
   const instances = useInstanceStore((s) => s.instances)
   const states = useInstanceStore((s) => s.states)
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [compat, setCompat] = useState<Record<string, PluginEngineCompat>>({})
-  const installedIds = useMemo(() => instances
-    .filter((instance) => instance.plugins.some((plugin) => plugin.pluginId === pluginId))
-    .map((instance) => instance.id), [instances, pluginId])
-  const installedKey = installedIds.join('\n')
+  const installed = useMemo(() => instances.flatMap((instance) => {
+    const plugin = instance.plugins.find((item) => matchesInstalledPlugin(catalogPlugin, item))
+    return plugin ? [{ instance, plugin }] : []
+  }), [instances, catalogPlugin])
 
   useEffect(() => {
-    if (!open || !installedKey) return
+    if (!open || !installed.length) return
     let active = true
     setCompat({})
-    void Promise.all(installedKey.split('\n').map(async (id) => {
+    void Promise.all(installed.map(async ({ instance: { id }, plugin }) => {
       try {
         const results = await repository.installedPluginCompat(id)
-        return [id, results.find((item) => item.pluginId === pluginId)] as const
+        return [id, results.find((item) => plugin.registryId ? item.registryId === plugin.registryId : item.pluginId === plugin.pluginId)] as const
       } catch { return [id, undefined] as const }
     })).then((results) => {
       if (active) setCompat(Object.fromEntries(results.filter((pair) => pair[1] !== undefined)) as Record<string, PluginEngineCompat>)
     })
     return () => { active = false }
-  }, [installedKey, pluginId, open])
+  }, [installed, open])
 
-  const rows = instances.flatMap((instance) => {
-    const plugin = instance.plugins.find((item) => item.pluginId === pluginId)
-    if (!plugin) return []
+  const rows = installed.map(({ instance, plugin }) => {
     const live = isInstanceLiveForSnapshot(states[instance.id]?.status ?? 'stopped')
     const protectedPlugin = instance.managementMode === 'external' || plugin.linked || plugin.manageable === false ||
       (plugin.registryId ?? plugin.pluginId).toLowerCase().startsWith('@deepseek-ai/')
-    return [{ instance, plugin, live, protectedPlugin }]
+    return { instance, plugin, live, protectedPlugin }
   })
   const editable = rows.filter((row) => !row.live && !row.protectedPlugin)
   const targets = editable.filter((row) => selected.includes(row.instance.id))
@@ -54,17 +54,20 @@ export function PluginMatrix({ pluginId, stableVersion }: { pluginId: string; st
     }))) return
     setBusy(true)
     try {
-      await repository.togglePluginMatrix(pluginId, changing.map((row) => row.instance.id), enabled)
+      await repository.togglePluginMatrix(changing.map(({ instance, plugin }) => ({
+        instanceId: instance.id, pluginId: plugin.pluginId, registryId: plugin.registryId,
+      })), enabled)
       const store = useInstanceStore.getState()
       for (const { instance } of changing) {
         const current = store.byId(instance.id)
         if (current) await store.updateInstance(instance.id, {
-          plugins: current.plugins.map((plugin) => plugin.pluginId === pluginId ? { ...plugin, enabled } : plugin),
+          plugins: current.plugins.map((plugin) => matchesInstalledPlugin(catalogPlugin, plugin) ? { ...plugin, enabled } : plugin),
         })
       }
       ui.toast({ kind: 'success', title: action + '完成' })
     } catch (error) {
       ui.toast({ kind: 'error', title: action + '失败', message: parseThrownError(error).message })
+      await refreshPluginMatrixRecovery().catch((err) => console.warn('[phl] plugin matrix state refresh failed', err))
     } finally {
       setBusy(false)
     }

@@ -157,7 +157,7 @@ fn make_plugin(
     title: &str,
     summary: &str,
 ) -> Option<PluginMeta> {
-    let id = repo.or(npm)?.to_string();
+    let id = npm.or(repo)?.to_string();
     let official = repo.is_some_and(|name| name.starts_with("deepseek-ai/"))
         || npm.is_some_and(|name| name.starts_with("@deepseek-ai/"));
     Some(PluginMeta {
@@ -269,37 +269,49 @@ fn github_search(value: &Value) -> Option<Vec<PluginMeta>> {
     )
 }
 
+fn repo_root(url: &str) -> Option<String> {
+    let path = url.strip_prefix("https://github.com/")?;
+    let mut parts = path.split('/');
+    let slug = format!("{}/{}", parts.next()?, parts.next()?);
+    repo_slug(&slug).map(str::to_ascii_lowercase)
+}
+
 pub(super) fn merge(datasets: Vec<Vec<PluginMeta>>) -> Vec<PluginMeta> {
-    let mut out: Vec<PluginMeta> = Vec::new();
-    let mut seen = HashMap::new();
-    for plugin in datasets.into_iter().flatten() {
-        let repo = plugin
-            .repo_url
-            .as_deref()
-            .and_then(repo_slug)
-            .map(|value| format!("repo:{}", value.to_ascii_lowercase()));
-        let npm = match &plugin.source {
-            PluginSourceWire::Npm { pkg } => Some(format!("npm:{}", pkg.to_ascii_lowercase())),
+    let (packages, others): (Vec<_>, Vec<_>) = datasets
+        .into_iter()
+        .flatten()
+        .partition(|plugin| matches!(plugin.source, PluginSourceWire::Npm { .. }));
+    let mut out = Vec::new();
+    let mut indices = HashMap::new();
+    let mut npm_repos: HashMap<String, Option<String>> = HashMap::new();
+
+    for mut plugin in packages {
+        let PluginSourceWire::Npm { pkg } = &plugin.source else {
+            unreachable!("partition keeps npm sources here");
+        };
+        let id = pkg.to_ascii_lowercase();
+        if let Some(repo) = plugin.repo_url.as_deref().and_then(repo_root) {
+            let package = npm_repos.entry(repo).or_insert_with(|| Some(id.clone()));
+            if package.as_ref() != Some(&id) {
+                *package = None;
+            }
+        }
+        plugin.id.clone_from(&id);
+        insert(&mut out, &mut indices, id, plugin);
+    }
+    for plugin in others {
+        // A repo-level result can enrich a single known package. When the repo
+        // has several packages, it does not identify any one of their installs.
+        let package = match &plugin.source {
+            PluginSourceWire::Github { repo } => repo_slug(repo)
+                .and_then(|repo| npm_repos.get(&repo.to_ascii_lowercase()))
+                .and_then(Option::as_ref),
             _ => None,
         };
-        let id = format!("id:{}", plugin.id.to_ascii_lowercase());
-        let keys = [Some(id), repo, npm];
-        let existing = keys.iter().flatten().find_map(|key| seen.get(key).copied());
-        let index = if let Some(index) = existing {
-            let existing: &mut PluginMeta = &mut out[index];
-            for source in plugin.catalogs {
-                if !existing.catalogs.contains(&source) {
-                    existing.catalogs.push(source);
-                }
-            }
-            index
-        } else {
-            out.push(plugin);
-            out.len() - 1
-        };
-        for key in keys.into_iter().flatten() {
-            seen.entry(key).or_insert(index);
-        }
+        let id = package
+            .cloned()
+            .unwrap_or_else(|| plugin.id.to_ascii_lowercase());
+        insert(&mut out, &mut indices, id, plugin);
     }
     out.sort_by(|left, right| {
         right
@@ -308,6 +320,24 @@ pub(super) fn merge(datasets: Vec<Vec<PluginMeta>>) -> Vec<PluginMeta> {
             .then(left.id.cmp(&right.id))
     });
     out
+}
+
+fn insert(
+    out: &mut Vec<PluginMeta>,
+    indices: &mut HashMap<String, usize>,
+    id: String,
+    plugin: PluginMeta,
+) {
+    let index = *indices.entry(id).or_insert(out.len());
+    if let Some(existing) = out.get_mut(index) {
+        for source in plugin.catalogs {
+            if !existing.catalogs.contains(&source) {
+                existing.catalogs.push(source);
+            }
+        }
+    } else {
+        out.push(plugin);
+    }
 }
 
 #[cfg(test)]
@@ -330,7 +360,7 @@ mod tests {
                 .unwrap();
         let merged = merge(vec![a, b, c]);
         assert_eq!(merged.len(), 1);
-        assert_eq!(merged[0].id, "team/demo");
+        assert_eq!(merged[0].id, "@team/demo");
         assert_eq!(merged[0].catalogs, ["dsh-market", "dsh-plug.in", "GitHub"]);
         assert_eq!(
             merged[0].source,
@@ -340,5 +370,36 @@ mod tests {
         );
         assert!(repo_slug("https://example.test/team/demo").is_none());
         assert!(market_index(&serde_json::json!({"format":2,"plugins":[]})).is_none());
+    }
+
+    #[test]
+    fn npm_packages_in_one_repo_keep_their_own_sources_and_ids() {
+        let repo = "314857493/dsh-vision";
+        let route = "dsh-vision-proxy-route";
+        let eyes = "dsh-vision-free-eyes";
+        let entry = |name| {
+            serde_json::json!({
+                "name": name,
+                "repository": {"url": format!("https://github.com/{repo}")},
+                "versions": [{"source": {"type": "npm"}}]
+            })
+        };
+        let market =
+            market_index(&serde_json::json!({"format": 1, "plugins": [entry(route), entry(eyes)]}))
+                .unwrap();
+        let other = make_plugin("awesome-dsh-plugin", Some(repo), Some(route), "", "").unwrap();
+        let github = make_plugin("GitHub", Some(repo), None, "", "").unwrap();
+        let merged = merge(vec![vec![other], market, vec![github]]);
+
+        for (name, catalogs) in [
+            (route, vec!["awesome-dsh-plugin", "dsh-market"]),
+            (eyes, vec!["dsh-market"]),
+        ] {
+            let package = merged.iter().find(|plugin| plugin.id == name).unwrap();
+            assert_eq!(package.source, PluginSourceWire::Npm { pkg: name.into() });
+            assert_eq!(package.catalogs, catalogs);
+        }
+        let repo_entry = merged.iter().find(|plugin| plugin.id == repo).unwrap();
+        assert_eq!(repo_entry.catalogs, ["GitHub"]);
     }
 }

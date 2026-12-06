@@ -175,7 +175,7 @@ export const tauriPluginOverrides: Pick<
   installPlugin,
   latestPluginVersion,
   listPluginChannels: (plugin) => desktop.pluginChannels(plugin.source, npmRegistryBase()),
-  togglePluginMatrix: (pluginId, instanceIds, enabled) => desktop.togglePluginMatrix(pluginId, instanceIds, enabled),
+  togglePluginMatrix: (targets, enabled) => desktop.togglePluginMatrix(targets, enabled),
   installedPluginCompat,
   pluginHealthCheck,
   pluginHealthRepair,

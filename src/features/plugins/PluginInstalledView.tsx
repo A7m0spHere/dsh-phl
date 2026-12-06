@@ -202,7 +202,8 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
       ) : (
         <motion.ul variants={stagger(0.03)} initial="hidden" animate="show" className="space-y-1.5">
           {rows.map((row) => {
-            const stage = p.installStateFor(row.pluginId)
+            const installId = row.meta?.id ?? row.pluginId
+            const stage = p.installStateFor(installId) ?? p.installStateFor(row.pluginId)
             return (
               <motion.li
                 key={row.pluginId}
@@ -314,7 +315,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                           size="sm"
                           variant="primary"
                           onClick={() =>
-                            void updateWithTrustWarning(row, () => p.install(instanceId, row.pluginId))
+                            void updateWithTrustWarning(row, () => p.install(instanceId, installId))
                           }
                         >
                           <ArrowUpCircle size={12} />
@@ -360,7 +361,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                     )}
                   </div>
                 </div>
-                <TransferInline instanceId={instanceId} pluginId={row.pluginId} />
+                <TransferInline instanceId={instanceId} pluginId={p.installStateFor(installId) ? installId : row.pluginId} />
               </motion.li>
             )
           })}

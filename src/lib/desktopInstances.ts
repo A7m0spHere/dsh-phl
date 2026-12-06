@@ -54,6 +54,7 @@ export interface RemoteInstanceRecord {
    */
   readiness?: string | null
   importFailures?: string[]
+  pluginMatrixRecovery?: string
   managementMode?: 'managed-copy' | 'external' | 'pack-installed'
   source?: 'created' | 'adopted' | 'phlpack'
   externalHome?: string | null
@@ -85,7 +86,7 @@ export interface RemoteSnapshotInfo {
 /** The manifest fields Rust persists — the record minus everything derived. */
 export type RemoteInstanceManifest = Omit<
   RemoteInstanceRecord,
-  'dshHome' | 'workspace' | 'plugins' | 'snapshots'
+  'dshHome' | 'workspace' | 'plugins' | 'snapshots' | 'pluginMatrixRecovery'
 >
 
 /**

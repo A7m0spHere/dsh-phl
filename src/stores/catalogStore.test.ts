@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { pluginSeed } from '@/data/plugins'
 
 // Only the latest-version probe path is exercised here; the rest of the
 // repository surface is irrelevant to these actions and stubbed empty.
@@ -48,8 +49,7 @@ beforeEach(() => {
   instanceStatus.current = 'stopped'
   useCatalogStore.setState({
     latestVersions: {},
-    // pluginById reads `plugins`; seed a row so `p-a` is checkable.
-    plugins: [{ id: 'p-a', name: 'A' } as never],
+    plugins: [{ ...pluginSeed[0], id: 'p-a', name: 'A', source: { kind: 'npm', pkg: 'p-a' } }],
   })
 })
 

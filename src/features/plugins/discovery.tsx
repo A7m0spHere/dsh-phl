@@ -5,6 +5,7 @@ import { Download, Github, Package2, RotateCcw, Shuffle, X } from 'lucide-react'
 import { openExternal } from '@/lib/desktop'
 import { cn } from '@/lib/cn'
 import { formatCount, formatDate } from '@/lib/format'
+import { matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { useMotion, MODAL_SCRIM, MODAL_Z } from '@/lib/motion'
 import { useCatalogStore, useUIStore } from '@/stores'
 import { PLUGIN_CATEGORY_LABELS, type Instance, type Plugin, type PluginCategory } from '@/types'
@@ -65,7 +66,7 @@ export function PluginDiscovery({
   }, [cursor])
 
   const current = picks[cursor]
-  const installedVersion = instance?.plugins.find((ip) => ip.pluginId === current?.id)?.version
+  const installedVersion = current && instance?.plugins.find((ip) => matchesInstalledPlugin(current, ip))?.version
   const npmPkg = current?.source.kind === 'npm' ? current.source.pkg : null
 
   return (

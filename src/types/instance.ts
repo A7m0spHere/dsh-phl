@@ -168,6 +168,7 @@ export interface Instance {
    * a failure stays visible after the toast is gone.
    */
   importFailures?: string[]
+  pluginMatrixRecovery?: string
   managementMode?: ManagementMode
   source?: InstanceSourceKind
   /** Absolute external DSH_HOME, present only when `managementMode` is external. */
