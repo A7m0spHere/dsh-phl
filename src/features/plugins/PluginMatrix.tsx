@@ -3,16 +3,19 @@ import { Badge, Button } from '@/components/ui'
 import { parseThrownError } from '@/lib/errorCodes'
 import { matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { repository } from '@/services'
-import { useInstanceStore, useUIStore } from '@/stores'
+import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
 import { refreshInstanceRecoveries } from '@/stores/instanceRecovery'
-import { isInstanceLiveForSnapshot, type Plugin, type PluginEngineCompat } from '@/types'
+import { isInstanceLiveForSnapshot, type Plugin, type PluginChannelVersion, type PluginEngineCompat } from '@/types'
+import { stableUpdateState } from './updateState'
 
-export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: Plugin; stableVersion?: string }) {
+export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: Plugin; stableRelease?: PluginChannelVersion }) {
   const instances = useInstanceStore((s) => s.instances)
   const states = useInstanceStore((s) => s.states)
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [updatingId, setUpdatingId] = useState<string>()
+  const [updateResults, setUpdateResults] = useState<Record<string, boolean>>({})
   const [compat, setCompat] = useState<Record<string, PluginEngineCompat>>({})
   const installed = useMemo(() => instances.flatMap((instance) => {
     const plugin = instance.plugins.find((item) => matchesInstalledPlugin(catalogPlugin, item))
@@ -38,10 +41,13 @@ export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: 
     const live = isInstanceLiveForSnapshot(states[instance.id]?.status ?? 'stopped')
     const protectedPlugin = instance.managementMode === 'external' || plugin.linked || plugin.manageable === false ||
       (plugin.registryId ?? plugin.pluginId).toLowerCase().startsWith('@deepseek-ai/')
-    return { instance, plugin, live, protectedPlugin }
+    const update = stableUpdateState(plugin.version, stableRelease?.version)
+    return { instance, plugin, live, protectedPlugin, update }
   })
   const editable = rows.filter((row) => !row.live && !row.protectedPlugin)
   const targets = editable.filter((row) => selected.includes(row.instance.id))
+  const updates = targets.filter(({ instance, update }) =>
+    update === 'available' && !instance.pluginMatrixRecovery && !instance.snapshotRecovery)
 
   const apply = async (enabled: boolean) => {
     const action = enabled ? '批量启用' : '批量停用'
@@ -73,6 +79,40 @@ export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: 
     }
   }
 
+  const updateSelected = async () => {
+    if (!stableRelease || !updates.length) return
+    const ui = useUIStore.getState()
+    const { label, version, dshRange } = stableRelease
+    setBusy(true)
+    try {
+      if (!(await ui.confirm({
+        title: '批量更新到 ' + label,
+        message: '将逐个实例保存恢复快照后更新。每个实例独立提交，并保留插件的启停状态。' +
+          (dshRange ? ' 该版本要求 DSH ' + dshRange + '。' : ''),
+        detail: updates.map(({ instance, plugin }) => `${instance.name}  ${plugin.version} → ${label}`).join('\n'),
+        confirmLabel: '批量更新',
+      }))) return
+      setUpdateResults({})
+      const install = useCatalogStore.getState().installPlugin
+      let completed = 0
+      for (const { instance, plugin } of updates) {
+        setUpdatingId(instance.id)
+        const ok = await install(instance.id, catalogPlugin.id, version, plugin.version)
+        if (ok) completed += 1
+        setUpdateResults((previous) => ({ ...previous, [instance.id]: ok }))
+      }
+      const failed = updates.length - completed
+      ui.toast({
+        kind: failed ? 'warn' : 'success',
+        title: '批量更新完成',
+        message: `${completed} 个已更新，${failed} 个未完成`,
+      })
+    } finally {
+      setUpdatingId(undefined)
+      setBusy(false)
+    }
+  }
+
   return (
     <details className="mt-4 rounded-lg bg-surface p-4 ring-1 ring-inset ring-line"
       onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -88,9 +128,11 @@ export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: 
             </Button>
             <Button size="sm" variant="secondary" disabled={busy || !targets.some((row) => !row.plugin.enabled)} onClick={() => void apply(true)}>批量启用</Button>
             <Button size="sm" variant="secondary" disabled={busy || !targets.some((row) => row.plugin.enabled)} onClick={() => void apply(false)}>批量停用</Button>
+            {stableRelease && <Button size="sm" variant="secondary" disabled={busy || !updates.length}
+              onClick={() => void updateSelected()}>批量更新到 {stableRelease.label}</Button>}
           </div>}
           <ul className="max-h-72 space-y-1 overflow-y-auto">
-            {rows.map(({ instance, plugin, live, protectedPlugin }) => {
+            {rows.map(({ instance, plugin, live, protectedPlugin, update }) => {
               const result = compat[instance.id]
               const canSelect = !live && !protectedPlugin
               return <li key={instance.id} className="flex flex-wrap items-center gap-2 rounded bg-surface-sunken px-2 py-1.5">
@@ -108,7 +150,15 @@ export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: 
                 <Badge tone={result?.verdict === 'incompatible' ? 'warn' : result?.verdict === 'compatible' ? 'ok' : 'neutral'}>
                   {result?.verdict === 'incompatible' ? '不兼容' : result?.verdict === 'compatible' ? '兼容' : '兼容性未知'}
                 </Badge>
-                {stableVersion && stableVersion !== plugin.version && <span className="text-xs text-ink-faint">稳定版 {stableVersion}</span>}
+                {stableRelease && update === 'available' && <Badge tone="accent">可更新至 {stableRelease.label}</Badge>}
+                {stableRelease && update === 'current' && <span className="text-xs text-ink-faint">已是稳定版</span>}
+                {stableRelease && update === 'ahead' && <span className="text-xs text-ink-faint">高于稳定版</span>}
+                {stableRelease && update === 'unknown' && <span className="text-xs text-ink-faint">版本无法比较</span>}
+                {updatingId === instance.id ? <Badge tone="warn">更新中</Badge>
+                  : updateResults[instance.id] === true ? <Badge tone="ok">更新完成</Badge>
+                    : updateResults[instance.id] === false && <Badge tone="warn">更新未完成</Badge>}
+                {update === 'available' && (instance.snapshotRecovery || instance.pluginMatrixRecovery) &&
+                  <span className="text-xs text-ink-faint">恢复后可更新</span>}
                 {protectedPlugin && <span className="text-xs text-ink-faint">只读</span>}
                 {live && !protectedPlugin && <span className="text-xs text-ink-faint">停止后可更改</span>}
               </li>

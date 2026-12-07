@@ -47,7 +47,7 @@ const TRUST_HINT: Record<string, string> = {
  */
 async function updateWithTrustWarning(
   plugin: { name: string; trust?: string },
-  run: () => Promise<void>,
+  run: () => Promise<boolean>,
 ): Promise<void> {
   if (plugin.trust === 'unverified' || plugin.trust === 'unknown') {
     const ok = await useUIStore.getState().confirm({
@@ -70,7 +70,7 @@ export interface PluginInstalledViewProps {
   installStateFor: (pluginId: string) => PluginTransferState['stage'] | undefined
   setEnabled: (instanceId: string, pluginId: string, enabled: boolean) => void
   uninstall: (instanceId: string, pluginId: string) => void
-  install: (instanceId: string, pluginId: string) => Promise<void>
+  install: (instanceId: string, pluginId: string) => Promise<boolean>
   onGoUpdates: () => void
   onGoRegistry: () => void
   onRecheck: () => void

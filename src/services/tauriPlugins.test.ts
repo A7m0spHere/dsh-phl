@@ -48,6 +48,17 @@ describe('plugin cancellation at commit boundaries', () => {
       .rejects.toBe(failure)
   })
 
+  it('passes both versions for a matrix update and keeps the committed disabled state', async () => {
+    mocks.installPlugin.mockResolvedValue({ version: '2.0.0', registryId: 'plugin', trust: 'verified', enabled: false })
+    const result = await tauriPluginOverrides.installPlugin(
+      plugin, instance, vi.fn(), new AbortController().signal, '2.0.0', '1.0.0',
+    )
+    expect(mocks.installPlugin).toHaveBeenCalledWith(expect.objectContaining({
+      version: '2.0.0', expectedInstalledVersion: '1.0.0',
+    }))
+    expect(result.enabled).toBe(false)
+  })
+
   it('maps a backend-confirmed cancellation to Cancelled', async () => {
     mocks.installPlugin.mockRejectedValue('cancelled')
     await expect(tauriPluginOverrides.installPlugin(plugin, instance, vi.fn(), new AbortController().signal))

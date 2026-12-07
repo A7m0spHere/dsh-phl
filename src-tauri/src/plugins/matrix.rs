@@ -74,6 +74,50 @@ pub(crate) async fn ensure_launch_ready(root: &Path, instance_id: &str) -> Resul
     Ok(())
 }
 
+pub(super) async fn prepare_stable_update(
+    profile: &Path,
+    source: &super::PluginSourceWire,
+    expected: &str,
+    version: Option<&str>,
+) -> Result<bool, String> {
+    let parse = |text: &str| semver::Version::parse(text.strip_prefix('v').unwrap_or(text)).ok();
+    let stable_upgrade =
+        version
+            .and_then(parse)
+            .zip(parse(expected))
+            .is_some_and(|(target, current)| {
+                target.pre.is_empty() && target.cmp_precedence(&current).is_gt()
+            });
+    if !stable_upgrade || matches!(source, super::PluginSourceWire::Tarball { .. }) {
+        return Err("批量更新需要一个高于当前版本的固定稳定版".into());
+    }
+    let registry_id = super::resolve::registry_id_of(source);
+    if registry_id
+        .to_ascii_lowercase()
+        .starts_with("@deepseek-ai/")
+    {
+        return Err("核心插件不能批量更新".into());
+    }
+    if !matches!(
+        super::install::transaction_residue(profile).await,
+        super::install::TransactionResidue::None
+    ) {
+        return Err("实例有未完成的插件安装事务，请先恢复".into());
+    }
+    let installed = scan_plugins(profile)
+        .await
+        .into_iter()
+        .find(|plugin| plugin.registry_id == registry_id)
+        .ok_or("此插件已从实例移除，请刷新矩阵")?;
+    if installed.linked || !installed.manageable {
+        return Err("此插件由外部、核心或 DSH 管理".into());
+    }
+    if installed.version != expected {
+        return Err("已装版本发生变化，请刷新矩阵后重试".into());
+    }
+    Ok(installed.enabled)
+}
+
 async fn patch_file(root: &Path, id: &str, expected_profile: &str) -> Result<PathBuf, String> {
     let dir = instance_dir(root, id)?;
     let manifest = read_manifest(&dir).await.ok_or("无法读取实例清单")?;
@@ -336,6 +380,41 @@ mod tests {
         .await
         .unwrap();
         profile.join("cordis.patch.yml")
+    }
+
+    #[tokio::test]
+    async fn stable_update_requires_the_selected_version_and_preserves_disabled_state() {
+        let work = tempfile::tempdir().unwrap();
+        let patch = fixture(work.path(), "update").await;
+        let profile = patch.parent().unwrap();
+        let package = profile.join("node_modules/dsh-foo");
+        tokio::fs::create_dir_all(&package).await.unwrap();
+        write_durable(
+            &package.join("phl-plugin.json"),
+            br#"{"pluginId":"team/dsh-foo","version":"1.2.0","registryId":"dsh-foo"}"#,
+        )
+        .unwrap();
+        write_durable(&patch, b"- id: dsh-foo\n  disabled: true\n").unwrap();
+        let source = super::super::PluginSourceWire::Npm {
+            pkg: "dsh-foo".into(),
+        };
+        assert!(
+            !prepare_stable_update(profile, &source, "1.2.0", Some("1.3.0"))
+                .await
+                .unwrap()
+        );
+        for (installed, target) in [
+            ("1.1.0", "1.3.0"),
+            ("1.2.0", "1.1.0"),
+            ("1.2.0", "1.2.0+ci"),
+            ("1.2.0", "2.0.0-beta.1"),
+        ] {
+            assert!(
+                prepare_stable_update(profile, &source, installed, Some(target))
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     #[tokio::test]

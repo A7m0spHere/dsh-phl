@@ -85,12 +85,12 @@ export function createPluginActions(
   controllers: TransferControllers,
 ): PluginActions {
   return {
-    async installPlugin(instanceId, pluginId, requestedVersion) {
+    async installPlugin(instanceId, pluginId, requestedVersion, expectedInstalledVersion) {
       const instance = instanceState().byId(instanceId)
       const plugin = get().pluginById(pluginId)
-      if (!instance || !plugin) return
+      if (!instance || !plugin) return false
       const key = pluginKey(instanceId, pluginId)
-      if (get().pluginTransfers[key] || controllers.has(key)) return
+      if (get().pluginTransfers[key] || controllers.has(key)) return false
 
       const controller = new AbortController()
       controllers.set(key, controller)
@@ -98,19 +98,23 @@ export function createPluginActions(
         set((current) => ({ pluginTransfers: { ...current.pluginTransfers, [key]: transfer } }))
 
       try {
-        const installed = instance.plugins.some((item) => matchesInstalledPlugin(plugin, item))
+        const installed = instance.plugins.find((item) => matchesInstalledPlugin(plugin, item))
+        if (expectedInstalledVersion !== undefined && installed?.version !== expectedInstalledVersion) {
+          useUIStore.getState().toast({ kind: 'info', title: '已装版本发生变化，请刷新矩阵后重试' })
+          return false
+        }
         if (isDesktop && installed && instance.managementMode !== 'external') {
           const store = instanceState()
           if (isInstanceLiveForSnapshot(store.stateOf(instanceId).status)) {
             useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再保存恢复点并更新插件' })
-            return
+            return false
           }
-          if (!(await store.createSnapshot(instanceId))) return
+          if (!(await store.createSnapshot(instanceId))) return false
         }
         patch({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
         patch({ stage: 'preparing', progress: 0, bytesDone: 0, bytesPerSec: 0 })
-        const { version, registryId, trust, engineCompat } = await repository.installPlugin(
+        const { version, registryId, trust, engineCompat, enabled } = await repository.installPlugin(
           plugin,
           instance,
           (progress) =>
@@ -127,6 +131,7 @@ export function createPluginActions(
             }),
           controller.signal,
           requestedVersion,
+          expectedInstalledVersion,
         )
         // The badge must match what Rust just committed to disk: `trust`
         // arrives on the outcome and is patched straight onto the row, so
@@ -136,10 +141,11 @@ export function createPluginActions(
           plugins.some((installed) => matchesInstalledPlugin(plugin, installed))
             ? plugins.map((installed) =>
                 matchesInstalledPlugin(plugin, installed)
-                  ? { ...installed, pluginId, version, registryId, enabled: true, ...(trust ? { trust } : {}) }
+                  ? { ...installed, pluginId, version, registryId: registryId ?? installed.registryId,
+                    enabled: enabled ?? (expectedInstalledVersion === undefined || installed.enabled), ...(trust ? { trust } : {}) }
                   : installed,
               )
-            : [...plugins, { pluginId, version, registryId, enabled: true, ...(trust ? { trust } : {}) }],
+            : [...plugins, { pluginId, version, registryId, enabled: enabled ?? true, ...(trust ? { trust } : {}) }],
         )
         const live = processLive(instanceId)
         // Issue #10: the package's own engines.dsh claim, evaluated by Rust
@@ -160,6 +166,7 @@ export function createPluginActions(
               ? `${plugin.name} ${version} · 实例正在运行，重启后才会加载新插件`
               : `${plugin.name} ${version}`) + engineNote,
         })
+        return true
       } catch (err) {
         if (err instanceof Cancelled) {
           useUIStore.getState().toast({ kind: 'info', title: `已取消安装 ${plugin.name}` })
@@ -169,9 +176,10 @@ export function createPluginActions(
             kind: 'error',
             title: `${plugin.name} 安装失败`,
             message: reason,
-            action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion) },
+            action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion, expectedInstalledVersion) },
           })
         }
+        return false
       } finally {
         releaseTransferSlot(key)
         controllers.delete(key)

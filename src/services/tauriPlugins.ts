@@ -88,9 +88,11 @@ async function installPlugin(
   onProgress: (p: TransferProgress) => void,
   signal: AbortSignal,
   requestedVersion?: string,
+  expectedInstalledVersion?: string,
 ): Promise<{
   version: string
   registryId?: string
+  enabled?: boolean
   trust: PluginTrust
   engineCompat?: import('@/types').PluginEngineCompat
 }> {
@@ -106,6 +108,7 @@ async function installPlugin(
       pluginId: plugin.id,
       source: plugin.source,
       version: requestedVersion,
+      expectedInstalledVersion,
       registryBase: npmRegistryBase(),
       instanceId: instance.id,
       onProgress,
@@ -118,6 +121,7 @@ async function installPlugin(
     return {
       version: outcome.version,
       registryId: outcome.registryId,
+      ...(outcome.enabled === undefined ? {} : { enabled: outcome.enabled }),
       trust: asPluginTrust(outcome.trust),
       engineCompat: outcome.engineCompat,
     }

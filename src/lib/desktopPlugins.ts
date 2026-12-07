@@ -66,6 +66,8 @@ export interface InstallPluginArgs {
   source: RemotePluginSource
   /** Pin a version (npm); omitted means "latest dist-tag". */
   version?: string
+  /** Bulk updates only operate on the installed version selected in the matrix. */
+  expectedInstalledVersion?: string
   /** npm registry used to resolve `npm` sources. */
   registryBase: string
   /** The owning instance's id — Rust resolves its profile directory itself. */
@@ -81,6 +83,7 @@ export interface InstallPluginArgs {
 export async function installPlugin(args: InstallPluginArgs): Promise<{
   version: string
   registryId: string
+  enabled?: boolean
   /** The trust the Rust transaction recorded with this commit (T-107). */
   trust: string
   /** The package's `engines.dsh` claim vs this instance's DSH (issue #10). */
@@ -108,6 +111,7 @@ export async function installPlugin(args: InstallPluginArgs): Promise<{
     pluginId: args.pluginId,
     source: args.source,
     version: args.version ?? null,
+    expectedInstalledVersion: args.expectedInstalledVersion ?? null,
     registryBase: args.registryBase,
     instanceId: args.instanceId,
     onProgress: channel,

@@ -140,6 +140,7 @@ pub struct PluginInstallOutcome {
     pub version: String,
     /// The id written into `cordis.patch.yml` (npm package name or repo name).
     pub registry_id: String,
+    pub enabled: bool,
     /// verified | pinned | unverified — from install-time facts (T-107).
     pub trust: String,
     /// The just-installed package's `engines.dsh` claim evaluated against

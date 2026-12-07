@@ -351,9 +351,11 @@ export interface PhlRepository {
     onProgress: (p: TransferProgress) => void,
     signal: AbortSignal,
     requestedVersion?: string,
+    expectedInstalledVersion?: string,
   ): Promise<{
     version: string
     registryId?: string
+    enabled?: boolean
     trust?: import('@/types').PluginTrust
     /** The package's engines.dsh claim vs this DSH (issue #10) — consumed
      *  by the install success toast. */
