@@ -4,9 +4,16 @@ import { parseThrownError } from '@/lib/errorCodes'
 import { matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { repository } from '@/services'
 import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
+import type { PluginInstallResult } from '@/stores/catalogTypes'
 import { refreshInstanceRecoveries } from '@/stores/instanceRecovery'
 import { isInstanceLiveForSnapshot, type Plugin, type PluginChannelVersion, type PluginEngineCompat } from '@/types'
 import { stableUpdateState } from './updateState'
+
+const UPDATE_RESULT_LABELS: Record<PluginInstallResult, string> = {
+  installed: '更新完成',
+  'cleanup-pending': '已更新，待清理',
+  incomplete: '更新未完成',
+}
 
 export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: Plugin; stableRelease?: PluginChannelVersion }) {
   const instances = useInstanceStore((s) => s.instances)
@@ -15,7 +22,7 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [updatingId, setUpdatingId] = useState<string>()
-  const [updateResults, setUpdateResults] = useState<Record<string, boolean>>({})
+  const [updateResults, setUpdateResults] = useState<Partial<Record<string, PluginInstallResult>>>({})
   const [compat, setCompat] = useState<Record<string, PluginEngineCompat>>({})
   const installed = useMemo(() => instances.flatMap((instance) => {
     const plugin = instance.plugins.find((item) => matchesInstalledPlugin(catalogPlugin, item))
@@ -95,17 +102,19 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
       setUpdateResults({})
       const install = useCatalogStore.getState().installPlugin
       let completed = 0
+      let cleanupPending = 0
       for (const { instance, plugin } of updates) {
         setUpdatingId(instance.id)
-        const ok = await install(instance.id, catalogPlugin.id, version, plugin.version)
-        if (ok) completed += 1
-        setUpdateResults((previous) => ({ ...previous, [instance.id]: ok }))
+        const result = await install(instance.id, catalogPlugin.id, version, plugin.version)
+        if (result !== 'incomplete') completed += 1
+        if (result === 'cleanup-pending') cleanupPending += 1
+        setUpdateResults((previous) => ({ ...previous, [instance.id]: result }))
       }
       const failed = updates.length - completed
       ui.toast({
-        kind: failed ? 'warn' : 'success',
+        kind: failed || cleanupPending ? 'warn' : 'success',
         title: '批量更新完成',
-        message: `${completed} 个已更新，${failed} 个未完成`,
+        message: `${completed} 个已更新${cleanupPending ? `（${cleanupPending} 个待清理）` : ''}，${failed} 个未完成`,
       })
     } finally {
       setUpdatingId(undefined)
@@ -134,6 +143,7 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
           <ul className="max-h-72 space-y-1 overflow-y-auto">
             {rows.map(({ instance, plugin, live, protectedPlugin, update }) => {
               const result = compat[instance.id]
+              const updateResult = updateResults[instance.id]
               const canSelect = !live && !protectedPlugin
               return <li key={instance.id} className="flex flex-wrap items-center gap-2 rounded bg-surface-sunken px-2 py-1.5">
                 <label className="flex min-w-0 flex-1 basis-32 items-center gap-2">
@@ -155,8 +165,9 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
                 {stableRelease && update === 'ahead' && <span className="text-xs text-ink-faint">高于稳定版</span>}
                 {stableRelease && update === 'unknown' && <span className="text-xs text-ink-faint">版本无法比较</span>}
                 {updatingId === instance.id ? <Badge tone="warn">更新中</Badge>
-                  : updateResults[instance.id] === true ? <Badge tone="ok">更新完成</Badge>
-                    : updateResults[instance.id] === false && <Badge tone="warn">更新未完成</Badge>}
+                  : updateResult && <Badge tone={updateResult === 'installed' ? 'ok' : 'warn'}>
+                    {UPDATE_RESULT_LABELS[updateResult]}
+                  </Badge>}
                 {update === 'available' && (instance.snapshotRecovery || instance.pluginMatrixRecovery) &&
                   <span className="text-xs text-ink-faint">恢复后可更新</span>}
                 {protectedPlugin && <span className="text-xs text-ink-faint">只读</span>}

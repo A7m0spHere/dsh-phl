@@ -30,6 +30,36 @@ fn system_deps() -> DependencyEnv {
     DependencyEnv::new(std::path::Path::new(""), "node-system", None)
 }
 
+#[tokio::test]
+async fn cleanup_warning_reports_a_committed_install_only_if_its_marker_is_present() {
+    let work = tempfile::tempdir().unwrap();
+    let marker = serde_json::json!({"registryId": "dsh-foo", "version": "2.0.0"});
+    for (name, marker_present) in [("with-marker", true), ("missing-marker", false)] {
+        let profile = work.path().join(name);
+        let dest = profile.join("node_modules/dsh-foo");
+        std::fs::create_dir_all(&dest).unwrap();
+        if marker_present {
+            std::fs::write(dest.join("phl-plugin.json"), marker.to_string()).unwrap();
+        }
+        begin_transaction(&profile, "dsh-foo").await.unwrap();
+        mark_transaction_committed(&profile).await.unwrap();
+        let obstruction = transaction_dir(&profile).join("unremoved-file");
+        std::fs::write(&obstruction, b"fixture file preventing directory removal").unwrap();
+
+        let result = clean_committed_install(&profile, &dest, &marker).await;
+        if marker_present {
+            assert!(result.unwrap().unwrap().contains("无法清理插件事务目录"));
+            assert_eq!(
+                std::fs::read_to_string(dest.join("phl-plugin.json")).unwrap(),
+                marker.to_string()
+            );
+        } else {
+            assert!(result.unwrap_err().contains("无法确认插件已落盘"));
+        }
+        assert!(obstruction.is_file());
+    }
+}
+
 fn fixture(tag: &str, with_previous: bool) -> HashMap<&'static str, std::path::PathBuf> {
     let instance = temp_root(tag);
     let node_modules = instance.join("node_modules");

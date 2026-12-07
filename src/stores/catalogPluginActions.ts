@@ -88,9 +88,9 @@ export function createPluginActions(
     async installPlugin(instanceId, pluginId, requestedVersion, expectedInstalledVersion) {
       const instance = instanceState().byId(instanceId)
       const plugin = get().pluginById(pluginId)
-      if (!instance || !plugin) return false
+      if (!instance || !plugin) return 'incomplete'
       const key = pluginKey(instanceId, pluginId)
-      if (get().pluginTransfers[key] || controllers.has(key)) return false
+      if (get().pluginTransfers[key] || controllers.has(key)) return 'incomplete'
 
       const controller = new AbortController()
       controllers.set(key, controller)
@@ -101,20 +101,20 @@ export function createPluginActions(
         const installed = instance.plugins.find((item) => matchesInstalledPlugin(plugin, item))
         if (expectedInstalledVersion !== undefined && installed?.version !== expectedInstalledVersion) {
           useUIStore.getState().toast({ kind: 'info', title: '已装版本发生变化，请刷新矩阵后重试' })
-          return false
+          return 'incomplete'
         }
         if (isDesktop && installed && instance.managementMode !== 'external') {
           const store = instanceState()
           if (isInstanceLiveForSnapshot(store.stateOf(instanceId).status)) {
             useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再保存恢复点并更新插件' })
-            return false
+            return 'incomplete'
           }
-          if (!(await store.createSnapshot(instanceId))) return false
+          if (!(await store.createSnapshot(instanceId))) return 'incomplete'
         }
         patch({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
         patch({ stage: 'preparing', progress: 0, bytesDone: 0, bytesPerSec: 0 })
-        const { version, registryId, trust, engineCompat, enabled } = await repository.installPlugin(
+        const { version, registryId, trust, engineCompat, enabled, cleanupWarning } = await repository.installPlugin(
           plugin,
           instance,
           (progress) =>
@@ -159,14 +159,14 @@ export function createPluginActions(
               ? ` · 注意：插件自述 engines.dsh「${engineCompat.engineRange}」无法解析，请自行确认`
               : ''
         useUIStore.getState().toast({
-          kind: 'success',
-          title: `已安装到「${instance.name}」`,
+          kind: cleanupWarning ? 'warn' : 'success',
+          title: `已安装到「${instance.name}」${cleanupWarning ? '，待清理' : ''}`,
           message:
             (live
               ? `${plugin.name} ${version} · 实例正在运行，重启后才会加载新插件`
-              : `${plugin.name} ${version}`) + engineNote,
+              : `${plugin.name} ${version}`) + engineNote + (cleanupWarning ? '\n' + cleanupWarning : ''),
         })
-        return true
+        return cleanupWarning ? 'cleanup-pending' : 'installed'
       } catch (err) {
         if (err instanceof Cancelled) {
           useUIStore.getState().toast({ kind: 'info', title: `已取消安装 ${plugin.name}` })
@@ -179,7 +179,7 @@ export function createPluginActions(
             action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion, expectedInstalledVersion) },
           })
         }
-        return false
+        return 'incomplete'
       } finally {
         releaseTransferSlot(key)
         controllers.delete(key)

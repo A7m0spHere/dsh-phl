@@ -16,14 +16,14 @@ const instance = { id: 'instance' } as Instance
 describe('plugin cancellation at commit boundaries', () => {
   beforeEach(() => vi.resetAllMocks())
 
-  it('keeps a committed success even when cancellation arrives before the reply', async () => {
+  it('keeps the committed result and its cleanup warning after a late cancellation', async () => {
     const controller = new AbortController()
     mocks.installPlugin.mockImplementation(async () => {
       controller.abort()
-      return { version: '2.0.0', registryId: 'plugin', trust: 'pinned' }
+      return { version: '2.0.0', registryId: 'plugin', trust: 'pinned', cleanupWarning: '事务目录待清理' }
     })
     await expect(tauriPluginOverrides.installPlugin(plugin, instance, vi.fn(), controller.signal))
-      .resolves.toEqual({ version: '2.0.0', registryId: 'plugin', trust: 'pinned' })
+      .resolves.toEqual({ version: '2.0.0', registryId: 'plugin', trust: 'pinned', cleanupWarning: '事务目录待清理' })
   })
 
   it('carries the committed trust through, defaulting a missing wire value to unknown', async () => {

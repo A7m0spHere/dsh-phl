@@ -86,6 +86,7 @@ export async function installPlugin(args: InstallPluginArgs): Promise<{
   enabled?: boolean
   /** The trust the Rust transaction recorded with this commit (T-107). */
   trust: string
+  cleanupWarning?: string
   /** The package's `engines.dsh` claim vs this instance's DSH (issue #10). */
   engineCompat: PluginEngineCompat
 }> {

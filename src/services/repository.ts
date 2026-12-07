@@ -356,6 +356,7 @@ export interface PhlRepository {
     version: string
     registryId?: string
     enabled?: boolean
+    cleanupWarning?: string
     trust?: import('@/types').PluginTrust
     /** The package's engines.dsh claim vs this DSH (issue #10) — consumed
      *  by the install success toast. */

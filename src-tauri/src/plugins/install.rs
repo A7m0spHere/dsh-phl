@@ -304,8 +304,9 @@ async fn run_plugin_install(
         let _ = tokio::fs::remove_file(&part_path).await;
         return Err(format!("安装提交失败，{recovery}：{e}"));
     }
-    recover_profile_transaction(instance_root).await?;
+    let cleanup = clean_committed_install(instance_root, &dest, &marker).await;
     let _ = tokio::fs::remove_file(&part_path).await;
+    let cleanup_warning = cleanup?;
 
     // engines.dsh claim of the freshly installed package (issue #10),
     // evaluated AFTER the commit against what actually landed on disk.
@@ -320,6 +321,7 @@ async fn run_plugin_install(
         registry_id,
         enabled,
         trust: trust.to_string(),
+        cleanup_warning,
         engine_compat: super::engines::PluginEngineCompat {
             plugin_id: plugin_id.to_string(),
             registry_id: engine_registry_id,
@@ -329,6 +331,24 @@ async fn run_plugin_install(
             reason: engine_reason,
         },
     })
+}
+
+async fn clean_committed_install(
+    profile: &Path,
+    dest: &Path,
+    marker: &serde_json::Value,
+) -> Result<Option<String>, String> {
+    let Err(error) = recover_profile_transaction(profile).await else {
+        return Ok(None);
+    };
+    // The commit is durable. A cleanup error can leave the new package intact,
+    // but recovery may also have found it missing. Check the installed marker
+    // before the caller reports a successful install with a cleanup warning.
+    let installed = tokio::fs::read(dest.join("phl-plugin.json")).await;
+    if matches!(installed, Ok(bytes) if bytes == marker.to_string().as_bytes()) {
+        return Ok(Some(error));
+    }
+    Err(format!("无法确认插件已落盘。{error}"))
 }
 
 /// Everything that turns the swapped-in directory into a fully installed
@@ -582,7 +602,9 @@ async fn finish_transaction(profile: &Path) -> Result<(), String> {
     tokio::fs::remove_file(dir.join("journal.json"))
         .await
         .map_err(|e| e.to_string())?;
-    tokio::fs::remove_dir(&dir).await.map_err(|e| e.to_string())
+    tokio::fs::remove_dir(&dir)
+        .await
+        .map_err(|e| format!("无法清理插件事务目录 {}。{e}", dir.display()))
 }
 
 /// Must run under the instance resource lock, before any plugin mutation.

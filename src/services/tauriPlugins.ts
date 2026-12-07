@@ -93,6 +93,7 @@ async function installPlugin(
   version: string
   registryId?: string
   enabled?: boolean
+  cleanupWarning?: string
   trust: PluginTrust
   engineCompat?: import('@/types').PluginEngineCompat
 }> {
@@ -122,6 +123,7 @@ async function installPlugin(
       version: outcome.version,
       registryId: outcome.registryId,
       ...(outcome.enabled === undefined ? {} : { enabled: outcome.enabled }),
+      ...(outcome.cleanupWarning ? { cleanupWarning: outcome.cleanupWarning } : {}),
       trust: asPluginTrust(outcome.trust),
       engineCompat: outcome.engineCompat,
     }

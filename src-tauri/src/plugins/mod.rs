@@ -143,6 +143,9 @@ pub struct PluginInstallOutcome {
     pub enabled: bool,
     /// verified | pinned | unverified — from install-time facts (T-107).
     pub trust: String,
+    /// The new version was committed. Old transaction files still need cleanup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup_warning: Option<String>,
     /// The just-installed package's `engines.dsh` claim evaluated against
     /// the instance's DSH binding (issue #10). Advisory only — the install
     /// itself is never gated on it; the decision stays with the user.
