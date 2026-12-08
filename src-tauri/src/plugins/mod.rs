@@ -23,11 +23,11 @@ pub(crate) mod deps;
 pub(crate) mod engines;
 pub(crate) mod health;
 pub(crate) mod install;
+pub(crate) mod inventory;
 pub(crate) mod matrix;
 pub(crate) mod resolve;
 pub(crate) mod security;
 
-pub(crate) use cordis::disabled_plugin_ids;
 pub(crate) use resolve::sanitize_pkg_path;
 pub(crate) use security::compute_trust;
 
@@ -99,6 +99,8 @@ pub struct PluginMeta {
     pub releases: Vec<PluginReleaseMeta>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub catalogs: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicting_catalogs: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,6 +139,8 @@ pub enum PluginProgressEvent {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginInstallOutcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<crate::instances::snapshot::SnapshotFile>,
     pub version: String,
     /// The id written into `cordis.patch.yml` (npm package name or repo name).
     pub registry_id: String,

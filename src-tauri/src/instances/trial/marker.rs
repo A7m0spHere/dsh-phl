@@ -59,9 +59,7 @@ pub(crate) async fn write_trial_marker(dest: &Path, marker: &TrialMarker) -> Res
 }
 
 fn write_trial_marker_bytes(dest: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = dest.join(".phl-trial.json.tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dest.join("phl-trial.json")).map_err(|e| e.to_string())
+    crate::paths::write_durable(&dest.join("phl-trial.json"), bytes)
 }
 
 pub(crate) async fn read_trial_marker(dest: &Path) -> Option<TrialMarker> {
@@ -89,8 +87,7 @@ pub(crate) async fn recorded_outcome_with(dest: &Path, manifest: InstanceManifes
             m.mismatched_packages,
             Vec::new(),
         ),
-        // The copy committed but its commit-time outcome never landed (a
-        // crash between the rename and the marker write). Say what the
+        // Older copies could commit before the outcome was written. Say what the
         // manifest can support rather than reporting a clean ready.
         None => (
             super::readiness_of(&manifest, &[]),

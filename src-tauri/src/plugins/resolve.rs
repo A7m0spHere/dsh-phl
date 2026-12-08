@@ -108,13 +108,7 @@ pub(crate) async fn resolve_source(
             commit: None,
         }),
         PluginSourceWire::Github { repo } => {
-            let repo = repo.trim_matches('/');
-            if repo.split('/').count() != 2
-                || sanitize_pkg_path(repo).is_err()
-                || repo.contains('@')
-            {
-                return Err(format!("非法的 GitHub 仓库: {repo}"));
-            }
+            let repo = repo_slug(repo).ok_or_else(|| format!("非法的 GitHub 仓库: {repo}"))?;
             if let Some(reference) = requested_version.filter(|value| *value != "HEAD") {
                 let sha = match (reference.len() == 40)
                     .then(|| normalize_commit_sha(reference))
@@ -180,9 +174,53 @@ pub(crate) fn registry_id_of(source: &PluginSourceWire) -> String {
             .unwrap_or("plugin")
             .trim_end_matches(".tgz")
             .to_string(),
-        PluginSourceWire::Github { repo } => {
-            repo.rsplit('/').next().unwrap_or("plugin").to_string()
+        PluginSourceWire::Github { repo } => repo_slug(repo)
+            .and_then(|slug| slug.rsplit_once('/'))
+            .map_or("", |(_, name)| name)
+            .to_string(),
+    }
+}
+
+pub(crate) fn repo_slug(value: &str) -> Option<&str> {
+    let value = value.trim().trim_end_matches('/');
+    let value = match value.split_once("://") {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") =>
+        {
+            let (host, slug) = rest.split_once('/')?;
+            if !host.eq_ignore_ascii_case("github.com") {
+                return None;
+            }
+            slug
         }
+        Some(_) => return None,
+        None => value,
+    };
+    let value = value
+        .strip_suffix(".git")
+        .or_else(|| value.strip_suffix(".GIT"))
+        .unwrap_or(value);
+    let (owner, repo) = value.split_once('/')?;
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    (valid(owner) && valid(repo)).then_some(value)
+}
+
+pub(crate) fn same_source(a: &PluginSourceWire, b: &PluginSourceWire) -> bool {
+    match (a, b) {
+        (PluginSourceWire::Npm { pkg: a }, PluginSourceWire::Npm { pkg: b }) => {
+            a.eq_ignore_ascii_case(b)
+        }
+        (PluginSourceWire::Github { repo: a }, PluginSourceWire::Github { repo: b }) => {
+            matches!((repo_slug(a), repo_slug(b)), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
+        }
+        _ => a == b,
     }
 }
 

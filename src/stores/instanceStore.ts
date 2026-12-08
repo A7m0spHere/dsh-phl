@@ -8,6 +8,7 @@ import { catalogState, registerInstanceStore } from './storeRefs'
 import { useSettingsStore } from './settingsStore'
 import { useUIStore } from './uiStore'
 import { STOPPED, createLifecycleActions } from './instanceLifecycleActions'
+import { refreshInstanceRecoveries } from './instanceRecovery'
 import { abortSnapshotCopy, createSnapshotActions } from './instanceSnapshotActions'
 import type { CopyProgress } from '@/services/repository'
 import type { InstanceProcessControls } from './instanceTypes'
@@ -70,6 +71,9 @@ export interface InstanceState extends InstanceProcessControls {
   load: () => Promise<void>
   /** Forces a re-read — used when the data root changes under the app. */
   reload: () => Promise<void>
+  recoverAndLoad: () => Promise<void>
+  refreshRecoveries: (instanceId?: string) => Promise<void>
+  retryRecovery: (instanceId: string) => Promise<void>
   /**
    * Takes over DSH children that survived a PHL restart (their instances
    * were launched by a previous session), and reports ones PHL refused to
@@ -77,19 +81,16 @@ export interface InstanceState extends InstanceProcessControls {
    */
   adoptPreviousSession: () => Promise<void>
 
-  /**
-   * Binds the process-exit listener (lifecycle module). Called from `load()`;
-   * the latch inside makes repeat calls no-ops. Internal seam, not UI-facing.
-   */
-  ensureExitListener: () => void
-
   createSnapshot: (id: string) => Promise<Snapshot | null>
   restoreSnapshot: (id: string, snapshotId: string, restoreBindings?: boolean) => Promise<void>
   /** Abort the copy leg of the instance's in-flight create/restore. */
   cancelSnapshot: (id: string) => void
   deleteSnapshot: (id: string, snapshotId: string) => Promise<void>
 
-  createInstance: (draft: InstanceDraft) => Promise<Instance | null>
+  createInstance: (draft: InstanceDraft, options?: {
+    signal: AbortSignal
+    onProgress: (progress: CreateProgress) => void
+  }) => Promise<Instance | null>
   cancelCreate: () => void
   cloneInstance: (id: string, name: string) => Promise<Instance | null>
   /** Registers an instance created outside the create flow (bundle import). */
@@ -121,17 +122,8 @@ export interface InstanceState extends InstanceProcessControls {
   flushWrites: () => Promise<void>
 }
 
-/**
- * Create-flow ownership: `createController` is the single in-flight wizard
- * (the UI only exposes one create at a time); it is nulled in `finally` on
- * every path. `loadStarted` is the StrictMode-safe load latch (reset only on
- * `reload()` and on load failure, so a retry stays possible). The optimistic
- * save queue (`instanceWriters`) is owned here: one writer per instance,
- * dropped with the row on delete, never reset across root reloads (writers
- * hold unsaved edits to the OLD root, which a switch guard already forbids).
- */
+// Root switches wait for the in-flight create and instance writers.
 let createController: AbortController | null = null
-let loadStarted = false
 const instanceWriters = new Map<string, ReturnType<typeof createOptimisticQueue<Instance>>>()
 const derivedFields = new Set<keyof Instance>(['plugins', 'snapshots', 'diskUsage', 'dshHome', 'workspace'])
 
@@ -140,8 +132,37 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
   // their own modules; the factories bind to this store's `set`/`get` so
   // every transition still runs on the one public surface the rest of the
   // app reads.
-  const lifecycle = createLifecycleActions(set, get)
+  const { ensureExitListener, ...lifecycle } = createLifecycleActions(set, get)
   const snapshots = createSnapshotActions(set, get)
+  let loadedRoot: string | undefined
+  let listing: { root: string; promise: Promise<void> } | undefined
+
+  function list(read: () => Promise<Instance[]>, force = false): Promise<void> {
+    const root = useSettingsStore.getState().root
+    if (!force && listing?.root === root) return listing.promise
+    if (!force && loadedRoot === root && get().loaded) return Promise.resolve()
+    ensureExitListener()
+    const promise = Promise.resolve().then(async () => {
+      const instances = await read()
+      if (listing?.promise !== promise || useSettingsStore.getState().root !== root) return
+      const sameRoot = loadedRoot === root
+      loadedRoot = root
+      set((state) => ({
+        instances,
+        states: Object.fromEntries(instances.map(({ id }) => [
+          id, (sameRoot ? state.states[id] : undefined) ?? STOPPED,
+        ])),
+        loaded: true,
+      }))
+    }).finally(() => {
+      if (listing?.promise === promise) listing = undefined
+    })
+    listing = { root, promise }
+    if (loadedRoot !== undefined && loadedRoot !== root) {
+      set({ instances: [], states: {}, focusId: null, loaded: false })
+    }
+    return promise
+  }
   return {
   instances: [],
   states: {},
@@ -155,53 +176,13 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
   deleting: {},
   cloning: {},
 
-  async load() {
-    // StrictMode mounts effects twice in development; loading once keeps the
-    // seeded runtime states from being reset under the user.
-    if (get().loaded || loadStarted) return
-    loadStarted = true
-    lifecycle.ensureExitListener()
-    try {
-      const instances = await repository.listInstances()
-      const states: Record<string, InstanceRuntimeState> = {}
-      for (const i of instances) states[i.id] = { status: 'stopped' }
-      set({ instances, states, loaded: true })
-    } catch (err) {
-      // Leaving the latch set would wedge instance loading for the rest of
-      // the session with no way back — a retry has to remain possible.
-      loadStarted = false
-      throw err
-    }
-  },
-
-  /**
-   * Re-reads the instance list from scratch.
-   *
-   * `load()` latches so StrictMode's double mount cannot reset runtime state,
-   * which also made it a one-shot for the whole session — after the data root
-   * changed, the list kept describing the old root while every write went to
-   * the new one. Changing the root has to be able to force a re-read.
-   *
-   * Runtime states MERGE, not reset: callers after a trial create or a
-   * dependency retry have no guard against siblings that are running, and a
-   * from-scratch rebuild would flip a live instance's row to 已停止 while its
-   * process still holds the port — desyncing the ports-in-use map and
-   * inviting a double launch. States survive for every id that is still
-   * listed; only new ids (the fresh copy) and vanished ids reset. A data-root
-   * switch keeps the same merge: `rootSwitchBlocked()` already refuses that
-   * path while anything runs.
-   */
-  async reload() {
-    loadStarted = false
-    set({ loaded: false })
-    const previous = get().states
-    await get().load()
-    const instances = get().instances
-    const merged: Record<string, InstanceRuntimeState> = {}
-    for (const i of instances) {
-      merged[i.id] = previous[i.id] ?? { status: 'stopped' }
-    }
-    set({ states: merged })
+  load: () => list(() => repository.listInstances()),
+  reload: () => list(() => repository.listInstances(), true),
+  recoverAndLoad: () => list(() => repository.recoverInstanceTransactions()),
+  refreshRecoveries: (id) => refreshInstanceRecoveries(set, get, () => repository.listInstances(), id),
+  retryRecovery: async (id) => {
+    await get().flushWrites()
+    await refreshInstanceRecoveries(set, get, () => repository.recoverInstanceTransactions(id), id)
   },
 
   async adoptPreviousSession() {
@@ -259,11 +240,12 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
 
   /* ---------------- CRUD ---------------- */
 
-  async createInstance(draft) {
+  async createInstance(draft, options) {
     // S5 (review): the wizard and the template import are TWO entries into
     // this one action; a concurrent second call would overwrite the module
     // level createController and orphan the first run's cancel handle.
-    if (get().createProgress) {
+    if (createController) {
+      if (options) throw new Error('已有实例创建任务进行中，请稍后重试。')
       useUIStore.getState().toast({
         kind: 'info',
         title: '已有创建任务进行中',
@@ -273,35 +255,41 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     }
     const catalog = catalogState()
     const template = catalog.templates.find((t) => t.id === draft.templateId)
-    createController = new AbortController()
+    const controller = new AbortController()
+    createController = controller
+    const abort = () => controller.abort()
+    if (options?.signal.aborted) abort()
+    options?.signal.addEventListener('abort', abort, { once: true })
     set({ createProgress: { step: 'create', progress: 0 } })
 
     try {
       const instance = await repository.createInstance(
         draft,
         template,
-        (p) => set({ createProgress: p }),
-        createController.signal,
+        (progress) => {
+          set({ createProgress: progress })
+          options?.onProgress(progress)
+        },
+        controller.signal,
+        !!options,
       )
-      set({
-        instances: [...get().instances, instance],
-        states: { ...get().states, [instance.id]: STOPPED },
-        createProgress: null,
-      })
-      useUIStore.getState().toast({
+      get().admitInstance(instance)
+      if (!options) useUIStore.getState().toast({
         kind: 'success',
         title: `实例「${instance.name}」已创建`,
         message: '环境已隔离，可以直接启动。',
       })
       return instance
     } catch (err) {
-      set({ createProgress: null })
+      if (options) throw err
       if (!(err instanceof Cancelled)) {
         useUIStore.getState().toast({ kind: 'error', title: '创建失败', message: parseThrownError(err).message })
       }
       return null
     } finally {
+      options?.signal.removeEventListener('abort', abort)
       createController = null
+      set({ createProgress: null })
     }
   },
 
@@ -381,7 +369,12 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
       writer = createOptimisticQueue({
         read: () => get().byId(id)!,
         publish,
-        write: (value) => repository.saveInstance(value),
+        write: async (value, previous) => {
+          const snapshot = await repository.saveInstance(value, {
+            versionId: previous.versionId, runtimeId: previous.runtimeId,
+          })
+          if (snapshot) publish({ snapshots: [snapshot, ...(get().byId(id)?.snapshots ?? [])] })
+        },
         onError: (err) => useUIStore.getState().toast({
           kind: 'error', title: `保存「${before.name}」的修改失败`, message: parseThrownError(err).message,
         }),

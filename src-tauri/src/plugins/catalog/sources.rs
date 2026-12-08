@@ -4,6 +4,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::super::resolve::repo_slug;
 use super::{http_client, PluginMeta, PluginSourceWire, REGISTRY_TIMEOUT};
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
@@ -110,25 +111,8 @@ fn parse_bytes(bytes: &[u8], parse: Parse) -> Option<Vec<PluginMeta>> {
     parse(&serde_json::from_slice(bytes).ok()?)
 }
 
-fn repo_slug(value: &str) -> Option<&str> {
-    let value = value
-        .strip_prefix("https://github.com/")
-        .unwrap_or(value)
-        .trim_end_matches('/');
-    let value = value.strip_suffix(".git").unwrap_or(value);
-    let (owner, repo) = value.split_once('/')?;
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part != "."
-            && part != ".."
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-    };
-    (valid(owner) && valid(repo)).then_some(value)
-}
-
-fn package_name(value: &str) -> Option<&str> {
+pub(super) fn package_name(value: &str) -> Option<&str> {
+    let value = value.trim();
     super::super::resolve::sanitize_pkg_path(value).ok()?;
     let valid = if let Some(scoped) = value.strip_prefix('@') {
         scoped
@@ -157,8 +141,8 @@ fn make_plugin(
     title: &str,
     summary: &str,
 ) -> Option<PluginMeta> {
-    let id = npm.or(repo)?.to_string();
-    let official = repo.is_some_and(|name| name.starts_with("deepseek-ai/"))
+    let id = npm.or(repo)?.to_ascii_lowercase();
+    let official = repo.is_some_and(|name| name.to_ascii_lowercase().starts_with("deepseek-ai/"))
         || npm.is_some_and(|name| name.starts_with("@deepseek-ai/"));
     Some(PluginMeta {
         name: if title.is_empty() {
@@ -188,6 +172,7 @@ fn make_plugin(
         added_at: None,
         releases: Vec::new(),
         catalogs: vec![catalog.into()],
+        conflicting_catalogs: Vec::new(),
     })
 }
 
@@ -283,23 +268,27 @@ pub(super) fn merge(datasets: Vec<Vec<PluginMeta>>) -> Vec<PluginMeta> {
         .partition(|plugin| matches!(plugin.source, PluginSourceWire::Npm { .. }));
     let mut out = Vec::new();
     let mut indices = HashMap::new();
-    let mut npm_repos: HashMap<String, Option<String>> = HashMap::new();
 
     for mut plugin in packages {
         let PluginSourceWire::Npm { pkg } = &plugin.source else {
             unreachable!("partition keeps npm sources here");
         };
         let id = pkg.to_ascii_lowercase();
-        if let Some(repo) = plugin.repo_url.as_deref().and_then(repo_root) {
-            let package = npm_repos.entry(repo).or_insert_with(|| Some(id.clone()));
-            if package.as_ref() != Some(&id) {
-                *package = None;
-            }
-        }
         plugin.id.clone_from(&id);
         insert(&mut out, &mut indices, id, plugin);
     }
-    for plugin in others {
+    let mut npm_repos: HashMap<String, Option<String>> = HashMap::new();
+    for plugin in &out {
+        if let Some(repo) = plugin.repo_url.as_deref().and_then(repo_root) {
+            let package = npm_repos
+                .entry(repo)
+                .or_insert_with(|| Some(plugin.id.clone()));
+            if package.as_ref() != Some(&plugin.id) {
+                *package = None;
+            }
+        }
+    }
+    for mut plugin in others {
         // A repo-level result can enrich a single known package. When the repo
         // has several packages, it does not identify any one of their installs.
         let package = match &plugin.source {
@@ -308,10 +297,13 @@ pub(super) fn merge(datasets: Vec<Vec<PluginMeta>>) -> Vec<PluginMeta> {
                 .and_then(Option::as_ref),
             _ => None,
         };
-        let id = package
-            .cloned()
-            .unwrap_or_else(|| plugin.id.to_ascii_lowercase());
-        insert(&mut out, &mut indices, id, plugin);
+        if let Some(package) = package {
+            let existing = &mut out[indices[package]];
+            add_catalogs(&mut existing.catalogs, plugin.catalogs);
+            continue;
+        }
+        plugin.id.make_ascii_lowercase();
+        insert(&mut out, &mut indices, plugin.id.clone(), plugin);
     }
     out.sort_by(|left, right| {
         right
@@ -330,13 +322,28 @@ fn insert(
 ) {
     let index = *indices.entry(id).or_insert(out.len());
     if let Some(existing) = out.get_mut(index) {
-        for source in plugin.catalogs {
-            if !existing.catalogs.contains(&source) {
-                existing.catalogs.push(source);
+        let existing_repo = existing.repo_url.as_deref().and_then(repo_root);
+        let incoming_repo = plugin.repo_url.as_deref().and_then(repo_root);
+        if !super::super::resolve::same_source(&existing.source, &plugin.source)
+            || matches!((&existing_repo, &incoming_repo), (Some(a), Some(b)) if a != b)
+        {
+            add_catalogs(&mut existing.conflicting_catalogs, plugin.catalogs);
+        } else {
+            if existing.repo_url.is_none() {
+                existing.repo_url = plugin.repo_url;
             }
+            add_catalogs(&mut existing.catalogs, plugin.catalogs);
         }
     } else {
         out.push(plugin);
+    }
+}
+
+fn add_catalogs(target: &mut Vec<String>, incoming: Vec<String>) {
+    for source in incoming {
+        if !target.contains(&source) {
+            target.push(source);
+        }
     }
 }
 
@@ -370,6 +377,23 @@ mod tests {
         );
         assert!(repo_slug("https://example.test/team/demo").is_none());
         assert!(market_index(&serde_json::json!({"format":2,"plugins":[]})).is_none());
+    }
+
+    #[test]
+    fn contradictory_package_repo_claim_keeps_the_selected_source() {
+        let a = make_plugin("primary", Some("OwnerA/demo"), Some("@team/demo"), "", "").unwrap();
+        let b = make_plugin("other", Some("OwnerB/demo"), Some("@team/demo"), "", "").unwrap();
+        let c = make_plugin("GitHub", Some("ownerb/demo"), None, "", "").unwrap();
+        let merged = merge(vec![vec![a], vec![b], vec![c]]);
+        let package = merged
+            .iter()
+            .find(|plugin| plugin.id == "@team/demo")
+            .unwrap();
+        assert_eq!(package.catalogs, ["primary"]);
+        assert_eq!(package.conflicting_catalogs, ["other"]);
+        assert!(merged
+            .iter()
+            .any(|plugin| plugin.id == "ownerb/demo" && plugin.catalogs == ["GitHub"]));
     }
 
     #[test]

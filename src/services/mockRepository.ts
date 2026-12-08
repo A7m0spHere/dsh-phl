@@ -120,6 +120,9 @@ class MockRepository implements PhlRepository {
     await sleep(120)
     return structuredClone(instanceSeed)
   }
+  async recoverInstanceTransactions() {
+    return this.listInstances()
+  }
   async listVersions() {
     await sleep(90)
     return structuredClone(versionSeed)
@@ -220,9 +223,10 @@ class MockRepository implements PhlRepository {
     await sleep(560)
   }
 
-  async saveInstance(_instance: Instance): Promise<void> {
+  async saveInstance(_instance: Instance): Promise<null> {
     // Nothing to persist in the browser: the mock instance list only ever
     // lives for the length of the session.
+    return null
   }
 
   async measureDiskUsage(instance: Instance): Promise<number> {

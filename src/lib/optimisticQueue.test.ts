@@ -34,7 +34,10 @@ describe('optimistic persistence', () => {
     expect(f.write).toHaveBeenCalledTimes(1)
     f.writes[0].resolve()
     await Promise.resolve()
-    expect(f.write).toHaveBeenLastCalledWith({ name: 'second', favorite: false, diskUsage: 0 })
+    expect(f.write).toHaveBeenLastCalledWith(
+      { name: 'second', favorite: false, diskUsage: 0 },
+      { name: 'first', favorite: false, diskUsage: 0 },
+    )
     f.writes[1].resolve()
     await f.queue.flush()
     expect(f.queue.busy).toBe(false)
@@ -46,7 +49,10 @@ describe('optimistic persistence', () => {
     f.queue.enqueue({ favorite: true })
     f.writes[0].reject(new Error('disk full'))
     await Promise.resolve()
-    expect(f.write).toHaveBeenLastCalledWith({ name: 'original', favorite: true, diskUsage: 0 })
+    expect(f.write).toHaveBeenLastCalledWith(
+      { name: 'original', favorite: true, diskUsage: 0 },
+      { name: 'original', favorite: false, diskUsage: 0 },
+    )
     f.writes[1].resolve()
     await f.queue.flush()
     expect(f.read()).toEqual({ name: 'original', favorite: true, diskUsage: 0 })
@@ -73,7 +79,10 @@ describe('optimistic persistence', () => {
     await f.queue.flush()
     expect(f.read()).toEqual({ name: 'original', favorite: false, diskUsage: 42 })
     f.queue.enqueue({ favorite: true })
-    expect(f.write).toHaveBeenLastCalledWith({ name: 'original', favorite: true, diskUsage: 42 })
+    expect(f.write).toHaveBeenLastCalledWith(
+      { name: 'original', favorite: true, diskUsage: 42 },
+      { name: 'original', favorite: false, diskUsage: 42 },
+    )
     f.writes[1].resolve()
     await f.queue.flush()
   })

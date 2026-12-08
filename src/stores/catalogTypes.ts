@@ -60,8 +60,8 @@ export interface CatalogState {
   recheckLatestVersions: (instanceId: string) => Promise<void>
   installPlugin: (instanceId: string, pluginId: string, requestedVersion?: string) => Promise<void>
   cancelPlugin: (instanceId: string, pluginId: string) => void
-  setPluginEnabled: (instanceId: string, pluginId: string, enabled: boolean) => Promise<void>
-  uninstallPlugin: (instanceId: string, pluginId: string) => Promise<void>
+  setPluginEnabled: (instanceId: string, installedId: string, enabled: boolean) => Promise<void>
+  uninstallPlugin: (instanceId: string, installedId: string) => Promise<void>
 
   versionById: (id: string) => DshVersion | undefined
   runtimeById: (id: string) => Runtime | undefined

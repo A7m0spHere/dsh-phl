@@ -1,27 +1,34 @@
-import { repository } from '@/services'
-import { useInstanceStore } from './instanceStore'
+import type { Instance } from '@/types'
+import type { InstanceGet, InstanceSet } from './instanceTypes'
 import { useSettingsStore } from './settingsStore'
 
-export async function refreshInstanceRecoveries(): Promise<void> {
+export async function refreshInstanceRecoveries(
+  set: InstanceSet,
+  get: InstanceGet,
+  read: () => Promise<Instance[]>,
+  instanceId?: string,
+): Promise<void> {
   const root = useSettingsStore.getState().root
-  if (useInstanceStore.getState().instances.some((instance) => instance.snapshotRecovery)) {
-    await useInstanceStore.getState().flushWrites()
-  }
-  const records = new Map((await repository.listInstances()).map((instance) => [instance.id, instance]))
+  const previous = new Map(get().instances.map((instance) => [instance.id, instance]))
+  const records = new Map((await read()).map((instance) => [instance.id, instance]))
   if (useSettingsStore.getState().root !== root) return
 
-  // The same read retries the disk transaction. Refresh the affected profiles
-  // without reloading runtime states while unrelated instances may be launching.
-  useInstanceStore.setState(({ instances }) => ({
+  set(({ instances }) => ({
     instances: instances.map((instance) => {
       const record = records.get(instance.id)
-      if (!record) return instance
-      const snapshotChanged = instance.snapshotRecovery || record.snapshotRecovery
-      if (!(snapshotChanged || instance.pluginMatrixRecovery || record.pluginMatrixRecovery)) return instance
+      const before = previous.get(instance.id)
+      if (!record || !before || instance.snapshotRecovery !== before.snapshotRecovery ||
+        instance.pluginMatrixRecovery !== before.pluginMatrixRecovery) return instance
+      const snapshotChanged = before.snapshotRecovery || record.snapshotRecovery
+      if (!(instanceId === instance.id || snapshotChanged || before.pluginMatrixRecovery || record.pluginMatrixRecovery)) {
+        return instance
+      }
+      const bindingsUnchanged = instance.versionId === before.versionId && instance.runtimeId === before.runtimeId
       return {
         ...instance,
-        plugins: record.plugins,
-        ...(snapshotChanged && !record.snapshotRecovery ? {
+        ...(instance.plugins === before.plugins ? { plugins: record.plugins } : {}),
+        ...(instance.snapshots === before.snapshots ? { snapshots: record.snapshots } : {}),
+        ...(bindingsUnchanged && !record.snapshotRecovery ? {
           versionId: record.versionId, runtimeId: record.runtimeId,
         } : {}),
         pluginMatrixRecovery: record.pluginMatrixRecovery,

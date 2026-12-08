@@ -36,6 +36,8 @@ pub enum Resource {
     Instance(String),
     Version(String),
     Runtime(String),
+    PluginMatrix,
+    InstanceRecovery,
     /// The whole data root — held by `move_root_data` only.
     DataRoot,
 }
@@ -49,6 +51,8 @@ impl Resource {
             Resource::Instance(id) => format!("instance:{id}"),
             Resource::Version(v) => format!("version:{v}"),
             Resource::Runtime(r) => format!("runtime:{r}"),
+            Resource::PluginMatrix => "plugin-matrix".into(),
+            Resource::InstanceRecovery => "instance-recovery".into(),
             Resource::DataRoot => ROOT_KEY.to_string(),
         }
     }
@@ -64,6 +68,8 @@ fn describe(key: &str) -> String {
         Some(("instance", name)) => format!("实例 {name}"),
         Some(("version", name)) => format!("版本 {name}"),
         Some(("runtime", name)) => format!("Runtime {name}"),
+        _ if key == "plugin-matrix" => "插件批量操作".to_string(),
+        _ if key == "instance-recovery" => "实例事务恢复".to_string(),
         _ => "数据目录".to_string(),
     }
 }
@@ -82,7 +88,7 @@ impl std::fmt::Display for Conflict {
         if self.held_by == ROOT_KEY {
             write!(
                 f,
-                "{} 正被数据目录迁移占用，迁移完成后才能操作",
+                "{} 正被数据目录操作占用，请等待其完成后重试",
                 describe(&self.resource)
             )
         } else {

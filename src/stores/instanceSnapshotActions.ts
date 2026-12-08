@@ -158,6 +158,7 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
           useUIStore
             .getState()
             .toast({ kind: 'error', title: '还原快照失败', message: parseThrownError(err).message })
+          await get().refreshRecoveries(id).catch((error) => console.warn('[phl] snapshot status refresh failed', error))
         }
       } finally {
         snapshotControllers.delete(id)

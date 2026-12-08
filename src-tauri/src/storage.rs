@@ -482,6 +482,7 @@ pub async fn move_root_data(
         &tasks,
         |task| async move {
             ensure_migration_source_is_current(&phl, Path::new(&from))?;
+            crate::plugins::matrix::ensure_no_pending_batch(Path::new(&from))?;
             if let Some(path) = journal_path.as_deref() {
                 retire_completed_migration(&phl, path, Path::new(&from), Path::new(&to))?;
             }

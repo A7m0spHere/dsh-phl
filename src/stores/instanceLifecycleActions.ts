@@ -12,51 +12,43 @@ import type { InstanceGet, InstanceSet, LaunchOptions } from './instanceTypes'
 /** The resting state of every instance row. Shared with the CRUD store. */
 export const STOPPED: InstanceRuntimeState = { status: 'stopped' }
 
-/**
- * Start/stop/exit-event handling for the instance store.
- *
- * Extracted from `instanceStore` to separate the process-lifecycle concerns
- * (launching and killing DSH children, tracking their exit state, and the
- * auto-open flow) from the CRUD and persistence concerns that remain there.
- *
- * Ownership is explicit:
- * - `launchControllers`: abort handles for in-flight launches; the store's
- *   `cancelLaunch` reaches into this map. Each launch clears its own entry in
- *   `finally`; nothing resets them on reload (a launch in flight across a
- *   root switch is prevented by that flow's busy guard instead).
- * - `exitedDuringStop`: marks an instance whose process died while its
- *   `stop()` call was pending; that is the normal case, and `stop()` checks
- *   the mark before treating a rejected call as a failure.
- * - `exitedDuringLaunch`: holds the (pid, code) of a process that died
- *   before `launch()` resolved successfully. The launch flow checks this
- *   after the repository returns so a "launch succeeded" UI transition is
- *   never shown for a process that was already dead on arrival.
- * - The `onInstanceExited` subscription is bound exactly once per session
- *   (`exitListenerBound`): zustand's `set`/`get` are stable across reloads,
- *   so the handler keeps addressing the live state after a root change and
- *   re-binding would double-stack the toast/banking path.
- *
- * The exit handler itself is the one event every process can fire: the Rust
- * watcher emits it when a child dies, and it folds the UI state back to
- * stopped (banking runtime when applicable). A manual stop resolves the state
- * before the event arrives, so the handler detects the `stopping` status and
- * marks the id in `exitedDuringStop` instead of double-banking.
- */
-export function createLifecycleActions(
-  set: InstanceSet,
-  get: InstanceGet,
-) {
-  const launchControllers = new Map<string, AbortController>()
-  const pendingLaunches = new Map<string, Promise<void>>()
-  const pendingStops = new Map<string, Promise<boolean>>()
-  const pendingRestarts = new Map<string, Promise<boolean>>()
+type LaunchAttempt = {
+  controller: AbortController
+  exits: Map<number, number | null>
+  promise?: Promise<void>
+}
+
+type StopAttempt = {
+  exited: boolean
+  promise?: Promise<boolean>
+}
+
+type InstanceOperation = {
+  launch?: LaunchAttempt
+  stop?: StopAttempt
+  restart?: Promise<boolean>
+}
+
+export function createLifecycleActions(set: InstanceSet, get: InstanceGet) {
+  const operations = new Map<string, InstanceOperation>()
   let stopGeneration = 0
-  const exitedDuringStop = new Set<string>()
-  const exitedDuringLaunch = new Map<string, { pid: number; code: number | null }>()
+  let stoppingAll: Promise<string[]> | undefined
   let exitListenerBound = false
   let pageErrorListenerBound = false
   /** Dedupe for the page-error toast: same card, same instance, 10s window. */
   const lastPageError = new Map<string, { detail: string; at: number }>()
+
+  function operationFor(id: string): InstanceOperation {
+    const existing = operations.get(id)
+    if (existing) return existing
+    const operation = {}
+    operations.set(id, operation)
+    return operation
+  }
+
+  function releaseIfIdle(id: string, operation: InstanceOperation): void {
+    if (!operation.launch && !operation.stop && !operation.restart) operations.delete(id)
+  }
 
   function bindExitListener(): void {
     if (exitListenerBound || !isDesktop) return
@@ -64,13 +56,14 @@ export function createLifecycleActions(
     void onInstanceExited(({ instanceId, pid, code }) => {
       const state = get().stateOf(instanceId)
       if (state.status === 'starting') {
-        exitedDuringLaunch.set(instanceId, { pid, code })
+        operations.get(instanceId)?.launch?.exits.set(pid, code)
         return
       }
       if (state.pid !== undefined && state.pid !== pid) return
       if (state.status !== 'running' && state.status !== 'stopping') return
       if (state.status === 'stopping') {
-        exitedDuringStop.add(instanceId)
+        const attempt = operations.get(instanceId)?.stop
+        if (attempt) attempt.exited = true
         return
       }
       const crashed = code !== 0
@@ -143,7 +136,7 @@ export function createLifecycleActions(
     })
   }
 
-  async function performLaunch(id: string, options?: LaunchOptions) {
+  async function performLaunch(id: string, attempt: LaunchAttempt, options?: LaunchOptions) {
     const instance = get().byId(id)
     if (!instance) return
     const current = get().stateOf(id).status
@@ -151,10 +144,6 @@ export function createLifecycleActions(
 
     const catalog = catalogState()
     const ui = useUIStore.getState()
-    const controller = new AbortController()
-    launchControllers.set(id, controller)
-    exitedDuringLaunch.delete(id)
-
     const patch = (s: InstanceRuntimeState) => set((cur) => ({ states: { ...cur.states, [id]: s } }))
     set({ focusId: id })
     const launchTarget =
@@ -177,17 +166,18 @@ export function createLifecycleActions(
         launchTarget,
         ctx,
         (p) => {
+          if (operations.get(id)?.launch !== attempt || get().stateOf(id).status !== 'starting') return
           lastPhase = p.phase
           patch({ ...launchState, status: 'starting', phase: p.phase, progress: p.progress })
         },
-        controller.signal,
+        attempt.controller.signal,
       )
 
-      const exited = exitedDuringLaunch.get(id)
-      if (exited?.pid === outcome.pid) {
+      const exitCode = attempt.exits.get(outcome.pid)
+      if (exitCode !== undefined) {
         throw new LaunchError(
           '进程在启动完成前退出',
-          `退出码 ${exited.code ?? '未知'}，请查看实例 logs/ 下的日志。`,
+          `退出码 ${exitCode ?? '未知'}，请查看实例 logs/ 下的日志。`,
         )
       }
 
@@ -210,11 +200,11 @@ export function createLifecycleActions(
       })
     } catch (err) {
       if (err instanceof KeptRunningError) {
-        const exited = exitedDuringLaunch.get(id)
-        if (exited?.pid === err.pid) {
-          patch(exited.code === 0 ? STOPPED : {
+        const exitCode = attempt.exits.get(err.pid)
+        if (exitCode !== undefined) {
+          patch(exitCode === 0 ? STOPPED : {
             status: 'stopped',
-            lastExit: { code: exited.code, at: Date.now(), ranFor: 0 },
+            lastExit: { code: exitCode, at: Date.now(), ranFor: 0 },
           })
           ui.toast({ kind: 'info', title: `${instance.name} 已确认退出` })
           return
@@ -256,13 +246,22 @@ export function createLifecycleActions(
           error: { title: '未知错误', detail: parsed.message, code: parsed.code ?? undefined },
         })
       }
-    } finally {
-      launchControllers.delete(id)
-      exitedDuringLaunch.delete(id)
     }
   }
 
-  async function performStop(id: string): Promise<boolean> {
+  function startLaunch(id: string, options?: LaunchOptions) {
+    const operation = operationFor(id)
+    if (operation.launch) return operation.launch.promise
+    const attempt: LaunchAttempt = { controller: new AbortController(), exits: new Map() }
+    operation.launch = attempt
+    attempt.promise = performLaunch(id, attempt, options).finally(() => {
+      delete operation.launch
+      releaseIfIdle(id, operation)
+    })
+    return attempt.promise
+  }
+
+  async function performStop(id: string, attempt: StopAttempt): Promise<boolean> {
     const instance = get().byId(id)
     if (!instance) return true
     const state = get().stateOf(id)
@@ -272,15 +271,16 @@ export function createLifecycleActions(
     set((cur) => ({ states: { ...cur.states, [id]: { ...state, status: 'stopping' } } }))
 
     const controller = new AbortController()
-    exitedDuringStop.delete(id)
     try {
       await repository.stop(instance, controller.signal)
     } catch (err) {
-      if (!exitedDuringStop.has(id)) {
-          set((cur) => ({ states: { ...cur.states, [id]: {
-            ...state,
-            error: { title: '停止失败', detail: parseThrownError(err).message, hint: '请查看日志后重试停止。' },
-          } } }))
+      if (!attempt.exited) {
+        set((cur) => ({
+          states: {
+            ...cur.states,
+            [id]: { ...state, error: { title: '停止失败', detail: parseThrownError(err).message, hint: '请查看日志后重试停止。' } },
+          },
+        }))
         useUIStore.getState().toast({
           kind: 'error',
           title: `${instance.name} 停止失败`,
@@ -288,8 +288,6 @@ export function createLifecycleActions(
         })
         return false
       }
-    } finally {
-      exitedDuringStop.delete(id)
     }
 
     const current = get().byId(id)
@@ -311,48 +309,42 @@ export function createLifecycleActions(
 
     async launch(id: string, options?: LaunchOptions) {
       if (get().stoppingAll || get().restarting[id]) return
-      const pending = pendingLaunches.get(id)
-      if (pending) return pending
-      const operation = performLaunch(id, options)
-      pendingLaunches.set(id, operation)
-      try {
-        await operation
-      } finally {
-        pendingLaunches.delete(id)
-      }
+      await startLaunch(id, options)
     },
 
     async stop(id: string) {
-      const pending = pendingStops.get(id)
-      if (pending) return pending
-      const operation = performStop(id)
-      pendingStops.set(id, operation)
-      try {
-        return await operation
-      } finally {
-        pendingStops.delete(id)
-      }
+      const operation = operationFor(id)
+      if (operation.stop) return operation.stop.promise ?? false
+      const attempt: StopAttempt = { exited: false }
+      operation.stop = attempt
+      attempt.promise = performStop(id, attempt).finally(() => {
+        delete operation.stop
+        releaseIfIdle(id, operation)
+      })
+      return attempt.promise
     },
 
     async restart(id: string): Promise<boolean> {
       if (get().stoppingAll) return false
-      const pending = pendingRestarts.get(id)
-      if (pending) return pending
+      const existing = operations.get(id)?.restart
+      if (existing) return existing
       const status = get().stateOf(id).status
       if (status === 'starting' || status === 'stopping' || !get().byId(id)) return false
       const generation = stopGeneration
+      const operation = operationFor(id)
       set((state) => ({ restarting: { ...state.restarting, [id]: true } }))
-      const operation = (async () => {
+      const restart = (async () => {
         if (!(await get().stop(id)) || generation !== stopGeneration) return false
-        await performLaunch(id)
+        await startLaunch(id)
         const state = get().stateOf(id)
         return state.status === 'running' && (!isDesktop || !!state.webUrl)
       })()
-      pendingRestarts.set(id, operation)
+      operation.restart = restart
       try {
-        return await operation
+        return await restart
       } finally {
-        pendingRestarts.delete(id)
+        delete operation.restart
+        releaseIfIdle(id, operation)
         set((state) => {
           const restarting = { ...state.restarting }
           delete restarting[id]
@@ -361,25 +353,27 @@ export function createLifecycleActions(
       }
     },
 
-    async stopAll(): Promise<string[]> {
-      if (get().stoppingAll) return get().instances.filter((instance) => {
-        const status = get().stateOf(instance.id).status
+    stopAll(): Promise<string[]> {
+      if (stoppingAll) return stoppingAll
+      const activeIds = () => get().instances.filter(({ id }) => {
+        const status = get().stateOf(id).status
         return status === 'running' || status === 'starting' || status === 'stopping'
-      }).map((instance) => instance.id)
-      set({ stoppingAll: true })
+      }).map(({ id }) => id)
       stopGeneration += 1
-      try {
-        for (const controller of launchControllers.values()) controller.abort()
-        await Promise.allSettled([...pendingLaunches.values(), ...pendingRestarts.values(), ...pendingStops.values()])
-        const running = get().instances.filter((instance) => get().stateOf(instance.id).status === 'running')
-        await Promise.all(running.map((instance) => get().stop(instance.id)))
-        return get().instances.filter((instance) => {
-          const status = get().stateOf(instance.id).status
-          return status === 'running' || status === 'starting' || status === 'stopping'
-        }).map((instance) => instance.id)
-      } finally {
+      stoppingAll = Promise.resolve().then(async () => {
+        const pending = [...operations.values()].flatMap(({ launch, restart, stop }) => {
+          launch?.controller.abort()
+          return [launch?.promise, restart, stop?.promise]
+        })
+        await Promise.allSettled(pending)
+        await Promise.all(activeIds().filter((id) => get().stateOf(id).status === 'running').map(get().stop))
+        return activeIds()
+      }).finally(() => {
+        stoppingAll = undefined
         set({ stoppingAll: false })
-      }
+      })
+      set({ stoppingAll: true })
+      return stoppingAll
     },
 
     /** Called from `load()`; the latches make repeat calls no-ops. */
@@ -390,7 +384,7 @@ export function createLifecycleActions(
 
 
     cancelLaunch(id: string) {
-      launchControllers.get(id)?.abort()
+      operations.get(id)?.launch?.controller.abort()
     },
 
 

@@ -69,6 +69,7 @@ impl Fixture {
             version_id: "dsh-0.1.0".into(),
             runtime_id: "node-system".into(),
             plugin_count: 0,
+            automatic: false,
             size: 0,
         };
         std::fs::write(
@@ -118,6 +119,7 @@ impl Fixture {
             &Arc::new(AtomicBool::new(false)),
             &|_| {},
             false,
+            None,
             hook,
         )
         .await
@@ -171,6 +173,7 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
         &Arc::new(AtomicBool::new(false)),
         &|_| {},
         true,
+        None,
         &|point| {
             if point == Point::Promoted {
                 Err("interrupted".into())
@@ -192,6 +195,25 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
     crate::instances::create_instance_inner(&f.root, sibling)
         .await
         .unwrap();
+    let stale = Bindings::from(&current);
+    let mut edited = current.clone();
+    edited.favorite = !edited.favorite;
+    let error = crate::instances::save_instance_inner(
+        &f.root,
+        edited.clone(),
+        Some(Bindings::from(&current)),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("未完成的快照还原"));
+    let listed = crate::instances::recovery::list(&f.root).await.unwrap();
+    assert!(listed
+        .iter()
+        .any(|record| record.manifest.id == ID && record.snapshot_recovery.is_some()));
+    assert_eq!(
+        load_manifest(&f.dir(), ID).await.unwrap().version_id,
+        current.version_id
+    );
     let mut changed = current.clone();
     changed.version_id = "dsh-0.3.0".into();
     crate::instances::manifest::write_manifest(&f.dir(), &changed)
@@ -200,7 +222,7 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
     let processes = Processes::default();
     let registry = crate::launch::Registry::default();
     let locks = crate::resources::ResourceLocks::default();
-    let listed = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
+    let listed = crate::instances::recovery::recover(&f.root, &processes, &registry, &locks, None)
         .await
         .unwrap();
     let affected = listed
@@ -222,9 +244,10 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
     crate::instances::manifest::write_manifest(&f.dir(), &current)
         .await
         .unwrap();
-    let recovered = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
-        .await
-        .unwrap();
+    let recovered =
+        crate::instances::recovery::recover(&f.root, &processes, &registry, &locks, None)
+            .await
+            .unwrap();
     assert_eq!(recovered.len(), 2);
     let record = recovered
         .iter()
@@ -233,6 +256,13 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
     assert!(record.snapshot_recovery.is_none());
     assert_eq!(record.manifest.version_id, "dsh-0.1.0");
     assert_eq!(record.manifest.runtime_id, "node-22");
+    let stale_save = crate::instances::save_instance_inner(&f.root, edited, Some(stale)).await;
+    assert!(stale_save.unwrap_err().contains("绑定已改变"));
+    assert_eq!(
+        load_manifest(&f.dir(), ID).await.unwrap().version_id,
+        "dsh-0.1.0"
+    );
+
     assert_eq!(
         std::fs::read(f.home().join("settings.yaml")).unwrap(),
         b"snapshot-config"
@@ -489,7 +519,7 @@ async fn startup_recovery_respects_the_active_instance_lock() {
         .unwrap();
     let processes = Processes::default();
     let registry = crate::launch::Registry::default();
-    super::super::recover_pending_restores(&f.root, &processes, &registry, &locks)
+    super::super::recover_pending_restores(&f.root, &processes, &registry, &locks, None)
         .await
         .unwrap();
     assert!(
@@ -497,7 +527,7 @@ async fn startup_recovery_respects_the_active_instance_lock() {
         "an active restore must keep its staging"
     );
     drop(held);
-    super::super::recover_pending_restores(&f.root, &processes, &registry, &locks)
+    super::super::recover_pending_restores(&f.root, &processes, &registry, &locks, None)
         .await
         .unwrap();
     assert!(!f.stage().exists());
@@ -520,6 +550,7 @@ async fn startup_recovery_never_changes_a_running_instances_home() {
         &processes,
         &crate::launch::Registry::default(),
         &crate::resources::ResourceLocks::default(),
+        None,
     )
     .await
     .unwrap();
@@ -531,11 +562,14 @@ async fn startup_recovery_never_changes_a_running_instances_home() {
 }
 
 #[tokio::test]
-async fn launch_preparation_recovers_before_creating_a_new_home() {
+async fn launch_preparation_waits_for_explicit_recovery() {
     let f = Fixture::new("launch-recovery").await;
     let gold = conversations(&f.home());
     f.prepare(Phase::Ready);
     std::fs::rename(f.home(), f.backup()).unwrap();
+    assert!(crate::launch::home::prepare(&f.dir(), "web").await.is_err());
+    assert!(!f.home().exists());
+    f.recover().await.unwrap();
     crate::launch::home::prepare(&f.dir(), "web").await.unwrap();
     assert_eq!(conversations(&f.home()), gold);
     assert_eq!(
@@ -573,6 +607,7 @@ async fn cancellation_after_copying_sessions_never_moves_the_originals() {
         &flag,
         &|_| {},
         false,
+        None,
         &|point| {
             if point == Point::SessionsCopied {
                 flag.store(true, Ordering::SeqCst);
@@ -802,6 +837,7 @@ fn crash_worker() {
                 &Processes::default(),
                 &crate::launch::Registry::default(),
                 &crate::resources::ResourceLocks::default(),
+                None,
             )
             .await
             .unwrap();
@@ -815,6 +851,7 @@ fn crash_worker() {
                 &Arc::new(AtomicBool::new(false)),
                 &|_| {},
                 false,
+                None,
                 &|at| {
                     if format!("{at:?}") == point {
                         std::fs::write(root.join("crash.ready"), b"ready").unwrap();

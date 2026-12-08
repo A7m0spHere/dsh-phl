@@ -1,6 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
-import type { ApiBinding } from '@/types'
+import type { ApiBinding, PluginSource } from '@/types'
 
 /**
  * The instance-lifecycle half of the desktop bridge (§M2 domain split): the
@@ -67,6 +67,7 @@ export interface RemoteInstanceRecord {
     version: string
     enabled: boolean
     registryId: string
+    source?: PluginSource
     /** verified | pinned | unverified | unknown (T-107). */
     trust?: string
   }[]
@@ -100,6 +101,11 @@ export async function listInstanceRecords(): Promise<RemoteInstanceRecord[]> {
   return invoke('list_instances', {})
 }
 
+export async function recoverInstanceTransactions(instanceId?: string): Promise<RemoteInstanceRecord[]> {
+  if (!isDesktop) return []
+  return invoke('recover_instance_transactions', { instanceId })
+}
+
 export async function createInstanceDir(
   manifest: RemoteInstanceManifest,
 ): Promise<RemoteInstanceRecord> {
@@ -107,9 +113,12 @@ export async function createInstanceDir(
   return invoke('create_instance', { manifest })
 }
 
-export async function saveInstanceManifest(manifest: RemoteInstanceManifest): Promise<void> {
-  if (!isDesktop) return
-  await invoke('save_instance', { manifest })
+export async function saveInstanceManifest(
+  manifest: RemoteInstanceManifest,
+  expectedBindings: Pick<RemoteInstanceManifest, 'versionId' | 'runtimeId'>,
+): Promise<RemoteSnapshotInfo | null> {
+  if (!isDesktop) return null
+  return invoke('save_instance', { manifest, expectedBindings })
 }
 
 export async function deleteInstanceDir(id: string): Promise<void> {

@@ -118,13 +118,10 @@ pub(crate) async fn load(
             Ok(npm_versions(&packument))
         }
         PluginSourceWire::Github { repo } => {
-            let repo = crate::plugins::resolve::sanitize_pkg_path(&repo)?;
-            if repo.split('/').count() != 2 || repo.contains('@') {
-                return Err("GitHub 仓库标识无效".into());
-            }
+            let repo = crate::plugins::resolve::repo_slug(&repo).ok_or("GitHub 仓库标识无效")?;
             let (releases, head) = tokio::join!(
-                github_releases(&repo),
-                crate::plugins::security::resolve_commit(&repo)
+                github_releases(repo),
+                crate::plugins::security::resolve_commit(repo)
             );
             let releases = match releases {
                 Ok(releases) => releases,

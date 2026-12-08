@@ -11,7 +11,7 @@
 export function createOptimisticQueue<T extends object>(options: {
   read: () => T
   publish: (patch: Partial<T>) => void
-  write: (value: T) => Promise<void>
+  write: (value: T, previous: T) => Promise<void>
   onError: (error: unknown) => void
 }) {
   let confirmed: T
@@ -35,7 +35,7 @@ export function createOptimisticQueue<T extends object>(options: {
     while (pending.length) {
       const next = { ...confirmed, ...pending[0] }
       try {
-        await options.write(next)
+        await options.write(next, confirmed)
         confirmed = next
       } catch (error) {
         drainFailed = true

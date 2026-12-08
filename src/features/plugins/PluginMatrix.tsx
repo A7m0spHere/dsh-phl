@@ -4,7 +4,6 @@ import { parseThrownError } from '@/lib/errorCodes'
 import { matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { repository } from '@/services'
 import { useInstanceStore, useUIStore } from '@/stores'
-import { refreshInstanceRecoveries } from '@/stores/instanceRecovery'
 import { isInstanceLiveForSnapshot, type Plugin, type PluginEngineCompat } from '@/types'
 
 export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: Plugin; stableVersion?: string }) {
@@ -67,7 +66,7 @@ export function PluginMatrix({ catalogPlugin, stableVersion }: { catalogPlugin: 
       ui.toast({ kind: 'success', title: action + '完成' })
     } catch (error) {
       ui.toast({ kind: 'error', title: action + '失败', message: parseThrownError(error).message })
-      await refreshInstanceRecoveries().catch((err) => console.warn('[phl] instance recovery refresh failed', err))
+      await useInstanceStore.getState().refreshRecoveries().catch((err) => console.warn('[phl] instance recovery refresh failed', err))
     } finally {
       setBusy(false)
     }

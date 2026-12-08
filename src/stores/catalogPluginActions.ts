@@ -2,7 +2,7 @@ import { Cancelled, repository } from '@/services'
 import { isInstanceLiveForSnapshot, type InstalledPlugin } from '@/types'
 import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
-import { catalogPluginForInstall, matchesInstalledPlugin } from '@/lib/pluginIdentity'
+import { catalogPluginForInstall, installedPluginKey, matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
 import { instanceState } from './storeRefs'
 import { useUIStore } from './uiStore'
@@ -97,20 +97,19 @@ export function createPluginActions(
       const patch = (transfer: PluginTransferState) =>
         set((current) => ({ pluginTransfers: { ...current.pluginTransfers, [key]: transfer } }))
 
+      const installed = instance.plugins.some((item) => matchesInstalledPlugin(plugin, item))
       try {
-        const installed = instance.plugins.some((item) => matchesInstalledPlugin(plugin, item))
         if (isDesktop && installed && instance.managementMode !== 'external') {
           const store = instanceState()
           if (isInstanceLiveForSnapshot(store.stateOf(instanceId).status)) {
             useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再保存恢复点并更新插件' })
             return
           }
-          if (!(await store.createSnapshot(instanceId))) return
         }
         patch({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
         patch({ stage: 'preparing', progress: 0, bytesDone: 0, bytesPerSec: 0 })
-        const { version, registryId, trust, engineCompat } = await repository.installPlugin(
+        const { version, registryId, trust, engineCompat, snapshot } = await repository.installPlugin(
           plugin,
           instance,
           (progress) =>
@@ -136,11 +135,16 @@ export function createPluginActions(
           plugins.some((installed) => matchesInstalledPlugin(plugin, installed))
             ? plugins.map((installed) =>
                 matchesInstalledPlugin(plugin, installed)
-                  ? { ...installed, pluginId, version, registryId, enabled: true, ...(trust ? { trust } : {}) }
+                  ? { ...installed, pluginId, version, registryId, source: plugin.source, enabled: true, ...(trust ? { trust } : {}) }
                   : installed,
               )
-            : [...plugins, { pluginId, version, registryId, enabled: true, ...(trust ? { trust } : {}) }],
+            : [...plugins, { pluginId, version, registryId, source: plugin.source, enabled: true, ...(trust ? { trust } : {}) }],
         )
+        if (snapshot) {
+          const store = instanceState()
+          const current = store.byId(instanceId)
+          if (current) void store.updateInstance(instanceId, { snapshots: [snapshot, ...current.snapshots] })
+        }
         const live = processLive(instanceId)
         // Issue #10: the package's own engines.dsh claim, evaluated by Rust
         // against this instance's DSH binding — surfaced at the moment the
@@ -172,6 +176,9 @@ export function createPluginActions(
             action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion) },
           })
         }
+        if (isDesktop && installed) {
+          await instanceState().refreshRecoveries(instanceId).catch((error) => console.warn('[phl] checkpoint refresh failed', error))
+        }
       } finally {
         releaseTransferSlot(key)
         controllers.delete(key)
@@ -195,16 +202,16 @@ export function createPluginActions(
       await Promise.all(launchLatestChecks(get, set, instanceId, true))
     },
 
-    async setPluginEnabled(instanceId, pluginId, enabled) {
+    async setPluginEnabled(instanceId, installedId, enabled) {
       const instance = instanceState().byId(instanceId)
       if (!instance) return
-      const installed = instance.plugins.find((plugin) => plugin.pluginId === pluginId)
-      if (!installed) return
-      const key = pluginKey(instanceId, pluginId)
+      const [installed, duplicate] = instance.plugins.filter((plugin) => installedPluginKey(plugin) === installedId)
+      if (!installed || duplicate || installed.manageable === false) return
+      const key = pluginKey(instanceId, installedId)
       if (pluginToggles.has(key)) return
       pluginToggles.add(key)
       try {
-        const label = catalogPluginForInstall(get().plugins, installed)?.name ?? pluginId
+        const label = catalogPluginForInstall(get().plugins, installed)?.name ?? installedId
         if (!installed.linked) {
           try {
             await repository.setPluginEnabled(instance, installed, enabled)
@@ -218,7 +225,7 @@ export function createPluginActions(
           }
         }
         patchInstancePlugins(instanceId, (plugins) =>
-          plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, enabled } : plugin)),
+          plugins.map((plugin) => (installedPluginKey(plugin) === installedId ? { ...plugin, enabled } : plugin)),
         )
         // The toggle used to be SILENT on success: the switch visibly moved
         // while the instance was running, implying the live process had
@@ -234,17 +241,17 @@ export function createPluginActions(
       }
     },
 
-    async uninstallPlugin(instanceId, pluginId) {
+    async uninstallPlugin(instanceId, installedId) {
       const instance = instanceState().byId(instanceId)
       if (!instance) return
-      const removed = instance.plugins.find((plugin) => plugin.pluginId === pluginId)
-      if (!removed) return
-      const label = catalogPluginForInstall(get().plugins, removed)?.name ?? pluginId
+      const [removed, duplicate] = instance.plugins.filter((plugin) => installedPluginKey(plugin) === installedId)
+      if (!removed || duplicate || removed.manageable === false) return
+      const label = catalogPluginForInstall(get().plugins, removed)?.name ?? installedId
       if (!removed.linked) {
         // Pending on the card while the tree walk runs: before this the row
         // sat unchanged (or vanished, for pinned rows) until the command
         // resolved, and a second click hit the backend busy lock.
-        const key = pluginKey(instanceId, pluginId)
+        const key = pluginKey(instanceId, installedId)
         if (get().pluginTransfers[key]) return
         const patch = (transfer: import('./catalogTypes').PluginTransferState) =>
           set((current) => ({ pluginTransfers: { ...current.pluginTransfers, [key]: transfer } }))
@@ -264,7 +271,7 @@ export function createPluginActions(
         }
         clear()
       }
-      patchInstancePlugins(instanceId, (plugins) => plugins.filter((plugin) => plugin.pluginId !== pluginId))
+      patchInstancePlugins(instanceId, (plugins) => plugins.filter((plugin) => installedPluginKey(plugin) !== installedId))
       const live = processLive(instanceId)
       useUIStore.getState().toast({
         kind: 'info',

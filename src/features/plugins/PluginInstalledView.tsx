@@ -3,6 +3,7 @@ import { motion } from 'motion/react'
 import { AlertTriangle, ArrowUpCircle, Blocks, Link2, Package2, RefreshCw, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { useMotion } from '@/lib/motion'
+import { installedPluginKey } from '@/lib/pluginIdentity'
 import { useUIStore, type PluginTransferState } from '@/stores'
 import type { InstalledPlugin, Plugin, PluginEngineCompat } from '@/types'
 import type { LatestVersionState } from '@/stores/catalogStore'
@@ -68,8 +69,8 @@ export interface PluginInstalledViewProps {
   upgradableCount: number
   checkCounts: { checking: number; failed: number; unresolvable: number }
   installStateFor: (pluginId: string) => PluginTransferState['stage'] | undefined
-  setEnabled: (instanceId: string, pluginId: string, enabled: boolean) => void
-  uninstall: (instanceId: string, pluginId: string) => void
+  setEnabled: (instanceId: string, installedId: string, enabled: boolean) => void
+  uninstall: (instanceId: string, installedId: string) => void
   install: (instanceId: string, pluginId: string) => Promise<void>
   onGoUpdates: () => void
   onGoRegistry: () => void
@@ -203,10 +204,11 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
         <motion.ul variants={stagger(0.03)} initial="hidden" animate="show" className="space-y-1.5">
           {rows.map((row) => {
             const installId = row.meta?.id ?? row.pluginId
-            const stage = p.installStateFor(installId) ?? p.installStateFor(row.pluginId)
+            const installedId = installedPluginKey(row)
+            const stage = p.installStateFor(installId) ?? p.installStateFor(installedId)
             return (
               <motion.li
-                key={row.pluginId}
+                key={installedId}
                 variants={riseItem}
                 className="group/row rounded-lg bg-surface px-3.5 py-2.5 ring-1 ring-inset ring-line transition-shadow duration-200 hover:ring-line-strong/70"
               >
@@ -327,29 +329,29 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                       <Tooltip content={row.enabled ? '停用' : '启用'}>
                         <Switch
                           checked={row.enabled}
-                          onChange={(v) => void p.setEnabled(instanceId, row.pluginId, v)}
+                          onChange={(v) => void p.setEnabled(instanceId, installedId, v)}
                           label={`启用 ${row.name}`}
                         />
                       </Tooltip>
                     )}
-                    {!stage && row.manageable !== false && !row.linked && confirmUninstall !== row.pluginId && (
+                    {!stage && row.manageable !== false && !row.linked && confirmUninstall !== installedId && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => setConfirmUninstall(row.pluginId)}
+                        onClick={() => setConfirmUninstall(installedId)}
                         className="opacity-0 transition-opacity group-hover/row:opacity-100 focus:opacity-100"
                       >
                         <Trash2 size={12} />
                       </Button>
                     )}
-                    {row.manageable !== false && confirmUninstall === row.pluginId && (
+                    {row.manageable !== false && confirmUninstall === installedId && (
                       <div className="flex items-center gap-1.5">
                         <Button
                           size="sm"
                           variant="danger"
                           onClick={() => {
                             setConfirmUninstall(null)
-                            void p.uninstall(instanceId, row.pluginId)
+                            void p.uninstall(instanceId, installedId)
                           }}
                         >
                           确认卸载
@@ -361,7 +363,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                     )}
                   </div>
                 </div>
-                <TransferInline instanceId={instanceId} pluginId={p.installStateFor(installId) ? installId : row.pluginId} />
+                <TransferInline instanceId={instanceId} pluginId={p.installStateFor(installId) ? installId : installedId} />
               </motion.li>
             )
           })}

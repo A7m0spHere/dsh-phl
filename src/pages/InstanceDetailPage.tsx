@@ -59,7 +59,7 @@ import { isLegacyRuntimeId } from '@/types/runtime'
 import { EnvironmentHealthCard } from '@/components/instance/EnvironmentHealthCard'
 import { InstanceRecovery } from '@/features/recovery/InstanceRecovery'
 import { RecoveryPendingNotices } from '@/features/recovery/RecoveryPendingNotices'
-import { catalogPluginForInstall } from '@/lib/pluginIdentity'
+import { catalogPluginForInstall, installedPluginKey } from '@/lib/pluginIdentity'
 import { confirmRestoreSnapshot } from '@/features/recovery/restoreSnapshot'
 
 /* ------------------------------------------------------------------ *
@@ -214,15 +214,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
       return
     }
     setSaving(true)
-    const bindingChanged = (resolveBoundVersion(versions, instance.versionId)?.id ?? instance.versionId) !== edit.versionId ||
-      instance.runtimeId !== edit.runtimeId
-    const canBackUpBinding = isDesktopFlag && instance.managementMode !== 'external' &&
-      resolveBoundVersion(versions, instance.versionId)?.state.kind === 'installed' &&
-      runtimes.some((item) => item.id === instance.runtimeId && item.state.kind === 'installed')
-    if (bindingChanged && canBackUpBinding && !(await useInstanceStore.getState().createSnapshot(instance.id))) {
-      setSaving(false)
-      return
-    }
+    const firstSnapshot = instance.snapshots[0]?.id
     // Persisted-confirmed, not fire-and-forget: `updateInstance` is an
     // optimistic queue whose write lands asynchronously, and a failure used
     // to arrive after this toast had already claimed success (#5). Only the
@@ -240,7 +232,9 @@ export function InstanceDetailPage({ id }: { id: string }) {
     toast({
       kind: 'success',
       title: '实例配置已更新',
-      message: bindingChanged && canBackUpBinding ? '已保留更新前的恢复快照，下次启动时生效。' : '下次启动时生效。',
+      message: useInstanceStore.getState().byId(instance.id)?.snapshots[0]?.id !== firstSnapshot
+        ? '已保留更新前的恢复快照，下次启动时生效。'
+        : '下次启动时生效。',
     })
   }
 
@@ -841,7 +835,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
               <ul>
                 {pluginRows.map((p) => (
                   <li
-                    key={p.pluginId}
+                    key={installedPluginKey(p)}
                     className="group/plugin flex items-center gap-3 px-4 py-[7px] transition-colors hover:bg-surface-hover/60"
                   >
                     <span
@@ -871,7 +865,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                     ) : (
                       <Switch
                         checked={p.enabled}
-                        onChange={(v) => togglePlugin(p.pluginId, v)}
+                        onChange={(v) => togglePlugin(installedPluginKey(p), v)}
                         label={`启用 ${p.name}`}
                       />
                     )}

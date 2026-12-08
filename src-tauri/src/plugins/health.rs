@@ -60,7 +60,7 @@ pub struct PluginHealthReport {
     pub generated_at: String,
     pub findings: Vec<PluginHealthFinding>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub installed_plugins: Option<Vec<crate::instances::InstalledPluginInfo>>,
+    pub installed_plugins: Option<Vec<super::inventory::InstalledPluginInfo>>,
 }
 
 /// The real package dirs in `node_modules` (top level plus one `@scope`

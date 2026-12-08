@@ -1,23 +1,22 @@
 import { useState } from 'react'
 import { Button, Notice } from '@/components/ui'
 import { parseThrownError } from '@/lib/errorCodes'
-import { useUIStore } from '@/stores'
-import { refreshInstanceRecoveries } from '@/stores/instanceRecovery'
+import { useInstanceStore, useUIStore } from '@/stores'
 import type { Instance } from '@/types'
 
-export function RecoveryPendingNotices({ instance }: { instance: Pick<Instance, 'snapshotRecovery' | 'pluginMatrixRecovery'> }) {
+export function RecoveryPendingNotices({ instance }: { instance: Pick<Instance, 'id' | 'snapshotRecovery' | 'pluginMatrixRecovery'> }) {
   return <>
-    {instance.snapshotRecovery && <PendingNotice title="快照还原待恢复" reason={instance.snapshotRecovery} />}
-    {instance.pluginMatrixRecovery && <PendingNotice title="插件批量操作待恢复" reason={instance.pluginMatrixRecovery} />}
+    {instance.snapshotRecovery && <PendingNotice id={instance.id} title="快照还原待恢复" reason={instance.snapshotRecovery} />}
+    {instance.pluginMatrixRecovery && <PendingNotice id={instance.id} title="插件批量操作待恢复" reason={instance.pluginMatrixRecovery} />}
   </>
 }
 
-function PendingNotice({ title, reason }: { title: string; reason: string }) {
+function PendingNotice({ id, title, reason }: { id: string; title: string; reason: string }) {
   const [busy, setBusy] = useState(false)
   const retry = async () => {
     setBusy(true)
     try {
-      await refreshInstanceRecoveries()
+      await useInstanceStore.getState().retryRecovery(id)
     } catch (error) {
       useUIStore.getState().toast({ kind: 'error', title: '恢复检查失败', message: parseThrownError(error).message })
     } finally {

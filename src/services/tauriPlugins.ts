@@ -93,6 +93,7 @@ async function installPlugin(
   registryId?: string
   trust: PluginTrust
   engineCompat?: import('@/types').PluginEngineCompat
+  snapshot?: import('@/types').Snapshot
 }> {
   const transferId = newTransferId(`p:${instance.id}:${plugin.id}`)
   // `addEventListener('abort')` never fires on an already-aborted signal, so
@@ -120,6 +121,7 @@ async function installPlugin(
       registryId: outcome.registryId,
       trust: asPluginTrust(outcome.trust),
       engineCompat: outcome.engineCompat,
+      snapshot: outcome.snapshot,
     }
   } catch (err) {
     if (parseThrownError(err).message === 'cancelled') throw new Cancelled()

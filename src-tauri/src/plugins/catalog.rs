@@ -70,28 +70,31 @@ struct RegistryDescription {
 }
 
 fn map_registry_entry(entry: RegistryEntry) -> Option<PluginMeta> {
-    let repo = if entry.url.is_empty() {
-        if entry.owner.is_empty() || entry.name.is_empty() {
-            return None;
-        }
-        format!("{}/{}", entry.owner, entry.name)
+    let fallback = format!("{}/{}", entry.owner, entry.name);
+    let repo = super::resolve::repo_slug(if entry.url.trim().is_empty() {
+        &fallback
     } else {
-        entry
-            .url
-            .trim_start_matches("https://github.com/")
-            .trim_start_matches("http://github.com/")
-            .trim_matches('/')
-            .to_string()
-    };
-
-    let source = match (&entry.npm, &entry.tarball) {
-        (Some(pkg), _) if !pkg.is_empty() => PluginSourceWire::Npm { pkg: pkg.clone() },
-        (None, Some(url)) if !url.is_empty() => PluginSourceWire::Tarball {
-            url: url.clone(),
+        &entry.url
+    });
+    let npm = entry.npm.as_deref().and_then(sources::package_name);
+    let source = if let Some(pkg) = npm {
+        PluginSourceWire::Npm { pkg: pkg.into() }
+    } else if let Some(url) = entry
+        .tarball
+        .as_deref()
+        .filter(|url| !url.trim().is_empty())
+    {
+        PluginSourceWire::Tarball {
+            url: url.trim().into(),
             integrity: None,
-        },
-        _ => PluginSourceWire::Github { repo: repo.clone() },
+        }
+    } else {
+        PluginSourceWire::Github { repo: repo?.into() }
     };
+    let id = npm
+        .or(repo)
+        .or(entry.tarball.as_deref())?
+        .to_ascii_lowercase();
 
     let summary = entry
         .description
@@ -106,16 +109,18 @@ fn map_registry_entry(entry: RegistryEntry) -> Option<PluginMeta> {
             .unwrap_or("")
             .starts_with("@deepseek-ai/");
     let name = if entry.name.is_empty() {
-        repo.rsplit('/').next().unwrap_or(&repo).to_string()
+        repo.and_then(|repo| repo.rsplit_once('/'))
+            .map_or(id.clone(), |(_, name)| name.into())
     } else {
         entry.name
     };
 
     Some(PluginMeta {
-        id: repo.clone(),
+        id,
         name,
         author: if entry.owner.is_empty() {
-            repo.split('/').next().unwrap_or("unknown").to_string()
+            repo.and_then(|repo| repo.split_once('/'))
+                .map_or("unknown".into(), |(owner, _)| owner.into())
         } else {
             entry.owner
         },
@@ -127,7 +132,7 @@ fn map_registry_entry(entry: RegistryEntry) -> Option<PluginMeta> {
         },
         summary,
         summary_en: entry.description.en,
-        repo_url: Some(format!("https://github.com/{repo}")),
+        repo_url: repo.map(|repo| format!("https://github.com/{repo}")),
         screenshots: entry.screenshots,
         source,
         official,
@@ -136,6 +141,7 @@ fn map_registry_entry(entry: RegistryEntry) -> Option<PluginMeta> {
         added_at: entry.added,
         releases: Vec::new(),
         catalogs: vec!["awesome-dsh-plugin".into()],
+        conflicting_catalogs: Vec::new(),
     })
 }
 
@@ -372,7 +378,7 @@ mod tests {
         let mapped = map_registry_file(file);
         // The entry with no url and no owner+name is dropped, not invented.
         assert_eq!(mapped.len(), 1);
-        assert_eq!(mapped[0].id, "o/p1");
+        assert_eq!(mapped[0].id, "@o/p1");
         assert!(matches!(&mapped[0].source, PluginSourceWire::Npm { .. }));
     }
 

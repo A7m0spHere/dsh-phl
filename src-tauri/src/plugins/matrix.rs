@@ -5,11 +5,16 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::State;
 
-use crate::instances::{instance_dir, read_manifest, scan_plugins, writable_profile_dir};
+use crate::instances::{
+    instance_dir, profile_root_of, read_manifest, reject_external_write, scan_plugins,
+};
 use crate::launch::{ensure_launch_available, probe_process, Processes, Registry};
-use crate::paths::{ensure_under_root, sanitize_segment, write_durable, PhlState};
+use crate::paths::{
+    ensure_under_root, sanitize_segment, write_durable, write_private_durable, PhlState,
+};
 use crate::resources::{guarded, next_task_id, Resource, ResourceLocks, Tasks};
 
 const JOURNAL_NAME: &str = ".phl-plugin-matrix.json";
@@ -20,7 +25,26 @@ struct Change {
     instance_id: String,
     profile_name: String,
     before: Option<String>,
-    after: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_sha256: Option<String>,
+}
+
+impl Change {
+    fn matches_after(&self, current: Option<&str>) -> bool {
+        let Some(current) = current else { return false };
+        if let Some(after) = &self.after {
+            return current == after;
+        }
+        self.after_sha256
+            .as_ref()
+            .is_some_and(|hash| *hash == patch_hash(current))
+    }
+}
+
+fn patch_hash(text: &str) -> String {
+    hex::encode(Sha256::digest(text.as_bytes()))
 }
 
 fn pending(root: &Path) -> Result<bool, String> {
@@ -30,6 +54,13 @@ fn pending(root: &Path) -> Result<bool, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(format!("无法检查插件批量操作记录: {error}")),
     }
+}
+
+pub(crate) fn ensure_no_pending_batch(root: &Path) -> Result<(), String> {
+    if pending(root)? {
+        return Err("有待恢复的插件批量操作，请先在实例详情中恢复".into());
+    }
+    Ok(())
 }
 
 async fn read_journal(root: &Path) -> Result<Vec<Change>, String> {
@@ -48,6 +79,10 @@ async fn read_journal(root: &Path) -> Result<Vec<Change>, String> {
         || changes.iter().any(|change| {
             !seen.insert(&change.instance_id)
                 || sanitize_segment(&change.instance_id, "实例 id").is_err()
+                || change.after.is_some() == change.after_sha256.is_some()
+                || change.after_sha256.as_ref().is_some_and(|hash| {
+                    hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+                })
         })
     {
         return Err("插件批量操作记录包含无效或重复的实例，已保留现场".into());
@@ -63,13 +98,13 @@ pub(crate) async fn affected_instances(root: &Path) -> Result<HashSet<String>, S
         .collect())
 }
 
-pub(crate) async fn ensure_launch_ready(root: &Path, instance_id: &str) -> Result<(), String> {
+pub(crate) async fn ensure_no_pending(root: &Path, instance_id: &str) -> Result<(), String> {
     if read_journal(root)
         .await?
         .iter()
         .any(|change| change.instance_id == instance_id)
     {
-        return Err("此实例有待恢复的插件批量操作，请在实例详情中重试恢复后再启动。".into());
+        return Err("此实例有待恢复的插件批量操作，请先在实例详情中重试恢复。".into());
     }
     Ok(())
 }
@@ -80,8 +115,11 @@ async fn patch_file(root: &Path, id: &str, expected_profile: &str) -> Result<Pat
     if manifest.profile != expected_profile {
         return Err(format!("实例 {id} 的 profile 已改变"));
     }
-    let profile = writable_profile_dir(root, id, "批量修改插件于").await?;
+    reject_external_write(&manifest, id, "批量修改插件于")?;
+    crate::instances::snapshot::ensure_no_pending_restore(&dir).await?;
+    let profile = profile_root_of(&dir, &manifest);
     ensure_under_root(&dir, &profile)?;
+    super::install::ensure_no_pending_transaction(&profile).await?;
     let path = super::cordis::patch_path(&profile);
     if let Ok(metadata) = tokio::fs::symlink_metadata(&path).await {
         if !metadata.is_file() || metadata.file_type().is_symlink() {
@@ -120,7 +158,7 @@ async fn rollback_changes(
         ensure_launch_available(processes, registry, &change.instance_id, probe_process)?;
         let path = patch_file(root, &change.instance_id, &change.profile_name).await?;
         let current = read_patch(&path).await?;
-        if current != change.before && current.as_deref() != Some(change.after.as_str()) {
+        if current != change.before && !change.matches_after(current.as_deref()) {
             return Err(format!(
                 "实例 {} 的插件配置已另行修改，已保留恢复记录",
                 change.instance_id
@@ -132,7 +170,7 @@ async fn rollback_changes(
         if !restore {
             continue;
         }
-        if read_patch(&path).await?.as_deref() != Some(change.after.as_str()) {
+        if !change.matches_after(read_patch(&path).await?.as_deref()) {
             return Err(format!(
                 "实例 {} 的插件配置已另行修改，已保留恢复记录",
                 change.instance_id
@@ -155,12 +193,14 @@ pub(crate) async fn recover_pending(
     processes: &Processes,
     registry: &Registry,
     locks: &ResourceLocks,
+    instance_id: Option<&str>,
 ) -> Result<(), String> {
     let affected = affected_instances(root).await?;
-    if affected.is_empty() {
+    if affected.is_empty() || instance_id.is_some_and(|id| !affected.contains(id)) {
         return Ok(());
     }
-    let resources: Vec<_> = affected.iter().cloned().map(Resource::Instance).collect();
+    let mut resources = vec![Resource::PluginMatrix];
+    resources.extend(affected.iter().cloned().map(Resource::Instance));
     let _lock = locks
         .acquire(&resources)
         .map_err(|error| error.to_string())?;
@@ -204,6 +244,15 @@ pub async fn toggle_plugin_matrix(
     if targets.is_empty() {
         return Err("请选择要更改的实例".into());
     }
+    let mut resources = vec![Resource::PluginMatrix];
+    let mut seen = HashSet::new();
+    for target in &targets {
+        let id = sanitize_segment(&target.instance_id, "实例 id")?;
+        if !seen.insert(id.clone()) {
+            return Err(format!("同一个实例只能选择一个插件：{id}"));
+        }
+        resources.push(Resource::Instance(id));
+    }
     guarded(
         next_task_id("plugin-matrix"),
         "plugin-matrix",
@@ -212,32 +261,22 @@ pub async fn toggle_plugin_matrix(
         } else {
             "批量停用插件"
         },
-        vec![Resource::DataRoot],
+        resources,
         None,
         &locks,
         &tasks,
         |_| async {
             let root = phl.root();
-            rollback(&root, &processes, &registry).await?;
-            let mut seen = HashSet::new();
+            ensure_no_pending_batch(&root)?;
             let mut paths = Vec::new();
             let mut changes = Vec::new();
             for target in &targets {
-                let id = sanitize_segment(&target.instance_id, "实例 id")?;
-                if !seen.insert(id.clone()) {
-                    continue;
-                }
+                let id = target.instance_id.clone();
                 ensure_launch_available(&processes, &registry, &id, probe_process)?;
                 let dir = instance_dir(&root, &id)?;
                 let manifest = read_manifest(&dir).await.ok_or("无法读取实例清单")?;
                 let file = patch_file(&root, &id, &manifest.profile).await?;
                 let profile = file.parent().ok_or("插件目录不可用")?;
-                if !matches!(
-                    super::install::transaction_residue(profile).await,
-                    super::install::TransactionResidue::None
-                ) {
-                    return Err(format!("实例 {id} 有未完成的插件安装事务，请先恢复"));
-                }
                 let plugin = scan_plugins(profile)
                     .await
                     .into_iter()
@@ -278,17 +317,18 @@ pub async fn toggle_plugin_matrix(
                     instance_id: id,
                     profile_name: manifest.profile,
                     before,
-                    after,
+                    after: None,
+                    after_sha256: Some(patch_hash(&after)),
                 });
-                paths.push(file);
+                paths.push((file, after));
             }
             if changes.is_empty() {
                 return Ok(());
             }
             let journal = root.join(JOURNAL_NAME);
             let bytes = serde_json::to_vec(&changes).map_err(|error| error.to_string())?;
-            write_durable(&journal, &bytes)?;
-            for (change, file) in changes.iter().zip(paths) {
+            write_private_durable(&journal, &bytes)?;
+            for (change, (file, after)) in changes.iter().zip(paths) {
                 let result = async {
                     if read_patch(&file).await? != change.before {
                         return Err(format!(
@@ -296,7 +336,7 @@ pub async fn toggle_plugin_matrix(
                             change.instance_id
                         ));
                     }
-                    write_durable(&file, change.after.as_bytes())
+                    write_durable(&file, after.as_bytes())
                 }
                 .await;
                 if let Err(error) = result {
@@ -338,6 +378,25 @@ mod tests {
         profile.join("cordis.patch.yml")
     }
 
+    #[test]
+    fn journal_keeps_the_exact_original_and_only_a_digest_of_new_content() {
+        let before = "[]\r\n";
+        let after = "- id: plugin\r\n  disabled: true\r\n";
+        let change = Change {
+            instance_id: "test".into(),
+            profile_name: "web".into(),
+            before: Some(before.into()),
+            after: None,
+            after_sha256: Some(patch_hash(after)),
+        };
+        let encoded = serde_json::to_value(change).unwrap();
+        assert!(encoded.get("after").is_none());
+        let decoded: Change = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.before.as_deref(), Some(before));
+        assert!(decoded.matches_after(Some(after)));
+        assert!(!decoded.matches_after(Some(&after.replace("\r\n", "\n"))));
+    }
+
     #[tokio::test]
     async fn interrupted_batch_reverts_partial_writes_and_refuses_unrelated_changes() {
         let work = tempfile::tempdir().unwrap();
@@ -354,7 +413,8 @@ mod tests {
                 instance_id: id.into(),
                 profile_name: "web".into(),
                 before: Some(before.into()),
-                after: after.into(),
+                after: Some(after.into()),
+                after_sha256: None,
             })
             .collect();
         write_durable(&a, after.as_bytes()).unwrap();
@@ -366,7 +426,26 @@ mod tests {
         let _unrelated = locks
             .acquire(&[Resource::Instance("matrix-unaffected".into())])
             .unwrap();
-        let listed = crate::instances::list_with_recovery(root, &processes, &registry, &locks)
+        let read_only = crate::instances::recovery::list(root).await.unwrap();
+        assert_eq!(
+            read_only
+                .iter()
+                .filter(|r| r.plugin_matrix_recovery.is_some())
+                .count(),
+            2
+        );
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), after);
+        assert!(
+            crate::instances::recovery::ensure_writable(root, "matrix-a")
+                .await
+                .is_err()
+        );
+        assert!(
+            crate::instances::recovery::ensure_writable(root, "matrix-unaffected")
+                .await
+                .is_ok()
+        );
+        let listed = crate::instances::recovery::recover(root, &processes, &registry, &locks, None)
             .await
             .unwrap();
         assert_eq!(listed.len(), 3);
@@ -374,11 +453,7 @@ mod tests {
             let id = &record.manifest.id;
             let involved = id != "matrix-unaffected";
             assert_eq!(record.plugin_matrix_recovery.is_some(), involved, "{id}");
-            assert_eq!(
-                ensure_launch_ready(root, id).await.is_err(),
-                involved,
-                "{id}"
-            );
+            assert_eq!(ensure_no_pending(root, id).await.is_err(), involved, "{id}");
         }
         assert_eq!(std::fs::read_to_string(&a).unwrap(), after);
         assert_eq!(
@@ -388,13 +463,13 @@ mod tests {
         assert!(journal.is_file());
 
         write_durable(&b, before.as_bytes()).unwrap();
-        let listed = crate::instances::list_with_recovery(root, &processes, &registry, &locks)
+        let listed = crate::instances::recovery::recover(root, &processes, &registry, &locks, None)
             .await
             .unwrap();
         assert!(listed
             .iter()
             .all(|record| record.plugin_matrix_recovery.is_none()));
-        assert!(ensure_launch_ready(root, "matrix-a").await.is_ok());
+        assert!(ensure_no_pending(root, "matrix-a").await.is_ok());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), before);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), before);
         assert!(!journal.exists());

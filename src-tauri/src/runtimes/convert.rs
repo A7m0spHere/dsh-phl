@@ -212,7 +212,13 @@ pub(crate) async fn convert_runtime_binding_inner(
             async move {
                 // The launch path holds the same instance lock, but the
                 // process table is the truth about a running instance.
+                crate::instances::recovery::ensure_writable(&root, &instance_id).await?;
                 crate::instances::snapshot::ensure_not_running(processes, &instance_id)?;
+                let dir = crate::instances::instance_dir(&root, &instance_id)?;
+                let mut manifest = crate::instances::load_manifest(&dir, &instance_id).await?;
+                if manifest.runtime_id != preview.legacy_id {
+                    return Err("实例的 Node 绑定已改变，请重新预览".into());
+                }
                 let target_dir = root.join("runtimes").join(&target_id);
                 if !target_dir.join("phl-runtime.json").exists() {
                     run_runtime_install(
@@ -232,10 +238,6 @@ pub(crate) async fn convert_runtime_binding_inner(
                 if let Err(e) = check_runtime_health(&target_dir, &recorded_version).await {
                     return Err(format!("精确 Runtime 校验未通过，转换中止: {e}"));
                 }
-                let dir = crate::instances::instance_dir(&root, &instance_id)?;
-                let mut manifest = crate::instances::read_manifest(&dir)
-                    .await
-                    .ok_or_else(|| "实例清单不可读，转换中止".to_string())?;
                 manifest.runtime_id = target_id;
                 crate::instances::manifest::write_manifest(&dir, &manifest).await?;
                 Ok(())

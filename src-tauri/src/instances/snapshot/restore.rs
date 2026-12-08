@@ -2,6 +2,7 @@
 //! promotion, and its backup is retired only when promotion is unambiguous.
 
 use super::*;
+use crate::instances::recovery::InstanceBindings as Bindings;
 
 const STAGING: &str = ".phl-restore";
 const BACKUP: &str = ".phl-old-dsh-home";
@@ -37,21 +38,6 @@ struct Journal {
     phase: Phase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bindings: Option<BindingChange>,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
-struct Bindings {
-    version_id: String,
-    runtime_id: String,
-}
-
-impl From<&InstanceManifest> for Bindings {
-    fn from(manifest: &InstanceManifest) -> Self {
-        Self {
-            version_id: manifest.version_id.clone(),
-            runtime_id: manifest.runtime_id.clone(),
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -320,6 +306,7 @@ pub(super) async fn run<F, H>(
     flag: &Arc<AtomicBool>,
     on_progress: &F,
     restore_bindings: bool,
+    expected_bindings: Option<&Bindings>,
     hook: &H,
 ) -> Result<InstanceRecord, String>
 where
@@ -334,35 +321,32 @@ where
     let _lock = lock(&dir).await?;
     recover_locked(&dir, &manifest).await?;
     let manifest = load_manifest(&dir, &id).await?;
+    crate::plugins::install::ensure_no_pending_transaction(&profile_root_of(&dir, &manifest))
+        .await?;
     let snap_dir = snapshot_dir(&dir, snapshot_id)?;
-    let raw = tokio::fs::read(snap_dir.join("snapshot.json"))
-        .await
-        .map_err(|e| format!("快照不可读取 {snapshot_id}：{e}"))?;
-    let snapshot = serde_json::from_slice::<SnapshotFile>(&raw)
-        .map_err(|e| format!("快照元数据解析失败：{e}"))?;
+    let snapshot = load_snapshot(&snap_dir, snapshot_id).await?;
     let bindings = if restore_bindings {
-        let bare_version = snapshot
+        let target = snapshot.bindings()?;
+        if expected_bindings.is_some_and(|expected| expected != &target) {
+            return Err("快照绑定已改变，请重新选择快照".into());
+        }
+        let version = target
             .version_id
             .strip_prefix("dsh-")
-            .unwrap_or(&snapshot.version_id);
-        let version = sanitize_segment(bare_version, "快照的 DSH 版本")?;
-        let runtime = sanitize_segment(&snapshot.runtime_id, "快照的 Node 运行时")?;
+            .unwrap_or(&target.version_id);
         if !root
             .join("versions")
-            .join(&version)
+            .join(version)
             .join("lib")
             .join("bin.js")
             .is_file()
         {
             return Err(format!("请先安装快照引用的 DSH {version}"));
         }
-        crate::launch::resolve_node(root, &runtime)?;
+        crate::launch::resolve_node(root, &target.runtime_id)?;
         Some(BindingChange {
             previous: Bindings::from(&manifest),
-            target: Bindings {
-                version_id: format!("dsh-{version}"),
-                runtime_id: runtime,
-            },
+            target,
         })
     } else {
         None

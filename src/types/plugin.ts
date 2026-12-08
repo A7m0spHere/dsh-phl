@@ -150,6 +150,7 @@ export interface PluginMatrixTarget {
 export interface Plugin {
   id: string
   catalogs?: string[]
+  conflictingCatalogs?: string[]
   name: string
   author: string
   category: PluginCategory
@@ -186,6 +187,8 @@ export interface InstalledPlugin {
    * Rust gave two implementations that could disagree.
    */
   registryId?: string
+  /** Source recorded at install time, when the marker includes it. */
+  source?: PluginSource
   /** Local, unpublished plugin being developed against this instance. */
   linked?: boolean
   /** False when PHL only inventories a native DSH bundle; DSH owns its controls. */

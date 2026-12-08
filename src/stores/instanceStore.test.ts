@@ -51,6 +51,31 @@ beforeEach(async () => {
 })
 
 describe('process panel controls', () => {
+  it('keeps an exit received while instance records are being refreshed', async () => {
+    let finish!: (records: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise<Instance[]>((resolve) => { finish = resolve }))
+    const refresh = useInstanceStore.getState().reload()
+    await vi.waitFor(() => expect(mocks.listInstances).toHaveBeenCalled())
+    mocks.onExit!({ instanceId: 'test', pid: 123, code: 7 })
+    finish([instance])
+    await refresh
+    expect(useInstanceStore.getState().stateOf('test')).toMatchObject({
+      status: 'stopped', lastExit: { code: 7 },
+    })
+  })
+
+  it('reports the final result to every concurrent stop-all caller', async () => {
+    let finish!: () => void
+    mocks.stop.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    const store = useInstanceStore.getState()
+    const first = store.stopAll()
+    const second = store.stopAll()
+    expect(second).toBe(first)
+    await vi.waitFor(() => expect(mocks.stop).toHaveBeenCalledTimes(1))
+    finish()
+    expect(await second).toEqual([])
+  })
+
   it('keeps safe mode and its temporary port out of the saved instance', async () => {
     useInstanceStore.setState({ states: {} })
     mocks.launch.mockResolvedValue({ pid: 200, port: 3085 })

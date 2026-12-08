@@ -192,6 +192,7 @@ export interface PluginCatalog {
 export interface PhlRepository {
   enrichModelMetadata: (args: import('@/types').ModelMetadataRequest) => Promise<import('@/types').ModelMetadataBatch>
   listInstances(): Promise<Instance[]>
+  recoverInstanceTransactions(instanceId?: string): Promise<Instance[]>
   listVersions(): Promise<DshVersion[]>
   listRuntimes(): Promise<Runtime[]>
   /**
@@ -210,6 +211,7 @@ export interface PhlRepository {
     template: InstanceTemplate | undefined,
     onProgress: (p: CreateProgress) => void,
     signal: AbortSignal,
+    keepCommittedOnCancel?: boolean,
   ): Promise<Instance>
 
   cloneInstance(source: Instance, name: string, port: number): Promise<Instance>
@@ -248,7 +250,7 @@ export interface PhlRepository {
    * instances in place and every one of those edits has to reach disk; before
    * this existed they lived only in memory and vanished on restart.
    */
-  saveInstance(instance: Instance): Promise<void>
+  saveInstance(instance: Instance, expectedBindings: Pick<Instance, 'versionId' | 'runtimeId'>): Promise<Snapshot | null>
 
   /**
    * Bytes on disk for one instance's tree. Measured on demand rather than
@@ -358,6 +360,7 @@ export interface PhlRepository {
     /** The package's engines.dsh claim vs this DSH (issue #10) — consumed
      *  by the install success toast. */
     engineCompat?: import('@/types').PluginEngineCompat
+    snapshot?: Snapshot
   }>
 
   /**

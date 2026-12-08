@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { repository, Cancelled } from '@/services'
+import { Cancelled } from '@/services'
 import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
 import { isRuntimeCompatible, pickDefaultRuntime, pickSetupVersion } from '@/lib/wizardDefaults'
@@ -99,7 +99,6 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
     const attempt = new AbortController()
     controller = attempt
     set({ status: 'running', error: null, progress: null, detail: '' })
-    let creating = false
     const check = () => {
       if (attempt.signal.aborted) throw new Cancelled()
       if (useSettingsStore.getState().root !== config.root) {
@@ -156,18 +155,17 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       set({ step: 'create' })
       let instanceId = config.instanceId
       if (!instanceId) {
-        if (useInstanceStore.getState().createProgress) throw new Error('已有实例创建任务进行中，请稍后重试。')
-        creating = true
-        useInstanceStore.setState({ createProgress: { step: 'create', progress: 0 } })
-        const instance = await repository.createInstance(draft, undefined, (progress) => {
-          useInstanceStore.setState({ createProgress: progress })
-          set({ progress: progress.progress, detail: progress.detail ?? '' })
-        }, attempt.signal)
-        useInstanceStore.getState().admitInstance(instance)
+        const store = useInstanceStore.getState()
+        const currentDraft = { ...draft, port: store.suggestPort() }
+        const issue = Object.values(draftIssues(currentDraft, store.instances.map((item) => item.name), version))[0]
+        if (issue) throw new Error(issue)
+        const instance = await store.createInstance(currentDraft, {
+          signal: attempt.signal,
+          onProgress: (progress) => set({ progress: progress.progress, detail: progress.detail ?? '' }),
+        })
+        if (!instance) throw new Error('实例创建未完成，请重试。')
         instanceId = instance.id
         set({ instanceId })
-        useInstanceStore.setState({ createProgress: null })
-        creating = false
       }
       if (!useInstanceStore.getState().byId(instanceId)) throw new Error('实例已被移除，请重新打开向导。')
 
@@ -204,7 +202,6 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         set({ status: 'failed', error: parseThrownError(error).message })
       }
     } finally {
-      if (creating) useInstanceStore.setState({ createProgress: null })
       transfer = null
       controller = null
     }

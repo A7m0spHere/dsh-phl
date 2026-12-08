@@ -35,6 +35,8 @@ pub async fn install_plugin(
     locks: State<'_, ResourceLocks>,
     tasks: State<'_, Tasks>,
     phl: State<'_, PhlState>,
+    processes: State<'_, crate::launch::Processes>,
+    registry: State<'_, crate::launch::Registry>,
     transfer_id: String,
     plugin_id: String,
     source: PluginSourceWire,
@@ -43,24 +45,6 @@ pub async fn install_plugin(
     instance_id: String,
     on_progress: Channel<PluginProgressEvent>,
 ) -> Result<PluginInstallOutcome, String> {
-    // The profile directory is resolved backend-side from the instance id —
-    // the manifest's profile is the authority, not a path from the WebView.
-    // `writable_` also clears the external-instance gate: PHL does not install
-    // plugins into a DSH_HOME the user keeps owning (spec §3.4).
-    let profile =
-        crate::instances::writable_profile_dir(&phl.root(), &instance_id, "安装插件到").await?;
-    // Dependency installation resolves its toolchain through the instance's
-    // bound runtime (see `deps`), so the manifest is read for that binding.
-    // `writable_profile_dir` already proved the manifest loads.
-    let instance_dir = crate::instances::instance_dir(&phl.root(), &instance_id)?;
-    let manifest = crate::instances::manifest::load_manifest(&instance_dir, &instance_id).await?;
-    let runtime_id = manifest.runtime_id.clone();
-    // engines.dsh verdicts (issue #10) evaluate against the instance's own
-    // DSH binding; an unbound/unparseable one stays "unknown", never a guess.
-    let dsh = crate::plugins::engines::bare_dsh_version(&manifest.version_id);
-    let deps = DependencyEnv::new(&phl.root(), &runtime_id, Some(&registry_base));
-    // A committed install changes the tree the disk-usage cache measured.
-    let profile_for_cache = profile.clone();
     let flag = transfers.take(&transfer_id);
     let result = guarded(
         transfer_id.clone(),
@@ -71,13 +55,41 @@ pub async fn install_plugin(
         &locks,
         &tasks,
         |task| async move {
-            // The pipeline owns cancellation boundaries. A late cancel must
-            // not turn an already committed install or failed recovery into
-            // a false "cancelled" result.
-            run_plugin_install(
+            let root = phl.root();
+            let dir = crate::instances::instance_dir(&root, &instance_id)?;
+            let manifest = crate::instances::load_manifest(&dir, &instance_id).await?;
+            crate::instances::reject_external_write(&manifest, &instance_id, "安装插件到")?;
+            crate::instances::recovery::ensure_writable(&root, &instance_id).await?;
+            let profile = crate::instances::profile_root_of(&dir, &manifest);
+            let deps = DependencyEnv::new(&root, &manifest.runtime_id, Some(&registry_base));
+            let dsh = crate::plugins::engines::bare_dsh_version(&manifest.version_id);
+            let registry_id = sanitize_pkg_path(&registry_id_of(&source))?;
+            recover_profile_transaction(&profile).await?;
+            super::inventory::ensure_install_source(&profile, &registry_id, &source).await?;
+            let snapshot = if super::inventory::scan_plugins(&profile)
+                .await
+                .iter()
+                .any(|plugin| plugin.registry_id == registry_id)
+            {
+                Some(
+                    crate::instances::snapshot::automatic_checkpoint(
+                        &root,
+                        &instance_id,
+                        &processes,
+                        &registry,
+                        &flag,
+                        &task,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
+            let mut outcome = run_plugin_install(
                 &flag,
                 &task,
                 &plugin_id,
+                registry_id,
                 &source,
                 version.as_deref(),
                 &registry_base,
@@ -86,14 +98,14 @@ pub async fn install_plugin(
                 dsh,
                 &on_progress,
             )
-            .await
+            .await?;
+            crate::instances::invalidate_disk_usage(&dir);
+            outcome.snapshot = snapshot;
+            Ok(outcome)
         },
     )
     .await;
     transfers.release(&transfer_id);
-    if result.is_ok() {
-        crate::instances::invalidate_disk_usage(&profile_for_cache);
-    }
     result
 }
 
@@ -102,6 +114,7 @@ async fn run_plugin_install(
     flag: &Arc<AtomicBool>,
     task: &crate::resources::Task,
     plugin_id: &str,
+    registry_id: String,
     source: &PluginSourceWire,
     requested_version: Option<&str>,
     registry_base: &str,
@@ -110,15 +123,9 @@ async fn run_plugin_install(
     dsh: Option<semver::Version>,
     on_progress: &Channel<PluginProgressEvent>,
 ) -> Result<PluginInstallOutcome, String> {
-    if instance_root.as_os_str().is_empty() {
-        return Err("实例目录未设置".into());
+    if cancelled(flag) {
+        return Err("cancelled".into());
     }
-    let registry_id = registry_id_of(source);
-    let registry_id = sanitize_pkg_path(&registry_id)?;
-
-    // Local recovery must work even when the registry or network is offline.
-    recover_profile_transaction(instance_root).await?;
-
     task.set_phase("resolving");
     let resolved = resolve_source(source, requested_version, registry_base, on_progress).await?;
     if cancelled(flag) {
@@ -235,9 +242,7 @@ async fn run_plugin_install(
     );
     let marker = serde_json::json!({
         "installedAt": now_iso(),
-        // The catalog id (`owner/repo`) is *not* the registry id (npm package
-        // name), and the instance's plugin list is keyed by the former. Record
-        // it so the install can be read back off disk without guessing.
+        // Keep the catalog id alongside the Cordis package id.
         "pluginId": plugin_id,
         "version": resolved.version,
         "kind": source_kind(source),
@@ -298,6 +303,7 @@ async fn run_plugin_install(
     let engine_registry_id = registry_id.clone();
 
     Ok(PluginInstallOutcome {
+        snapshot: None,
         version: resolved.version.clone(),
         registry_id,
         trust: trust.to_string(),
@@ -436,19 +442,9 @@ fn transaction_dir(profile: &Path) -> std::path::PathBuf {
 }
 
 async fn save_transaction(profile: &Path, transaction: &PluginTransaction) -> Result<(), String> {
-    use tokio::io::AsyncWriteExt;
-    let dir = transaction_dir(profile);
-    let tmp = dir.join("journal.json.tmp");
+    let path = transaction_dir(profile).join("journal.json");
     let bytes = serde_json::to_vec(transaction).map_err(|e| e.to_string())?;
-    let mut file = tokio::fs::File::create(&tmp)
-        .await
-        .map_err(|e| e.to_string())?;
-    file.write_all(&bytes).await.map_err(|e| e.to_string())?;
-    file.sync_all().await.map_err(|e| e.to_string())?;
-    drop(file);
-    tokio::fs::rename(&tmp, dir.join("journal.json"))
-        .await
-        .map_err(|e| format!("无法保存插件事务: {e}"))
+    crate::paths::write_durable(&path, &bytes)
 }
 
 async fn read_transaction(profile: &Path) -> Result<PluginTransaction, String> {
@@ -496,6 +492,13 @@ pub(crate) async fn transaction_residue(profile: &Path) -> TransactionResidue {
     }
 }
 
+pub(crate) async fn ensure_no_pending_transaction(profile: &Path) -> Result<(), String> {
+    match transaction_residue(profile).await {
+        TransactionResidue::None => Ok(()),
+        _ => Err("实例有未完成的插件安装事务，请先在插件体检中恢复".into()),
+    }
+}
+
 async fn begin_transaction(profile: &Path, registry_id: &str) -> Result<(), String> {
     let registration_before = plugin_registration_state(profile, registry_id).await?;
     let dir = transaction_dir(profile);
@@ -533,11 +536,17 @@ async fn finish_transaction(profile: &Path) -> Result<(), String> {
     // only backup with no record explaining who owns it and whether committed.
     remove_tree_if_present(&dir.join("backup")).await?;
     remove_tree_if_present(&dir.join("reject")).await?;
-    match tokio::fs::remove_file(dir.join("journal.json.tmp")).await {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.to_string()),
+    let mut entries = tokio::fs::read_dir(&dir).await.map_err(|e| e.to_string())?;
+    while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        if name == "journal.json.tmp" || name.starts_with(".phl-journal.json.tmp.") {
+            tokio::fs::remove_file(entry.path())
+                .await
+                .map_err(|e| e.to_string())?;
+        }
     }
+    drop(entries);
     tokio::fs::remove_file(dir.join("journal.json"))
         .await
         .map_err(|e| e.to_string())?;

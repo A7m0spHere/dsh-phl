@@ -66,17 +66,7 @@ async fn write_patch_lines(instance_root: &Path, lines: &[String]) -> Result<(),
     tokio::fs::create_dir_all(instance_root)
         .await
         .map_err(|e| format!("实例目录不存在: {e}"))?;
-    // Write beside the target and rename, like the instance manifest and the
-    // API config: DSH loads this file at launch, so a crash mid-write must not
-    // leave a truncated patch it cannot parse. Plugin writes are serialized by
-    // the instance resource lock, so one temp name per instance is safe.
-    let path = patch_path(instance_root);
-    let tmp = path.with_extension("yml.tmp");
-    tokio::fs::write(&tmp, text)
-        .await
-        .map_err(|e| format!("无法写入插件配置: {e}"))?;
-    tokio::fs::rename(&tmp, &path)
-        .await
+    crate::paths::write_durable(&patch_path(instance_root), text.as_bytes())
         .map_err(|e| format!("无法写入插件配置: {e}"))
 }
 
@@ -415,18 +405,19 @@ pub async fn set_plugin_enabled(
     enabled: bool,
 ) -> Result<(), String> {
     let registry_id = sanitize_pkg_path(&registry_id)?;
-    let profile =
-        crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修改插件于").await?;
     let verb = if enabled { "启用" } else { "停用" };
     crate::resources::guarded(
         crate::resources::next_task_id("plugin-toggle"),
         "plugin-toggle",
         format!("{verb}插件 {registry_id}"),
-        vec![crate::resources::Resource::Instance(instance_id)],
+        vec![crate::resources::Resource::Instance(instance_id.clone())],
         None,
         &locks,
         &tasks,
         move |_| async move {
+            let profile =
+                crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修改插件于")
+                    .await?;
             super::install::recover_profile_transaction(&profile).await?;
             set_plugin_disabled(&profile, &registry_id, !enabled).await
         },
@@ -443,17 +434,18 @@ pub async fn uninstall_plugin(
     registry_id: String,
 ) -> Result<(), String> {
     let registry_id = sanitize_pkg_path(&registry_id)?;
-    let profile =
-        crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修改插件于").await?;
     crate::resources::guarded(
         crate::resources::next_task_id("plugin-uninstall"),
         "plugin-uninstall",
         format!("卸载插件 {registry_id}"),
-        vec![crate::resources::Resource::Instance(instance_id)],
+        vec![crate::resources::Resource::Instance(instance_id.clone())],
         None,
         &locks,
         &tasks,
         move |task| async move {
+            let profile =
+                crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修改插件于")
+                    .await?;
             super::install::recover_profile_transaction(&profile).await?;
             remove_plugin_block(&profile, &registry_id).await?;
             let nm = profile.join("node_modules");

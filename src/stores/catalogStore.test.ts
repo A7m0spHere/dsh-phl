@@ -5,6 +5,11 @@ import { pluginSeed } from '@/data/plugins'
 // repository surface is irrelevant to these actions and stubbed empty.
 const latest = vi.hoisted(() => vi.fn())
 const toggled = vi.hoisted(() => vi.fn())
+const uninstalled = vi.hoisted(() => vi.fn())
+const inventory = vi.hoisted(() => ({
+  plugins: [] as import('@/types').InstalledPlugin[],
+  update: vi.fn(),
+}))
 const toastSpy = vi.hoisted(() => vi.fn())
 // Mutable so individual tests can run actions against a running instance.
 const instanceStatus = vi.hoisted(() => ({ current: 'stopped' as string }))
@@ -13,6 +18,7 @@ vi.mock('@/services', () => ({
   repository: {
     latestPluginVersion: (...args: unknown[]) => latest(...args),
     setPluginEnabled: (...args: unknown[]) => toggled(...args),
+    uninstallPlugin: (...args: unknown[]) => uninstalled(...args),
   },
   Cancelled: class Cancelled extends Error {},
 }))
@@ -33,9 +39,9 @@ vi.mock('./storeRefs', () => ({
   instanceState: () => ({
     byId: (id: string) =>
       id === 'inst'
-        ? { id: 'inst', name: 'Inst', plugins: [{ pluginId: 'p-a', version: '1.0.0', linked: false }] }
+        ? { id: 'inst', name: 'Inst', plugins: inventory.plugins }
         : undefined,
-    updateInstance: vi.fn(),
+    updateInstance: inventory.update,
     stateOf: () => ({ status: instanceStatus.current }),
   }),
 }))
@@ -45,6 +51,9 @@ import { useCatalogStore } from './catalogStore'
 beforeEach(() => {
   latest.mockReset()
   toggled.mockReset()
+  uninstalled.mockReset()
+  inventory.update.mockReset()
+  inventory.plugins = [{ pluginId: 'p-a', version: '1.0.0', enabled: true, linked: false }]
   toastSpy.mockReset()
   instanceStatus.current = 'stopped'
   useCatalogStore.setState({
@@ -204,4 +213,15 @@ describe('plugin toggle runtime semantics', () => {
       expect.objectContaining({ kind: 'success', title: expect.stringContaining('已启用') }),
     )
   })
+})
+
+
+it('uninstalls only the selected package when legacy records share a repo id', async () => {
+  const alpha = { pluginId: 'owner/repo', registryId: '@scope/alpha', version: '1', enabled: true }
+  const beta = { ...alpha, registryId: '@scope/beta' }
+  inventory.plugins = [alpha, beta]
+  await useCatalogStore.getState().uninstallPlugin('inst', beta.registryId)
+  expect(uninstalled).toHaveBeenCalledOnce()
+  expect(uninstalled).toHaveBeenCalledWith(expect.anything(), beta)
+  expect(inventory.update).toHaveBeenCalledWith('inst', { plugins: [alpha] })
 })

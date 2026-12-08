@@ -145,7 +145,7 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
       }
     }
     await Promise.all([
-      attempt('实例列表', () => useInstanceStore.getState().reload()),
+      attempt('实例列表与事务恢复', () => useInstanceStore.getState().recoverAndLoad()),
       attempt('版本与 Runtime', () => useCatalogStore.getState().load()),
       attempt('API 配置', () => useApiConfigStore.getState().load()),
     ])

@@ -1,21 +1,31 @@
 import type { InstalledPlugin, Plugin } from '@/types'
 
-/** npm packages keep their Cordis id even when an older catalog used a repo URL as the plugin id. */
+export function installedPluginKey(plugin: InstalledPlugin): string {
+  return plugin.registryId || plugin.pluginId
+}
+
+function githubSlug(repo: string): string {
+  return repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase()
+}
+
 export function matchesInstalledPlugin(plugin: Plugin, installed: InstalledPlugin): boolean {
+  const source = installed.source
+  if (source && source.kind !== plugin.source.kind) return false
   if (plugin.source.kind === 'npm' && installed.registryId) {
     return plugin.source.pkg.toLowerCase() === installed.registryId.toLowerCase()
   }
-  if (plugin.source.kind === 'github' && installed.registryId) {
-    const repoName = plugin.source.repo.split('/').pop()
-    return plugin.id === installed.pluginId && repoName === installed.registryId
+  if (plugin.source.kind === 'github') {
+    const repo = githubSlug(plugin.source.repo)
+    if (source?.kind === 'github') return repo === githubSlug(source.repo)
+    const registryId = installed.registryId?.toLowerCase()
+    return repo === githubSlug(installed.pluginId) && (!registryId || repo.split('/').pop() === registryId)
   }
-  return plugin.id === installed.pluginId
+  return plugin.id === installed.pluginId.toLowerCase()
 }
 
-/** A legacy repo id can also describe a GitHub entry. Prefer the installed package's own id. */
+/** Older npm markers use the repository slug as their catalog id. */
 export function catalogPluginForInstall(catalog: Plugin[], installed: InstalledPlugin): Plugin | undefined {
   const pkg = installed.registryId?.toLowerCase()
-  const knownPackage = pkg && catalog.find((plugin) => plugin.id === pkg && plugin.source.kind === 'npm')
-  return knownPackage ||
-    catalog.find((plugin) => plugin.id === installed.pluginId && matchesInstalledPlugin(plugin, installed))
+  const knownPackage = pkg && catalog.find((plugin) => plugin.id === pkg && matchesInstalledPlugin(plugin, installed))
+  return knownPackage || catalog.find((plugin) => matchesInstalledPlugin(plugin, installed))
 }

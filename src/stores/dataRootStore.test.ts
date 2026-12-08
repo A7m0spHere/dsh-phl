@@ -46,7 +46,7 @@ vi.mock('./instanceStore', () => ({
       hasPendingWrites: () => false,
       createProgress: null,
       snapshotTransfers: {},
-      reload: mocks.instanceReload,
+      recoverAndLoad: mocks.instanceReload,
     }),
   },
 }))

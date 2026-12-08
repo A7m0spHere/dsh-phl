@@ -5,7 +5,7 @@
 //! data — the live home's `sessions/` and `attachments/` — is kept: the
 //! staged copy leaves the snapshot's own copies out (`SkipRule::Restore`)
 //! and copies of the live directories join it before the swap. The snapshot itself
-//! still holds the full home, so its sessions stay reachable by hand for
+//! holds the full home when created manually, so its sessions stay reachable by hand for
 //! disaster recovery. Environment-only restore keeps the current version
 //! bindings. Explicit rollback also restores the recorded bindings after
 //! checking that the referenced DSH and Runtime are available.
@@ -22,9 +22,9 @@ use tauri::State;
 use super::copy::SkipRule;
 use super::copy::{copy_tree_with_progress, LinkPolicy};
 use super::{
-    build_record, home_of, instance_dir, instances_root, load_manifest, profile_root_of,
-    reject_external_write, sanitize_segment, scan_plugins, CloneProgress, InstanceManifest,
-    InstanceRecord,
+    build_record, home_of, instance_dir, instances_root, invalidate_disk_usage, load_manifest,
+    profile_root_of, reject_external_write, sanitize_segment, scan_plugins, CloneProgress,
+    InstanceManifest, InstanceRecord,
 };
 use crate::launch::Processes;
 use crate::paths::{ensure_under_root, PhlState};
@@ -50,6 +50,8 @@ pub struct SnapshotFile {
     pub version_id: String,
     pub runtime_id: String,
     pub plugin_count: usize,
+    #[serde(default)]
+    pub automatic: bool,
     /// Bytes measured when the snapshot was taken; listing never re-walks.
     pub size: u64,
 }
@@ -94,6 +96,27 @@ fn snapshot_dir(dir: &Path, snapshot_id: &str) -> Result<PathBuf, String> {
     Ok(snapshots_root(dir).join(safe))
 }
 
+async fn load_snapshot(snap_dir: &Path, snapshot_id: &str) -> Result<SnapshotFile, String> {
+    let raw = tokio::fs::read(snap_dir.join("snapshot.json"))
+        .await
+        .map_err(|e| format!("快照不可读取 {snapshot_id}：{e}"))?;
+    serde_json::from_slice(&raw).map_err(|e| format!("快照元数据解析失败：{e}"))
+}
+
+impl SnapshotFile {
+    fn bindings(&self) -> Result<super::recovery::InstanceBindings, String> {
+        let bare = self
+            .version_id
+            .strip_prefix("dsh-")
+            .unwrap_or(&self.version_id);
+        let version = sanitize_segment(bare, "快照的 DSH 版本")?;
+        Ok(super::recovery::InstanceBindings {
+            version_id: format!("dsh-{version}"),
+            runtime_id: sanitize_segment(&self.runtime_id, "快照的 Node 运行时")?,
+        })
+    }
+}
+
 /// Whether any snapshot of this instance records `runtime_id` (CR-09):
 /// snapshots remember the runtime they were taken under, so a restore
 /// after a runtime deletion must not strand on a phantom reference.
@@ -118,6 +141,7 @@ pub async fn create_instance_snapshot(
     locks: State<'_, crate::resources::ResourceLocks>,
     tasks: State<'_, crate::resources::Tasks>,
     processes: State<'_, Processes>,
+    registry: State<'_, crate::launch::Registry>,
     state: State<'_, PhlState>,
     transfer_id: String,
     id: String,
@@ -134,14 +158,17 @@ pub async fn create_instance_snapshot(
         &tasks,
         |task| async move {
             task.set_phase("copying");
-            let r = run_snapshot_create(&flag, &processes, &state.root(), &id, &|p| {
+            let id = sanitize_segment(&id, "实例 id")?;
+            crate::launch::ensure_launch_available(
+                &processes,
+                &registry,
+                &id,
+                crate::launch::probe_process,
+            )?;
+            run_snapshot_create(&flag, &processes, &state.root(), &id, false, &|p| {
                 let _ = on_progress.send(p);
             })
-            .await;
-            if crate::versions::cancelled(&flag) {
-                return Err("cancelled".into());
-            }
-            r
+            .await
         },
     )
     .await;
@@ -162,11 +189,19 @@ pub(crate) async fn has_pending_restore(dir: &Path) -> Result<bool, String> {
     restore::pending(dir).await
 }
 
+pub(crate) async fn ensure_no_pending_restore(dir: &Path) -> Result<(), String> {
+    if has_pending_restore(dir).await? {
+        return Err("实例有未完成的快照还原，请先在实例详情中恢复".into());
+    }
+    Ok(())
+}
+
 pub(crate) async fn recover_pending_restores(
     root: &Path,
     processes: &Processes,
     registry: &crate::launch::Registry,
     locks: &crate::resources::ResourceLocks,
+    instance_id: Option<&str>,
 ) -> Result<HashMap<String, String>, String> {
     let mut failures = HashMap::new();
     let mut entries = match tokio::fs::read_dir(instances_root(root)).await {
@@ -176,7 +211,7 @@ pub(crate) async fn recover_pending_restores(
     };
     while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if crate::paths::is_hidden_tree_name(&name) {
+        if instance_id.is_some_and(|id| id != name) || crate::paths::is_hidden_tree_name(&name) {
             continue;
         }
         let Ok(id) = sanitize_segment(&name, "实例 id") else {
@@ -190,14 +225,23 @@ pub(crate) async fn recover_pending_restores(
                 continue;
             }
         }
-        let Ok(_held) = locks.acquire(&[crate::resources::Resource::Instance(id.clone())]) else {
-            continue; // An active restore owns its staging directory.
-        };
         let dir = entry.path();
+        match has_pending_restore(&dir).await {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(error) => {
+                failures.insert(id, error);
+                continue;
+            }
+        }
         let result = async {
+            let _held = locks
+                .acquire(&[crate::resources::Resource::Instance(id.clone())])
+                .map_err(|error| error.to_string())?;
             if !has_pending_restore(&dir).await? {
                 return Ok(());
             }
+            crate::plugins::matrix::ensure_no_pending(root, &id).await?;
             crate::launch::ensure_launch_available(
                 processes,
                 registry,
@@ -215,11 +259,31 @@ pub(crate) async fn recover_pending_restores(
     Ok(failures)
 }
 
+/// The caller holds the instance resource lock through the protected mutation.
+pub(crate) async fn automatic_checkpoint(
+    root: &Path,
+    id: &str,
+    processes: &Processes,
+    registry: &crate::launch::Registry,
+    flag: &Arc<AtomicBool>,
+    task: &crate::resources::Task,
+) -> Result<SnapshotFile, String> {
+    crate::launch::ensure_launch_available(processes, registry, id, crate::launch::probe_process)?;
+    task.set_phase("copying");
+    let snapshot = run_snapshot_create(flag, processes, root, id, true, &|p| {
+        task.set_progress(Some(p.progress));
+    })
+    .await?;
+    invalidate_disk_usage(&instance_dir(root, id)?);
+    Ok(snapshot)
+}
+
 pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
     flag: &Arc<AtomicBool>,
     processes: &Processes,
     root: &Path,
     id: &str,
+    automatic: bool,
     on_progress: &F,
 ) -> Result<SnapshotFile, String> {
     let id = sanitize_segment(id, "实例 id")?;
@@ -227,7 +291,11 @@ pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
     let manifest = load_manifest(&dir, &id).await?;
     ensure_not_running(processes, &id)?;
     let _restore_lock = restore::lock(&dir).await?;
-    restore::recover_locked(&dir, &manifest).await?;
+    super::recovery::ensure_writable(root, &id).await?;
+    if !super::is_external(&manifest) {
+        crate::plugins::install::ensure_no_pending_transaction(&profile_root_of(&dir, &manifest))
+            .await?;
+    }
 
     // Snapshotting reads the home; for an external instance that is the
     // user's own directory, and copying it *out* into the instance tree is
@@ -260,7 +328,11 @@ pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
         dsh_home.clone(),
         dest.clone(),
         Arc::clone(flag),
-        SkipRule::RunStateAtRoot,
+        if automatic {
+            SkipRule::Restore
+        } else {
+            SkipRule::RunStateAtRoot
+        },
         // The home's `node_modules` holds junctions into the shared version
         // tree and into the home's own `.pnpm`; a snapshot keeps both as
         // links (see `LinkPolicy::Preserve`).
@@ -302,6 +374,7 @@ pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
         version_id: manifest.version_id,
         runtime_id: manifest.runtime_id,
         plugin_count,
+        automatic,
         size: bytes_total,
     };
     let body = serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?;
@@ -309,6 +382,10 @@ pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
         .await
         .map_err(|e| format!("无法写入快照元数据: {e}"))?;
 
+    if flag.load(Ordering::SeqCst) {
+        let _ = tokio::fs::remove_dir_all(&staging).await;
+        return Err("cancelled".into());
+    }
     let dest = snapshots_root(&dir).join(&snapshot.id);
     tokio::fs::rename(&staging, &dest)
         .await
@@ -341,48 +418,74 @@ pub async fn restore_instance_snapshot(
     restore_bindings: Option<bool>,
     on_progress: Channel<CloneProgress>,
 ) -> Result<InstanceRecord, String> {
+    use crate::resources::Resource;
+
     let flag = transfers.take(&transfer_id);
-    let result = crate::resources::guarded(
-        transfer_id.clone(),
-        "snapshot-restore",
-        format!("恢复快照 {snapshot_id} → {id}"),
-        vec![if restore_bindings == Some(true) {
-            crate::resources::Resource::DataRoot
+    let result = async {
+        let id = sanitize_segment(&id, "实例 id")?;
+        let root = state.root();
+        let dir = instance_dir(&root, &id)?;
+        let mut resources = vec![Resource::Instance(id.clone())];
+        let restore_bindings = restore_bindings.unwrap_or(false);
+        let expected_bindings = if restore_bindings {
+            let snapshot = load_snapshot(&snapshot_dir(&dir, &snapshot_id)?, &snapshot_id).await?;
+            let bindings = snapshot.bindings()?;
+            let version = bindings
+                .version_id
+                .strip_prefix("dsh-")
+                .unwrap_or(&bindings.version_id)
+                .to_owned();
+            resources.extend([
+                Resource::Version(version),
+                Resource::Runtime(bindings.runtime_id.clone()),
+            ]);
+            Some(bindings)
         } else {
-            crate::resources::Resource::Instance(id.clone())
-        }],
-        Some(flag.clone()),
-        &locks,
-        &tasks,
-        move |task| async move {
-            crate::launch::ensure_launch_available(
-                &processes,
-                &registry,
-                &id,
-                crate::launch::probe_process,
-            )?;
-            task.set_phase("copying");
-            let r = restore_snapshot_with(
-                &state.root(),
-                &id,
-                &snapshot_id,
-                &processes,
-                &flag,
-                restore_bindings.unwrap_or(false),
-                &|p: CloneProgress| {
-                    task.set_progress(Some(p.progress));
-                    let _ = on_progress.send(p);
-                },
-            )
-            .await;
-            if r.is_ok() {
-                if let Ok(dir) = instance_dir(&state.root(), &id) {
-                    crate::instances::invalidate_disk_usage(&dir);
+            None
+        };
+        crate::resources::guarded(
+            transfer_id.clone(),
+            "snapshot-restore",
+            format!("恢复快照 {snapshot_id} → {id}"),
+            resources,
+            Some(flag.clone()),
+            &locks,
+            &tasks,
+            move |task| async move {
+                if root != state.root() {
+                    return Err("数据目录已变更，请重新选择快照".into());
                 }
-            }
-            r
-        },
-    )
+                crate::launch::ensure_launch_available(
+                    &processes,
+                    &registry,
+                    &id,
+                    crate::launch::probe_process,
+                )?;
+                super::recovery::ensure_writable(&root, &id).await?;
+                task.set_phase("copying");
+                let result = restore::run(
+                    &root,
+                    &id,
+                    &snapshot_id,
+                    &processes,
+                    &flag,
+                    &|p: CloneProgress| {
+                        task.set_progress(Some(p.progress));
+                        let _ = on_progress.send(p);
+                    },
+                    restore_bindings,
+                    expected_bindings.as_ref(),
+                    &|_| Ok(()),
+                )
+                .await;
+                if result.is_ok() {
+                    invalidate_disk_usage(&dir);
+                }
+                result
+            },
+        )
+        .await
+    }
     .await;
     transfers.release(&transfer_id);
     result
@@ -409,6 +512,7 @@ pub(crate) async fn restore_snapshot_inner(
     .await
 }
 
+#[cfg(test)]
 pub(crate) async fn restore_snapshot_with<F: Fn(CloneProgress) + Send + Sync>(
     root: &Path,
     id: &str,
@@ -426,6 +530,7 @@ pub(crate) async fn restore_snapshot_with<F: Fn(CloneProgress) + Send + Sync>(
         flag,
         on_progress,
         restore_bindings,
+        None,
         &|_| Ok(()),
     )
     .await
@@ -520,6 +625,44 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn automatic_snapshot_skips_conversations_but_keeps_environment() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "automatic-checkpoint";
+        let dir = instance_dir(root.path(), id).unwrap();
+        let home = dir.join("dsh-home");
+        for name in ["sessions", "attachments", "profiles/web"] {
+            std::fs::create_dir_all(home.join(name)).unwrap();
+            std::fs::write(home.join(name).join("fixture"), b"data").unwrap();
+        }
+        crate::instances::manifest::write_manifest(&dir, &manifest(id))
+            .await
+            .unwrap();
+        let snap = run_snapshot_create(
+            &Arc::new(AtomicBool::new(false)),
+            &fake_processes(),
+            root.path(),
+            id,
+            true,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let copied_home = snapshot_dir(&dir, &snap.id).unwrap().join("dsh-home");
+        assert!(snap.automatic);
+        assert!(!copied_home.join("sessions").exists());
+        assert!(!copied_home.join("attachments").exists());
+        assert!(copied_home.join("profiles/web/fixture").is_file());
+        assert_eq!(
+            std::fs::read(home.join("sessions/fixture")).unwrap(),
+            b"data"
+        );
+        assert_eq!(
+            std::fs::read(home.join("attachments/fixture")).unwrap(),
+            b"data"
+        );
+    }
+
     fn snapshot_file(id: &str) -> SnapshotFile {
         SnapshotFile {
             id: id.into(),
@@ -528,6 +671,7 @@ mod tests {
             version_id: "dsh-0.1.0".into(),
             runtime_id: "node-system".into(),
             plugin_count: 0,
+            automatic: false,
             size: 0,
         }
     }
@@ -687,6 +831,7 @@ mod tests {
             &fake_processes(),
             &root,
             id,
+            false,
             &|_| {},
         )
         .await

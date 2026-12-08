@@ -1,4 +1,5 @@
 import * as desktop from '@/lib/desktop'
+import { parseThrownError } from '@/lib/errorCodes'
 import { slugify } from '@/lib/format'
 import type { Instance, InstanceDraft, InstanceKind, InstanceTemplate } from '@/types'
 import type { PluginTrust } from '@/types/plugin'
@@ -133,6 +134,7 @@ async function createInstance(
   template: InstanceTemplate | undefined,
   onProgress: (p: CreateProgress) => void,
   signal: AbortSignal,
+  keepCommittedOnCancel = false,
 ): Promise<Instance> {
   if (signal.aborted) throw new Cancelled()
 
@@ -175,8 +177,13 @@ async function createInstance(
   // there is nothing to abort mid-flight. What must not happen is resolving
   // normally after the wizard was cancelled: the store would then add an
   // instance the user cancelled. Delete what we just made and report it.
-  if (signal.aborted) {
-    await desktop.deleteInstanceDir(id).catch(() => {})
+  if (signal.aborted && !keepCommittedOnCancel) {
+    try {
+      await desktop.deleteInstanceDir(id)
+    } catch (error) {
+      throw new Error(`实例 ${id} 已创建，但取消后的清理失败。请刷新实例列表核对。
+${String(error)}`)
+    }
     throw new Cancelled()
   }
 
@@ -220,6 +227,7 @@ async function cloneInstance(source: Instance, name: string, port: number): Prom
 export const tauriInstanceOverrides: Pick<
   PhlRepository,
   | 'listInstances'
+  | 'recoverInstanceTransactions'
   | 'createInstance'
   | 'cloneInstance'
   | 'deleteInstance'
@@ -232,13 +240,14 @@ export const tauriInstanceOverrides: Pick<
   | 'deleteSnapshot'
 > = {
   listInstances,
+  recoverInstanceTransactions: async (instanceId) => (await desktop.recoverInstanceTransactions(instanceId)).map(fromRecord),
   createInstance,
   cloneInstance,
   deleteInstance: async (id) => {
     await desktop.deleteInstanceDir(id)
   },
-  saveInstance: async (instance) => {
-    await desktop.saveInstanceManifest(toManifest(instance))
+  saveInstance: async (instance, expectedBindings) => {
+    return desktop.saveInstanceManifest(toManifest(instance), expectedBindings)
   },
   measureDiskUsage: async (instance) => desktop.instanceDiskUsage(instance.id),
   listOrphanInstanceDirs: async () => desktop.scanOrphanInstances(),
@@ -253,7 +262,7 @@ export const tauriInstanceOverrides: Pick<
     try {
       return await desktop.createInstanceSnapshot(instance.id, transferId, onProgress)
     } catch (err) {
-      if (signal.aborted) throw new Cancelled()
+      if (parseThrownError(err).message === 'cancelled') throw new Cancelled()
       throw err instanceof Error ? err : new Error(String(err))
     } finally {
       signal.removeEventListener('abort', onAbort)

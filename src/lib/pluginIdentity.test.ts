@@ -23,4 +23,14 @@ describe('legacy market install identities', () => {
       ...oldRoute, registryId: 'dsh-vision',
     })).toBe(repoEntry)
   })
+
+  it('does not treat a recorded GitHub install as an npm package with the same slot', () => {
+    const npm: Plugin = { ...routeEntry, id: 'dsh-vision', source: { kind: 'npm', pkg: 'dsh-vision' } }
+    const installed: InstalledPlugin = {
+      ...oldRoute, registryId: 'dsh-vision', source: { kind: 'github', repo: `https://github.com/${repo.toUpperCase()}.git/` },
+    }
+    expect(catalogPluginForInstall([npm, repoEntry], installed)).toBe(repoEntry)
+    expect(matchesInstalledPlugin(npm, installed)).toBe(false)
+  })
+
 })

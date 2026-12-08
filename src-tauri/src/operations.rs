@@ -652,7 +652,7 @@ impl OperationSpan {
         let record = OperationRecord {
             status: status.into(),
             finished_at: Some(crate::versions::now_iso()),
-            error,
+            error: error.map(|error| scrub_all(&error)),
             detail,
             ..existing
         };

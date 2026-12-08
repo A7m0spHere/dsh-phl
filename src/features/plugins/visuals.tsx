@@ -104,6 +104,19 @@ export function CompatBadge({ state, versionName }: { state: CompatState; versio
 }
 
 export function SourceBadge({ plugin }: { plugin: Plugin }) {
+  const badge = sourceBadge(plugin)
+  if (!plugin.conflictingCatalogs?.length) return badge
+  return (
+    <>
+      {badge}
+      <Tooltip content={`来源信息不一致，当前使用 ${plugin.catalogs?.[0] ?? '首选目录'}。待核对：${plugin.conflictingCatalogs.join('、')}`}>
+        <Badge tone="warn">来源冲突</Badge>
+      </Tooltip>
+    </>
+  )
+}
+
+function sourceBadge(plugin: Plugin) {
   if (plugin.source.kind === 'npm') {
     return (
       <Tooltip content={plugin.source.pkg}>

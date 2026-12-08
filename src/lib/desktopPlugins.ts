@@ -16,6 +16,7 @@ export type RemotePluginSource = PluginSource
 export interface RemotePluginMeta {
   id: string
   catalogs?: string[]
+  conflictingCatalogs?: string[]
   name: string
   author: string
   category: string
@@ -85,6 +86,7 @@ export async function installPlugin(args: InstallPluginArgs): Promise<{
   trust: string
   /** The package's `engines.dsh` claim vs this instance's DSH (issue #10). */
   engineCompat: PluginEngineCompat
+  snapshot?: import('./desktopInstances').RemoteSnapshotInfo
 }> {
   if (!isDesktop) {
     return {

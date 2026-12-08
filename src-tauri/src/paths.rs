@@ -329,6 +329,14 @@ impl PhlState {
 /// The temp name keeps the `.phl-` prefix so a crashed write never surfaces
 /// in clones, snapshots or orphan scans (`copy::skipped`).
 pub(crate) fn write_durable(path: &Path, body: &[u8]) -> Result<(), String> {
+    write_durable_with_permissions(path, body, false)
+}
+
+pub(crate) fn write_private_durable(path: &Path, body: &[u8]) -> Result<(), String> {
+    write_durable_with_permissions(path, body, true)
+}
+
+fn write_durable_with_permissions(path: &Path, body: &[u8], private: bool) -> Result<(), String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let name = path
@@ -341,9 +349,22 @@ pub(crate) fn write_durable(path: &Path, body: &[u8]) -> Result<(), String> {
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     let commit = || -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(body)?;
-        file.sync_all()
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        let mut file = options.open(&tmp)?;
+        if let Err(error) = file.write_all(body).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error);
+        }
+        Ok(())
     };
     commit().map_err(|e| format!("无法写入 {}: {e}", path.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| {

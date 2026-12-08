@@ -46,10 +46,11 @@ impl SkipRule {
     pub(crate) fn skips(self, name: &str) -> bool {
         match self {
             SkipRule::RunStateAtRoot => skipped(name),
-            SkipRule::Restore => match name {
-                "sessions" | "attachments" => true,
-                _ => skipped(name),
-            },
+            SkipRule::Restore => {
+                name.eq_ignore_ascii_case("sessions")
+                    || name.eq_ignore_ascii_case("attachments")
+                    || skipped(name)
+            }
             SkipRule::Trial {
                 skip_sessions,
                 depth,

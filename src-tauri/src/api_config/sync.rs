@@ -183,11 +183,17 @@ pub(crate) async fn read_settings(dir: &Path) -> Result<serde_yaml::Value, Strin
 #[tauri::command]
 pub async fn sync_instance_api(
     phl: State<'_, PhlState>,
+    locks: State<'_, crate::resources::ResourceLocks>,
     instance_id: String,
     binding: ApiBinding,
     config: ApiConfig,
 ) -> Result<ApiBinding, String> {
-    let dir = crate::instances::instance_dir(&phl.root(), &instance_id)?;
+    let _held = locks
+        .acquire(&[crate::resources::Resource::Instance(instance_id.clone())])
+        .map_err(|e| crate::errors::coded(crate::errors::ErrCode::Busy, e))?;
+    let root = phl.root();
+    crate::instances::recovery::ensure_writable(&root, &instance_id).await?;
+    let dir = crate::instances::instance_dir(&root, &instance_id)?;
     // Sync rewrites the instance's `settings.yaml` — a home write. External
     // instances own their own settings (that is the whole point of adopting
     // in place), so PHL refuses rather than reaching into the user's file.

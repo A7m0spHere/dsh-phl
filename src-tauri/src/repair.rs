@@ -261,7 +261,10 @@ pub(crate) async fn repair_instance_inner(
         }
         let result = match action.as_str() {
             "recreate-workspace" => recreate_workspace(root, instance_id).await,
-            "recreate-skeleton" => recreate_skeleton(root, instance_id).await,
+            "recreate-skeleton" => {
+                crate::instances::recovery::ensure_writable(root, instance_id).await?;
+                recreate_skeleton(root, instance_id).await
+            }
             "cleanup-txn" => cleanup_txn(root).await,
             "disable-conflicting-plugins" => disable_conflicting_plugins(root, instance_id).await,
             _ => unreachable!("LOCAL_ACTIONS is the whitelist above"),
@@ -337,11 +340,7 @@ async fn recreate_workspace(root: &Path, instance_id: &str) -> Result<(), String
     Ok(())
 }
 
-/// Turn off every plugin configuration verify flags as breaking DSH. The
-/// write goes through `writable_profile_dir`, so an in-place (external)
-/// instance is refused with the same message every other profile write gives
-/// — verify already marks that case unrepairable, and this is the backstop
-/// for a request that arrives anyway.
+/// Use the same profile write checks as the other plugin mutations.
 async fn disable_conflicting_plugins(root: &Path, instance_id: &str) -> Result<(), String> {
     let profile = crate::instances::writable_profile_dir(root, instance_id, "修改插件配置").await?;
     crate::plugins::conflicts::disable_all(&profile).await?;

@@ -808,7 +808,7 @@ async fn real_dsh_02x_compatibility_matrix() {
             .await
             .unwrap_or_else(|e| panic!("[matrix leg 6/9 插件启停] FAILED（停用）: {e}"));
         assert!(
-            crate::plugins::disabled_plugin_ids(&profile)
+            crate::plugins::cordis::disabled_plugin_ids(&profile)
                 .await
                 .contains("dsh-matrix-fixture"),
             "[matrix leg 6/9 插件启停] FAILED: 停用未生效"
@@ -817,7 +817,7 @@ async fn real_dsh_02x_compatibility_matrix() {
             .await
             .unwrap_or_else(|e| panic!("[matrix leg 6/9 插件启停] FAILED（重新启用）: {e}"));
         assert!(
-            !crate::plugins::disabled_plugin_ids(&profile)
+            !crate::plugins::cordis::disabled_plugin_ids(&profile)
                 .await
                 .contains("dsh-matrix-fixture"),
             "[matrix leg 6/9 插件启停] FAILED: 重新启用未生效"

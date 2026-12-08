@@ -30,6 +30,7 @@ import { useDesktopWindowLifecycle } from '@/features/settings/useDesktopWindowL
 
 export default function App() {
   const loadInstances = useInstanceStore((s) => s.load)
+  const recoverAndLoad = useInstanceStore((s) => s.recoverAndLoad)
   const loadCatalog = useCatalogStore((s) => s.load)
   const loadApiConfig = useApiConfigStore((s) => s.load)
   const navigate = useUIStore((s) => s.navigate)
@@ -56,15 +57,16 @@ export default function App() {
     // resolved against once the stores start reading the disk.
     const load = () => void syncPhlRootWithBackend()
       .then(() => initDesktopRoot())
-      .then(() => Promise.all([loadCatalog(), loadInstances(), loadApiConfig()]))
-      .then(() => useInstanceStore.getState().adoptPreviousSession())
       .then(async () => {
+        const journal = await migrationStatus()
+        await Promise.all([loadCatalog(), journal ? loadInstances() : recoverAndLoad(), loadApiConfig()])
+        await useInstanceStore.getState().adoptPreviousSession()
+
         // An interrupted root migration is the one state a restart must not
         // silently ignore: half the data lives in a different directory
         // until the user chooses 继续 or 撤销 (O-06). A *committed* journal
         // whose pointer switch never landed is the other recovery shape —
         // the data is complete at the new root, one click adopts it.
-        const journal = await migrationStatus()
         if (!journal) {
           setStartupReady(true)
           return
@@ -101,7 +103,7 @@ export default function App() {
         })
       })
     load()
-  }, [loadCatalog, loadInstances, loadApiConfig])
+  }, [loadCatalog, loadInstances, loadApiConfig, recoverAndLoad])
 
   // Update check: one signed manifest read, a few seconds after the window is
   // up so it never competes with the startup load. It is silent — a failure
