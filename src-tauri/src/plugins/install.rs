@@ -86,6 +86,8 @@ pub async fn install_plugin(
                 )
                 .await?
             } else {
+                // Recover before contacting the registry, including when offline.
+                recover_profile_transaction(&profile).await?;
                 true
             };
             let result = run_plugin_install(
@@ -99,6 +101,7 @@ pub async fn install_plugin(
                 &deps,
                 dsh,
                 enabled,
+                expected_installed_version.is_some(),
                 &on_progress,
             )
             .await;
@@ -125,6 +128,7 @@ async fn run_plugin_install(
     deps: &DependencyEnv,
     dsh: Option<semver::Version>,
     enabled: bool,
+    stable_update: bool,
     on_progress: &Channel<PluginProgressEvent>,
 ) -> Result<PluginInstallOutcome, String> {
     if instance_root.as_os_str().is_empty() {
@@ -132,9 +136,6 @@ async fn run_plugin_install(
     }
     let registry_id = registry_id_of(source);
     let registry_id = sanitize_pkg_path(&registry_id)?;
-
-    // Local recovery must work even when the registry or network is offline.
-    recover_profile_transaction(instance_root).await?;
 
     task.set_phase("resolving");
     let resolved = resolve_source(source, requested_version, registry_base, on_progress).await?;
@@ -197,7 +198,7 @@ async fn run_plugin_install(
     let _ = tokio::fs::remove_dir_all(&staging).await;
 
     task.set_phase("extracting");
-    let install_result = async {
+    let staged = async {
         extract(
             &part_path,
             &staging,
@@ -210,6 +211,30 @@ async fn run_plugin_install(
         if !staging.exists() {
             return Err("压缩包内没有预期的 package/ 前缀".into());
         }
+        let engine_range = super::engines::package_engine_range(&staging).await;
+        let (verdict, reason) = super::engines::evaluate(engine_range.as_deref(), dsh.as_ref());
+        if cancelled(flag) {
+            return Err("cancelled".into());
+        }
+        if stable_update && verdict == super::engines::EngineVerdict::Incompatible {
+            return Err(format!(
+                "目标版本 {} 与实例的 DSH 不兼容。{reason}",
+                resolved.version
+            ));
+        }
+        Ok((engine_range, verdict, reason))
+    }
+    .await;
+    let (engine_range, engine_verdict, engine_reason) = match staged {
+        Ok(compat) => compat,
+        Err(error) => {
+            let _ = tokio::fs::remove_dir_all(&staging).await;
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(error);
+        }
+    };
+
+    let install_result = async {
         if let Some(parent) = dest.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -308,28 +333,20 @@ async fn run_plugin_install(
     let _ = tokio::fs::remove_file(&part_path).await;
     let cleanup_warning = cleanup?;
 
-    // engines.dsh claim of the freshly installed package (issue #10),
-    // evaluated AFTER the commit against what actually landed on disk.
-    // Advisory only: the install is never gated on it.
-    let engine_range = super::engines::package_engine_range(&dest).await;
-    let (engine_verdict, engine_reason) =
-        super::engines::evaluate(engine_range.as_deref(), dsh.as_ref());
-    let engine_registry_id = registry_id.clone();
-
     Ok(PluginInstallOutcome {
         version: resolved.version.clone(),
-        registry_id,
-        enabled,
-        trust: trust.to_string(),
-        cleanup_warning,
         engine_compat: super::engines::PluginEngineCompat {
             plugin_id: plugin_id.to_string(),
-            registry_id: engine_registry_id,
+            registry_id: registry_id.clone(),
             installed_version: resolved.version,
             engine_range,
             verdict: engine_verdict.as_str().to_string(),
             reason: engine_reason,
         },
+        registry_id,
+        enabled,
+        trust: trust.to_string(),
+        cleanup_warning,
     })
 }
 

@@ -6,13 +6,19 @@ import { repository } from '@/services'
 import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
 import type { PluginInstallResult } from '@/stores/catalogTypes'
 import { refreshInstanceRecoveries } from '@/stores/instanceRecovery'
-import { isInstanceLiveForSnapshot, type Plugin, type PluginChannelVersion, type PluginEngineCompat } from '@/types'
+import { isInstanceLiveForSnapshot, type Plugin, type PluginChannelVersion, type PluginEngineCompat, type PluginTargetCompat } from '@/types'
 import { stableUpdateState } from './updateState'
 
 const UPDATE_RESULT_LABELS: Record<PluginInstallResult, string> = {
   installed: '更新完成',
   'cleanup-pending': '已更新，待清理',
   incomplete: '更新未完成',
+}
+
+const COMPAT_LABELS: Record<PluginTargetCompat['verdict'], string> = {
+  compatible: '兼容',
+  incompatible: '不兼容',
+  unknown: '兼容性未知',
 }
 
 export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: Plugin; stableRelease?: PluginChannelVersion }) {
@@ -24,10 +30,13 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
   const [updatingId, setUpdatingId] = useState<string>()
   const [updateResults, setUpdateResults] = useState<Partial<Record<string, PluginInstallResult>>>({})
   const [compat, setCompat] = useState<Record<string, PluginEngineCompat>>({})
+  const [targetChecks, setTargetChecks] = useState<{ range: string; byVersion: Record<string, PluginTargetCompat> }>()
+  const dshRange = stableRelease?.dshRange?.trim()
   const installed = useMemo(() => instances.flatMap((instance) => {
     const plugin = instance.plugins.find((item) => matchesInstalledPlugin(catalogPlugin, item))
     return plugin ? [{ instance, plugin }] : []
   }), [instances, catalogPlugin])
+  const versionIds = useMemo(() => [...new Set(installed.map(({ instance }) => instance.versionId))], [installed])
 
   useEffect(() => {
     if (!open || !installed.length) return
@@ -44,17 +53,38 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
     return () => { active = false }
   }, [installed, open])
 
+  useEffect(() => {
+    if (!open || !dshRange || !versionIds.length) return
+    let active = true
+    void repository.pluginTargetCompat(dshRange, versionIds).then((byVersion) => {
+      if (active) setTargetChecks({ range: dshRange, byVersion })
+    }, (error) => {
+      if (!active) return
+      const reason = parseThrownError(error).message
+      setTargetChecks({ range: dshRange, byVersion: Object.fromEntries(versionIds.map((id) => [
+        id, { verdict: 'unknown', reason },
+      ])) })
+    })
+    return () => { active = false }
+  }, [dshRange, open, versionIds])
+
   const rows = installed.map(({ instance, plugin }) => {
     const live = isInstanceLiveForSnapshot(states[instance.id]?.status ?? 'stopped')
     const protectedPlugin = instance.managementMode === 'external' || plugin.linked || plugin.manageable === false ||
       (plugin.registryId ?? plugin.pluginId).toLowerCase().startsWith('@deepseek-ai/')
     const update = stableUpdateState(plugin.version, stableRelease?.version)
-    return { instance, plugin, live, protectedPlugin, update }
+    const targetCompat = targetChecks?.range === dshRange
+      ? targetChecks?.byVersion[instance.versionId]
+      : undefined
+    return { instance, plugin, live, protectedPlugin, update, targetCompat, checkingTarget: !!dshRange && !targetCompat }
   })
   const editable = rows.filter((row) => !row.live && !row.protectedPlugin)
   const targets = editable.filter((row) => selected.includes(row.instance.id))
-  const updates = targets.filter(({ instance, update }) =>
+  const candidates = targets.filter(({ instance, update }) =>
     update === 'available' && !instance.pluginMatrixRecovery && !instance.snapshotRecovery)
+  const updates = candidates.filter((row) => row.targetCompat?.verdict !== 'incompatible')
+  const skipped = candidates.filter((row) => row.targetCompat?.verdict === 'incompatible')
+  const checkingTargets = candidates.some((row) => row.checkingTarget)
 
   const apply = async (enabled: boolean) => {
     const action = enabled ? '批量启用' : '批量停用'
@@ -87,16 +117,21 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
   }
 
   const updateSelected = async () => {
-    if (!stableRelease || !updates.length) return
+    if (!stableRelease || !updates.length || checkingTargets) return
     const ui = useUIStore.getState()
-    const { label, version, dshRange } = stableRelease
+    const { label, version } = stableRelease
     setBusy(true)
     try {
       if (!(await ui.confirm({
         title: '批量更新到 ' + label,
         message: '将逐个实例保存恢复快照后更新。每个实例独立提交，并保留插件的启停状态。' +
-          (dshRange ? ' 该版本要求 DSH ' + dshRange + '。' : ''),
-        detail: updates.map(({ instance, plugin }) => `${instance.name}  ${plugin.version} → ${label}`).join('\n'),
+          (dshRange ? ' 该版本要求 DSH ' + dshRange + '。' : '') +
+          (skipped.length ? ` 跳过 ${skipped.length} 个与目标版本不兼容的实例。` : ''),
+        detail: [
+          ...updates.map(({ instance, plugin, targetCompat }) =>
+            `${instance.name}  ${plugin.version} → ${label} · ${COMPAT_LABELS[targetCompat?.verdict ?? 'unknown']}`),
+          ...skipped.map(({ instance }) => `${instance.name} · 目标版本不兼容，已跳过`),
+        ].join('\n'),
         confirmLabel: '批量更新',
       }))) return
       setUpdateResults({})
@@ -112,9 +147,10 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
       }
       const failed = updates.length - completed
       ui.toast({
-        kind: failed || cleanupPending ? 'warn' : 'success',
+        kind: failed || cleanupPending || skipped.length ? 'warn' : 'success',
         title: '批量更新完成',
-        message: `${completed} 个已更新${cleanupPending ? `（${cleanupPending} 个待清理）` : ''}，${failed} 个未完成`,
+        message: `${completed} 个已更新${cleanupPending ? `（${cleanupPending} 个待清理）` : ''}，${failed} 个未完成` +
+          (skipped.length ? `，${skipped.length} 个不兼容已跳过` : ''),
       })
     } finally {
       setUpdatingId(undefined)
@@ -137,11 +173,11 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
             </Button>
             <Button size="sm" variant="secondary" disabled={busy || !targets.some((row) => !row.plugin.enabled)} onClick={() => void apply(true)}>批量启用</Button>
             <Button size="sm" variant="secondary" disabled={busy || !targets.some((row) => row.plugin.enabled)} onClick={() => void apply(false)}>批量停用</Button>
-            {stableRelease && <Button size="sm" variant="secondary" disabled={busy || !updates.length}
+            {stableRelease && <Button size="sm" variant="secondary" disabled={busy || !updates.length || checkingTargets}
               onClick={() => void updateSelected()}>批量更新到 {stableRelease.label}</Button>}
           </div>}
           <ul className="max-h-72 space-y-1 overflow-y-auto">
-            {rows.map(({ instance, plugin, live, protectedPlugin, update }) => {
+            {rows.map(({ instance, plugin, live, protectedPlugin, update, targetCompat, checkingTarget }) => {
               const result = compat[instance.id]
               const updateResult = updateResults[instance.id]
               const canSelect = !live && !protectedPlugin
@@ -158,9 +194,15 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
                 <span className="text-xs text-ink-faint">{plugin.version}</span>
                 <Badge tone={plugin.enabled ? 'ok' : 'neutral'}>{plugin.enabled ? '启用' : '停用'}</Badge>
                 <Badge tone={result?.verdict === 'incompatible' ? 'warn' : result?.verdict === 'compatible' ? 'ok' : 'neutral'}>
-                  {result?.verdict === 'incompatible' ? '不兼容' : result?.verdict === 'compatible' ? '兼容' : '兼容性未知'}
+                  已装版本{COMPAT_LABELS[result?.verdict ?? 'unknown']}
                 </Badge>
-                {stableRelease && update === 'available' && <Badge tone="accent">可更新至 {stableRelease.label}</Badge>}
+                {stableRelease && update === 'available' && (
+                  <span title={targetCompat?.reason}>
+                    <Badge tone={targetCompat?.verdict === 'incompatible' ? 'warn' : 'neutral'}>
+                      目标 {stableRelease.label} · {checkingTarget ? '核对兼容性中' : COMPAT_LABELS[targetCompat?.verdict ?? 'unknown']}
+                    </Badge>
+                  </span>
+                )}
                 {stableRelease && update === 'current' && <span className="text-xs text-ink-faint">已是稳定版</span>}
                 {stableRelease && update === 'ahead' && <span className="text-xs text-ink-faint">高于稳定版</span>}
                 {stableRelease && update === 'unknown' && <span className="text-xs text-ink-faint">版本无法比较</span>}

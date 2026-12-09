@@ -153,6 +153,7 @@ export {
   pluginHealthRepair,
   pluginLatestVersion,
   pluginChannels,
+  pluginTargetCompat,
   togglePluginMatrix,
   setPluginEnabled,
   uninstallPlugin,

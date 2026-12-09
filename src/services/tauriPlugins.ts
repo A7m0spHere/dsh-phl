@@ -174,6 +174,7 @@ export const tauriPluginOverrides: Pick<
   | 'listPluginChannels'
   | 'togglePluginMatrix'
   | 'installedPluginCompat'
+  | 'pluginTargetCompat'
   | 'pluginHealthCheck'
   | 'pluginHealthRepair'
 > = {
@@ -183,6 +184,7 @@ export const tauriPluginOverrides: Pick<
   listPluginChannels: (plugin) => desktop.pluginChannels(plugin.source, npmRegistryBase()),
   togglePluginMatrix: (targets, enabled) => desktop.togglePluginMatrix(targets, enabled),
   installedPluginCompat,
+  pluginTargetCompat: (dshRange, versionIds) => desktop.pluginTargetCompat(dshRange, versionIds),
   pluginHealthCheck,
   pluginHealthRepair,
   setPluginEnabled: async (instance, installed, enabled) => {

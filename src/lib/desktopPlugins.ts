@@ -129,6 +129,10 @@ export async function installedPluginCompat(instanceId: string): Promise<PluginE
   return invoke<PluginEngineCompat[]>('installed_plugin_compat', { instanceId })
 }
 
+export async function pluginTargetCompat(dshRange: string, versionIds: string[]) {
+  return invoke<Record<string, import('@/types').PluginTargetCompat>>('plugin:plugin-matrix|plugin_target_compat', { dshRange, versionIds })
+}
+
 /** Mirrors the Rust `PluginHealthFinding` (issue #9). */
 export interface PluginHealthFinding {
   kind: string

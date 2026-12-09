@@ -128,6 +128,8 @@ export interface PluginEngineCompat {
   reason: string
 }
 
+export type PluginTargetCompat = Pick<PluginEngineCompat, 'verdict' | 'reason'>
+
 export interface PluginCatalogSource {
   name: string
   state: 'live' | 'cache' | 'unavailable'

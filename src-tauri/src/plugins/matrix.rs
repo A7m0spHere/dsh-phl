@@ -104,6 +104,9 @@ pub(super) async fn prepare_stable_update(
     ) {
         return Err("实例有未完成的插件安装事务，请先恢复".into());
     }
+    // Legacy backups are not reported by transaction_residue. Recover them
+    // under the instance lock before trusting the installed version or state.
+    super::install::recover_profile_transaction(profile).await?;
     let installed = scan_plugins(profile)
         .await
         .into_iter()
@@ -415,6 +418,42 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn stable_update_checks_version_after_restoring_legacy_backup() {
+        let work = tempfile::tempdir().unwrap();
+        let patch = fixture(work.path(), "legacy").await;
+        let profile = patch.parent().unwrap();
+        let modules = profile.join("node_modules");
+        let landing = modules.join("dsh-foo");
+        let backup = modules.join(".phl-old-dsh-foo");
+        for (path, version) in [(&landing, "1.2.0"), (&backup, "1.1.0")] {
+            tokio::fs::create_dir_all(path).await.unwrap();
+            let marker = serde_json::json!({
+                "pluginId": "team/dsh-foo", "registryId": "dsh-foo", "version": version
+            });
+            write_durable(
+                &path.join("phl-plugin.json"),
+                &serde_json::to_vec(&marker).unwrap(),
+            )
+            .unwrap();
+        }
+        write_durable(&patch, b"- id: dsh-foo\n  disabled: true\n").unwrap();
+        let source = super::super::PluginSourceWire::Npm {
+            pkg: "dsh-foo".into(),
+        };
+
+        let error = prepare_stable_update(profile, &source, "1.2.0", Some("2.0.0"))
+            .await
+            .unwrap_err();
+        assert!(error.contains("已装版本发生变化"));
+        assert!(!backup.exists());
+        assert!(
+            !prepare_stable_update(profile, &source, "1.1.0", Some("2.0.0"))
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

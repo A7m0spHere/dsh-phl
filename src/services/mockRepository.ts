@@ -14,6 +14,7 @@ import type {
   OfficialDesktopInfo,
   Plugin,
   PluginEngineCompat,
+  PluginTargetCompat,
   PluginTrust,
   Runtime,
   Snapshot,
@@ -719,6 +720,12 @@ class MockRepository implements PhlRepository {
     await sleep(120)
     void instanceId
     return []
+  }
+
+  async pluginTargetCompat(_dshRange: string, versionIds: string[]): Promise<Record<string, PluginTargetCompat>> {
+    return Object.fromEntries(versionIds.map((id) => [id, {
+      verdict: 'unknown', reason: '浏览器模式下无法核对目标版本兼容性',
+    }]))
   }
 
   /**

@@ -397,6 +397,8 @@ export interface PhlRepository {
    */
   installedPluginCompat(instanceId: string): Promise<import('@/types').PluginEngineCompat[]>
 
+  pluginTargetCompat(dshRange: string, versionIds: string[]): Promise<Record<string, import('@/types').PluginTargetCompat>>
+
   /**
    * Read-only plugin-environment diagnosis (issue #9): what cordis declares
    * vs what sits in node_modules vs the PHL markers vs the install
