@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://github.com/A7m0spHere/dsh-phl/releases"><strong>下载安装 →</strong></a> &nbsp; · &nbsp;
   <a href="#首次运行">首次运行</a> &nbsp; · &nbsp;
+  <a href="#跨实例更新插件">批量更新插件</a> &nbsp; · &nbsp;
   <a href="#从源码构建">源码构建</a> &nbsp; · &nbsp;
   <a href="#文档与反馈">文档与反馈</a>
 </p>
@@ -41,11 +42,11 @@ PHL 是基于 Tauri 2 + Rust 的桌面应用。版本下载、实例管理、磁
 | **日常维护** | 查看磁盘占用、清理缓存与孤立目录，诊断问题或迁移数据目录 |
 | **进程总览** | 在实例页切换「进程」，查看状态、PID、端口、主进程 CPU / RSS 内存、启动时间和日志，执行停止、重启或全部停止 |
 | **后台驻留** | 在设置中选择关闭到托盘或登录时启动。托盘可恢复主窗口、打开进程总览或停止实例 |
-| **插件库与矩阵** | 查看多个目录的来源和版本通道，在插件详情批量启停不同实例中的同一插件 |
+| **插件库与矩阵** | 查看目录来源和版本通道，在插件详情跨实例批量启停同一插件，或将它更新到较新的稳定版 |
 
 ## 下载与安装
 
-目前提供 **Windows 10/11 x64** 与 **macOS（Apple Silicon）** 的 rc 预览版，界面与数据格式仍可能调整。Linux 暂未提供安装包。
+目前提供 **Windows 10/11 x64** 与 **macOS（Apple Silicon）** 的预览版，界面与数据格式仍可能调整。Linux 暂未提供安装包。
 
 1. 打开 **[Releases 下载页](https://github.com/A7m0spHere/dsh-phl/releases)**，在所选预览版的 **Assets** 中下载对应平台的安装包与同名 `.sha256` 文件：Windows 为 `PHL_<version>_x64-setup.exe`，macOS 为 `PHL_<version>_aarch64.dmg`。
 2. 在下载目录执行下方命令，与 `.sha256` 中的值核对一致后运行安装程序（macOS 挂载 DMG 后拖入「应用程序」）。
@@ -78,6 +79,14 @@ PHL 会依次准备组件、创建实例、启动并打开 WebUI。每个阶段�
 已经有本机 DSH？从[本机发现与接入](./docs/adoption-and-migration.md)开始，按向导选择接入方式和需要迁移的对话。
 
 常用快捷键：`Ctrl+K` 快速跳转 · `Ctrl+,` 打开设置 · `Esc` 返回。完整清单见「设置 → 快捷键」。
+
+## 跨实例更新插件
+
+打开「插件库」中的插件详情，展开「跨实例安装情况」，勾选已停止的受管实例，再点击「批量更新到」。确认框会列出目标稳定版是否与各实例的 DSH 版本兼容，并跳过已知不兼容的实例。
+
+每个实例更新前都会创建快照，插件原来的启停状态会保留。某个实例下载失败时，它会继续使用旧版本，其他实例仍可完成更新。[更新结果与快照回退](./docs/adoption-and-migration.md#跨实例更新插件与回退)
+
+批量更新已合入源码主线，可从源码构建使用。公开安装包的功能见对应版本的发布说明。[插件批量更新 PR](https://github.com/A7m0spHere/dsh-phl/pull/38) · [发布记录](https://github.com/A7m0spHere/dsh-phl/releases)
 
 ## 隔离如何工作
 
