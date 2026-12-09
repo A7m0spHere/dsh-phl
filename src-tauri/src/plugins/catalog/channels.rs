@@ -162,10 +162,33 @@ pub(crate) async fn load(
                     }
                 }
             }
+            if let Some(stable) = choices
+                .iter_mut()
+                .find(|item| item.channel == Channel::Stable)
+            {
+                stable.dsh_range = github_engine_range(&repo, &stable.version).await;
+            }
             Ok(choices)
         }
         PluginSourceWire::Tarball { .. } => Ok(Vec::new()),
     }
+}
+
+async fn github_engine_range(repo: &str, reference: &str) -> Option<String> {
+    let sha = crate::plugins::security::resolve_commit_at_ref(repo, reference).await?;
+    let package: serde_json::Value = http_client()
+        .get(format!(
+            "https://raw.githubusercontent.com/{repo}/{sha}/package.json"
+        ))
+        .timeout(HTTP_TIMEOUT)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    crate::plugins::engines::engine_range_of(&package)
 }
 
 async fn github_releases(repo: &str) -> Result<Vec<Release>, String> {

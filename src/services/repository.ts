@@ -351,9 +351,12 @@ export interface PhlRepository {
     onProgress: (p: TransferProgress) => void,
     signal: AbortSignal,
     requestedVersion?: string,
+    expectedInstalledVersion?: string,
   ): Promise<{
     version: string
     registryId?: string
+    enabled?: boolean
+    cleanupWarning?: string
     trust?: import('@/types').PluginTrust
     /** The package's engines.dsh claim vs this DSH (issue #10) — consumed
      *  by the install success toast. */
@@ -393,6 +396,8 @@ export interface PhlRepository {
    * undeclared, unparsable or unbound never masquerade as "incompatible".
    */
   installedPluginCompat(instanceId: string): Promise<import('@/types').PluginEngineCompat[]>
+
+  pluginTargetCompat(dshRange: string, versionIds: string[]): Promise<Record<string, import('@/types').PluginTargetCompat>>
 
   /**
    * Read-only plugin-environment diagnosis (issue #9): what cordis declares

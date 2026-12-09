@@ -361,6 +361,13 @@ fn configure<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R>
         )
         .manage(process_monitor::Monitor::default())
         .plugin(
+            tauri::plugin::Builder::<R, ()>::new("plugin-matrix")
+                .invoke_handler(tauri::generate_handler![
+                    plugins::engines::plugin_target_compat
+                ])
+                .build(),
+        )
+        .plugin(
             tauri::plugin::Builder::<R, ()>::new("model-metadata")
                 .invoke_handler(tauri::generate_handler![
                     api_config::catalog::enrich_model_metadata

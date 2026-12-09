@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveUpdate } from './updateState'
+import { resolveUpdate, stableUpdateState } from './updateState'
 
 describe('resolveUpdate (§M4 / §R5 interpretation contract)', () => {
   it('resolved newer → updatable with that version shown', () => {
@@ -38,4 +38,11 @@ describe('resolveUpdate (§M4 / §R5 interpretation contract)', () => {
       resolveUpdate({ check: { status: 'resolved', latest: '2.0.0' }, installedVersion: '1.0.0', linked: true }),
     ).toEqual({ newest: '2.0.0', outdated: false })
   })
+})
+
+it('offers batch upgrades only when the stable version has higher precedence', () => {
+  expect(stableUpdateState('1.2.0-beta.1', 'v1.2.0')).toBe('available')
+  expect(stableUpdateState('1.2.0+local', '1.2.0')).toBe('current')
+  expect(stableUpdateState('2.0.0-beta.1', '1.2.0')).toBe('ahead')
+  expect(stableUpdateState('bc012ab', '1.2.0')).toBe('unknown')
 })

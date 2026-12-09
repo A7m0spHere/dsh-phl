@@ -16,14 +16,14 @@ const instance = { id: 'instance' } as Instance
 describe('plugin cancellation at commit boundaries', () => {
   beforeEach(() => vi.resetAllMocks())
 
-  it('keeps a committed success even when cancellation arrives before the reply', async () => {
+  it('keeps the committed result and its cleanup warning after a late cancellation', async () => {
     const controller = new AbortController()
     mocks.installPlugin.mockImplementation(async () => {
       controller.abort()
-      return { version: '2.0.0', registryId: 'plugin', trust: 'pinned' }
+      return { version: '2.0.0', registryId: 'plugin', trust: 'pinned', cleanupWarning: '事务目录待清理' }
     })
     await expect(tauriPluginOverrides.installPlugin(plugin, instance, vi.fn(), controller.signal))
-      .resolves.toEqual({ version: '2.0.0', registryId: 'plugin', trust: 'pinned' })
+      .resolves.toEqual({ version: '2.0.0', registryId: 'plugin', trust: 'pinned', cleanupWarning: '事务目录待清理' })
   })
 
   it('carries the committed trust through, defaulting a missing wire value to unknown', async () => {
@@ -46,6 +46,17 @@ describe('plugin cancellation at commit boundaries', () => {
     })
     await expect(tauriPluginOverrides.installPlugin(plugin, instance, vi.fn(), controller.signal))
       .rejects.toBe(failure)
+  })
+
+  it('passes both versions for a matrix update and keeps the committed disabled state', async () => {
+    mocks.installPlugin.mockResolvedValue({ version: '2.0.0', registryId: 'plugin', trust: 'verified', enabled: false })
+    const result = await tauriPluginOverrides.installPlugin(
+      plugin, instance, vi.fn(), new AbortController().signal, '2.0.0', '1.0.0',
+    )
+    expect(mocks.installPlugin).toHaveBeenCalledWith(expect.objectContaining({
+      version: '2.0.0', expectedInstalledVersion: '1.0.0',
+    }))
+    expect(result.enabled).toBe(false)
   })
 
   it('maps a backend-confirmed cancellation to Cancelled', async () => {

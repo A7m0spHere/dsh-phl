@@ -8,6 +8,10 @@ fn main() {
             .plugin(
                 "process-monitor",
                 tauri_build::InlinedPlugin::new().commands(&["sample_instance_processes"]),
+            )
+            .plugin(
+                "plugin-matrix",
+                tauri_build::InlinedPlugin::new().commands(&["plugin_target_compat"]),
             ),
     )
     .expect("failed to build Tauri application")

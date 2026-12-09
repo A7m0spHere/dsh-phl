@@ -88,9 +88,12 @@ async function installPlugin(
   onProgress: (p: TransferProgress) => void,
   signal: AbortSignal,
   requestedVersion?: string,
+  expectedInstalledVersion?: string,
 ): Promise<{
   version: string
   registryId?: string
+  enabled?: boolean
+  cleanupWarning?: string
   trust: PluginTrust
   engineCompat?: import('@/types').PluginEngineCompat
 }> {
@@ -106,6 +109,7 @@ async function installPlugin(
       pluginId: plugin.id,
       source: plugin.source,
       version: requestedVersion,
+      expectedInstalledVersion,
       registryBase: npmRegistryBase(),
       instanceId: instance.id,
       onProgress,
@@ -118,6 +122,8 @@ async function installPlugin(
     return {
       version: outcome.version,
       registryId: outcome.registryId,
+      ...(outcome.enabled === undefined ? {} : { enabled: outcome.enabled }),
+      ...(outcome.cleanupWarning ? { cleanupWarning: outcome.cleanupWarning } : {}),
       trust: asPluginTrust(outcome.trust),
       engineCompat: outcome.engineCompat,
     }
@@ -168,6 +174,7 @@ export const tauriPluginOverrides: Pick<
   | 'listPluginChannels'
   | 'togglePluginMatrix'
   | 'installedPluginCompat'
+  | 'pluginTargetCompat'
   | 'pluginHealthCheck'
   | 'pluginHealthRepair'
 > = {
@@ -177,6 +184,7 @@ export const tauriPluginOverrides: Pick<
   listPluginChannels: (plugin) => desktop.pluginChannels(plugin.source, npmRegistryBase()),
   togglePluginMatrix: (targets, enabled) => desktop.togglePluginMatrix(targets, enabled),
   installedPluginCompat,
+  pluginTargetCompat: (dshRange, versionIds) => desktop.pluginTargetCompat(dshRange, versionIds),
   pluginHealthCheck,
   pluginHealthRepair,
   setPluginEnabled: async (instance, installed, enabled) => {

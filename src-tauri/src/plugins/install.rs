@@ -22,6 +22,7 @@ use super::{
     cancelled, compute_trust, sanitize_cache_name, source_kind, PluginInstallOutcome,
     PluginProgressEvent, PluginSourceWire,
 };
+use crate::launch::{ensure_launch_available, probe_process, Processes, Registry};
 use crate::paths::PhlState;
 use crate::resources::{guarded, Resource, ResourceLocks, Tasks};
 use crate::versions::{download, extract, now_iso, verify_integrity, Transfers};
@@ -35,46 +36,61 @@ pub async fn install_plugin(
     locks: State<'_, ResourceLocks>,
     tasks: State<'_, Tasks>,
     phl: State<'_, PhlState>,
+    processes: State<'_, Processes>,
+    registry: State<'_, Registry>,
     transfer_id: String,
     plugin_id: String,
     source: PluginSourceWire,
     version: Option<String>,
+    expected_installed_version: Option<String>,
     registry_base: String,
     instance_id: String,
     on_progress: Channel<PluginProgressEvent>,
 ) -> Result<PluginInstallOutcome, String> {
-    // The profile directory is resolved backend-side from the instance id —
-    // the manifest's profile is the authority, not a path from the WebView.
-    // `writable_` also clears the external-instance gate: PHL does not install
-    // plugins into a DSH_HOME the user keeps owning (spec §3.4).
-    let profile =
-        crate::instances::writable_profile_dir(&phl.root(), &instance_id, "安装插件到").await?;
-    // Dependency installation resolves its toolchain through the instance's
-    // bound runtime (see `deps`), so the manifest is read for that binding.
-    // `writable_profile_dir` already proved the manifest loads.
-    let instance_dir = crate::instances::instance_dir(&phl.root(), &instance_id)?;
-    let manifest = crate::instances::manifest::load_manifest(&instance_dir, &instance_id).await?;
-    let runtime_id = manifest.runtime_id.clone();
-    // engines.dsh verdicts (issue #10) evaluate against the instance's own
-    // DSH binding; an unbound/unparseable one stays "unknown", never a guess.
-    let dsh = crate::plugins::engines::bare_dsh_version(&manifest.version_id);
-    let deps = DependencyEnv::new(&phl.root(), &runtime_id, Some(&registry_base));
-    // A committed install changes the tree the disk-usage cache measured.
-    let profile_for_cache = profile.clone();
+    let instance_id = crate::paths::sanitize_segment(&instance_id, "实例 id")?;
+    let title = match &expected_installed_version {
+        Some(_) => format!("更新实例 {instance_id} 的插件 {plugin_id}"),
+        None => format!("安装插件 {plugin_id}"),
+    };
     let flag = transfers.take(&transfer_id);
     let result = guarded(
         transfer_id.clone(),
         "plugin-install",
-        format!("安装插件 {plugin_id}"),
+        title,
         vec![Resource::Instance(instance_id.clone())],
         Some(flag.clone()),
         &locks,
         &tasks,
         |task| async move {
-            // The pipeline owns cancellation boundaries. A late cancel must
-            // not turn an already committed install or failed recovery into
-            // a false "cancelled" result.
-            run_plugin_install(
+            let root = phl.root();
+            let instance_dir = crate::instances::instance_dir(&root, &instance_id)?;
+            let profile =
+                crate::instances::writable_profile_dir(&root, &instance_id, "安装插件到").await?;
+            let manifest =
+                crate::instances::manifest::load_manifest(&instance_dir, &instance_id).await?;
+            let deps = DependencyEnv::new(&root, &manifest.runtime_id, Some(&registry_base));
+            let dsh = crate::plugins::engines::bare_dsh_version(&manifest.version_id);
+            let enabled = if let Some(expected) = expected_installed_version.as_deref() {
+                // This guard shares the launch lock for the entire install. An
+                // instance started after the snapshot was taken must stay untouched.
+                ensure_launch_available(&processes, &registry, &instance_id, probe_process)?;
+                super::matrix::ensure_launch_ready(&root, &instance_id).await?;
+                if crate::instances::snapshot::has_pending_restore(&instance_dir).await? {
+                    return Err("实例有待恢复的快照还原，请先完成恢复".into());
+                }
+                super::matrix::prepare_stable_update(
+                    &profile,
+                    &source,
+                    expected,
+                    version.as_deref(),
+                )
+                .await?
+            } else {
+                // Recover before contacting the registry, including when offline.
+                recover_profile_transaction(&profile).await?;
+                true
+            };
+            let result = run_plugin_install(
                 &flag,
                 &task,
                 &plugin_id,
@@ -84,16 +100,19 @@ pub async fn install_plugin(
                 &profile,
                 &deps,
                 dsh,
+                enabled,
+                expected_installed_version.is_some(),
                 &on_progress,
             )
-            .await
+            .await;
+            if result.is_ok() {
+                crate::instances::invalidate_disk_usage(&profile);
+            }
+            result
         },
     )
     .await;
     transfers.release(&transfer_id);
-    if result.is_ok() {
-        crate::instances::invalidate_disk_usage(&profile_for_cache);
-    }
     result
 }
 
@@ -108,6 +127,8 @@ async fn run_plugin_install(
     instance_root: &Path,
     deps: &DependencyEnv,
     dsh: Option<semver::Version>,
+    enabled: bool,
+    stable_update: bool,
     on_progress: &Channel<PluginProgressEvent>,
 ) -> Result<PluginInstallOutcome, String> {
     if instance_root.as_os_str().is_empty() {
@@ -115,9 +136,6 @@ async fn run_plugin_install(
     }
     let registry_id = registry_id_of(source);
     let registry_id = sanitize_pkg_path(&registry_id)?;
-
-    // Local recovery must work even when the registry or network is offline.
-    recover_profile_transaction(instance_root).await?;
 
     task.set_phase("resolving");
     let resolved = resolve_source(source, requested_version, registry_base, on_progress).await?;
@@ -180,7 +198,7 @@ async fn run_plugin_install(
     let _ = tokio::fs::remove_dir_all(&staging).await;
 
     task.set_phase("extracting");
-    let install_result = async {
+    let staged = async {
         extract(
             &part_path,
             &staging,
@@ -193,6 +211,30 @@ async fn run_plugin_install(
         if !staging.exists() {
             return Err("压缩包内没有预期的 package/ 前缀".into());
         }
+        let engine_range = super::engines::package_engine_range(&staging).await;
+        let (verdict, reason) = super::engines::evaluate(engine_range.as_deref(), dsh.as_ref());
+        if cancelled(flag) {
+            return Err("cancelled".into());
+        }
+        if stable_update && verdict == super::engines::EngineVerdict::Incompatible {
+            return Err(format!(
+                "目标版本 {} 与实例的 DSH 不兼容。{reason}",
+                resolved.version
+            ));
+        }
+        Ok((engine_range, verdict, reason))
+    }
+    .await;
+    let (engine_range, engine_verdict, engine_reason) = match staged {
+        Ok(compat) => compat,
+        Err(error) => {
+            let _ = tokio::fs::remove_dir_all(&staging).await;
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(error);
+        }
+    };
+
+    let install_result = async {
         if let Some(parent) = dest.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -260,7 +302,7 @@ async fn run_plugin_install(
     // has succeeded; a failure rolls both back.
     task.set_phase("committing");
     let commit_result = async {
-        commit_install(
+        commit_install_with_state(
             dest.as_path(),
             &marker,
             instance_root,
@@ -268,6 +310,7 @@ async fn run_plugin_install(
             task,
             Some(on_progress),
             deps,
+            enabled,
         )
         .await?;
         mark_transaction_committed(instance_root).await
@@ -286,30 +329,43 @@ async fn run_plugin_install(
         let _ = tokio::fs::remove_file(&part_path).await;
         return Err(format!("安装提交失败，{recovery}：{e}"));
     }
-    recover_profile_transaction(instance_root).await?;
+    let cleanup = clean_committed_install(instance_root, &dest, &marker).await;
     let _ = tokio::fs::remove_file(&part_path).await;
-
-    // engines.dsh claim of the freshly installed package (issue #10),
-    // evaluated AFTER the commit against what actually landed on disk.
-    // Advisory only: the install is never gated on it.
-    let engine_range = super::engines::package_engine_range(&dest).await;
-    let (engine_verdict, engine_reason) =
-        super::engines::evaluate(engine_range.as_deref(), dsh.as_ref());
-    let engine_registry_id = registry_id.clone();
+    let cleanup_warning = cleanup?;
 
     Ok(PluginInstallOutcome {
         version: resolved.version.clone(),
-        registry_id,
-        trust: trust.to_string(),
         engine_compat: super::engines::PluginEngineCompat {
             plugin_id: plugin_id.to_string(),
-            registry_id: engine_registry_id,
+            registry_id: registry_id.clone(),
             installed_version: resolved.version,
             engine_range,
             verdict: engine_verdict.as_str().to_string(),
             reason: engine_reason,
         },
+        registry_id,
+        enabled,
+        trust: trust.to_string(),
+        cleanup_warning,
     })
+}
+
+async fn clean_committed_install(
+    profile: &Path,
+    dest: &Path,
+    marker: &serde_json::Value,
+) -> Result<Option<String>, String> {
+    let Err(error) = recover_profile_transaction(profile).await else {
+        return Ok(None);
+    };
+    // The commit is durable. A cleanup error can leave the new package intact,
+    // but recovery may also have found it missing. Check the installed marker
+    // before the caller reports a successful install with a cleanup warning.
+    let installed = tokio::fs::read(dest.join("phl-plugin.json")).await;
+    if matches!(installed, Ok(bytes) if bytes == marker.to_string().as_bytes()) {
+        return Ok(Some(error));
+    }
+    Err(format!("无法确认插件已落盘。{error}"))
 }
 
 /// Everything that turns the swapped-in directory into a fully installed
@@ -329,6 +385,30 @@ pub(crate) async fn commit_install(
     task: &crate::resources::Task,
     on_event: Option<&Channel<PluginProgressEvent>>,
     deps: &DependencyEnv,
+) -> Result<(), String> {
+    commit_install_with_state(
+        dest,
+        marker,
+        instance_root,
+        registry_id,
+        task,
+        on_event,
+        deps,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn commit_install_with_state(
+    dest: &Path,
+    marker: &serde_json::Value,
+    instance_root: &Path,
+    registry_id: &str,
+    task: &crate::resources::Task,
+    on_event: Option<&Channel<PluginProgressEvent>>,
+    deps: &DependencyEnv,
+    enabled: bool,
 ) -> Result<(), String> {
     tokio::fs::write(dest.join("phl-plugin.json"), marker.to_string())
         .await
@@ -353,11 +433,9 @@ pub(crate) async fn commit_install(
         .await
         .map_err(|e| format!("注册 cordis.patch.yml 失败: {e}"))?;
 
-    // A reinstall over a plugin the user had disabled must clear the flag:
-    // `register_cordis_patch` leaves an existing block untouched, so without
-    // this the frontend would record the plugin as enabled while DSH kept
-    // refusing to load it — and the next disk scan would flip the switch back.
-    set_plugin_disabled(instance_root, registry_id, false)
+    // An existing block survives registration. Set the intended state within
+    // the same transaction as the marker and dependencies.
+    set_plugin_disabled(instance_root, registry_id, !enabled)
         .await
         .map_err(|e| format!("更新 cordis.patch.yml 失败: {e}"))?;
 
@@ -541,7 +619,9 @@ async fn finish_transaction(profile: &Path) -> Result<(), String> {
     tokio::fs::remove_file(dir.join("journal.json"))
         .await
         .map_err(|e| e.to_string())?;
-    tokio::fs::remove_dir(&dir).await.map_err(|e| e.to_string())
+    tokio::fs::remove_dir(&dir)
+        .await
+        .map_err(|e| format!("无法清理插件事务目录 {}。{e}", dir.display()))
 }
 
 /// Must run under the instance resource lock, before any plugin mutation.
@@ -707,538 +787,4 @@ async fn recover_interrupted_swap(
 /* ------------------------------ tests ------------------------------ */
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    /// A throwaway task handle for tests that call phase-reporting internals:
-    /// the row lives in a map nothing lists, so phase writes are discarded.
-    fn test_task() -> crate::resources::Task {
-        crate::resources::Tasks::default()
-            .begin(
-                crate::resources::TaskInfo::new(
-                    "plugin-test".into(),
-                    "plugin-install",
-                    "test".into(),
-                    &[],
-                ),
-                None,
-            )
-            .unwrap()
-    }
-
-    fn temp_root(tag: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("phl-plugin-install-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    /// Commit-path tests carry dependency-free fixtures, so the env is never
-    /// consulted — a system-binding one is enough to satisfy the pipeline.
-    fn system_deps() -> DependencyEnv {
-        DependencyEnv::new(std::path::Path::new(""), "node-system", None)
-    }
-
-    fn fixture(tag: &str, with_previous: bool) -> HashMap<&'static str, std::path::PathBuf> {
-        let instance = temp_root(tag);
-        let node_modules = instance.join("node_modules");
-        std::fs::create_dir_all(&node_modules).unwrap();
-        let dest = node_modules.join("dsh-foo");
-        let backup = node_modules.join(".phl-old-dsh-foo");
-        if with_previous {
-            std::fs::create_dir_all(&backup).unwrap();
-            std::fs::write(backup.join("old.js"), "old code").unwrap();
-        }
-        // The swap already happened: `dest` holds the new package.
-        std::fs::create_dir_all(&dest).unwrap();
-        std::fs::write(dest.join("new.js"), "new code").unwrap();
-        HashMap::from([
-            ("instance", instance),
-            ("node_modules", node_modules),
-            ("dest", dest),
-            ("backup", backup),
-        ])
-    }
-
-    #[tokio::test]
-    async fn commit_writes_record_registration_and_enabled_state() {
-        let f = fixture("commit", false);
-        // A real npm package ships package.json; the commit now installs its
-        // dependency closure, so give the fixture one with no deps (the
-        // self-contained skip path).
-        std::fs::write(
-            f["dest"].join("package.json"),
-            r#"{"name":"dsh-foo","version":"1.2.3"}"#,
-        )
-        .unwrap();
-        let marker = serde_json::json!({"version": "1.2.3"});
-        commit_install(
-            &f["dest"],
-            &marker,
-            &f["instance"],
-            "dsh-foo",
-            &test_task(),
-            None,
-            &system_deps(),
-        )
-        .await
-        .unwrap();
-        let written: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(f["dest"].join("phl-plugin.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(written["version"], "1.2.3");
-        let patch = std::fs::read_to_string(patch_path(&f["instance"])).unwrap();
-        assert!(patch.contains("- id: dsh-foo"));
-        assert!(!patch.contains("disabled: true"));
-    }
-
-    #[tokio::test]
-    async fn marker_write_failure_aborts_before_touching_cordis() {
-        let f = fixture("marker-fail", false);
-        // Deterministic failure on every platform: `phl-plugin.json` is a
-        // directory, so writing it as a file must fail.
-        std::fs::create_dir(f["dest"].join("phl-plugin.json")).unwrap();
-        let err = commit_install(
-            &f["dest"],
-            &serde_json::json!({}),
-            &f["instance"],
-            "dsh-foo",
-            &test_task(),
-            None,
-            &system_deps(),
-        )
-        .await
-        .expect_err("commit must fail");
-        assert!(err.contains("安装记录"), "unexpected error: {err}");
-        // The commit aborts at the first step: the patch file is never created.
-        assert!(!patch_path(&f["instance"]).exists());
-    }
-
-    #[tokio::test]
-    async fn rollback_restores_previous_package_and_old_state() {
-        let f = fixture("rollback", true);
-        let patch_before = b"- id: dsh-foo\n  name: dsh-foo\n  disabled: true\n";
-        std::fs::write(patch_path(&f["instance"]), patch_before).unwrap();
-        rollback_install(
-            &f["instance"],
-            &f["node_modules"],
-            &f["dest"],
-            &f["backup"],
-            Some(patch_before),
-            true,
-        )
-        .await
-        .expect("rollback should fully restore the previous package");
-        // The old package is back in place, byte-for-byte; the failed new
-        // copy is gone; the backup no longer litters node_modules.
-        assert_eq!(
-            std::fs::read(f["dest"].join("old.js")).unwrap(),
-            b"old code"
-        );
-        assert!(!f["dest"].join("new.js").exists());
-        assert!(!f["backup"].exists());
-        assert!(!f["node_modules"].join(".phl-reject").exists());
-        // The pre-commit disabled state survives the failed install.
-        let patch = std::fs::read_to_string(patch_path(&f["instance"])).unwrap();
-        assert!(patch.contains("disabled: true"));
-    }
-
-    #[tokio::test]
-    async fn rollback_of_fresh_install_removes_new_package_and_patch() {
-        let f = fixture("rollback-fresh", false);
-        // A partial commit created the patch file after there was none before.
-        std::fs::write(
-            patch_path(&f["instance"]),
-            "- id: dsh-foo\n  name: dsh-foo\n",
-        )
-        .unwrap();
-        rollback_install(
-            &f["instance"],
-            &f["node_modules"],
-            &f["dest"],
-            &f["backup"],
-            None,
-            false,
-        )
-        .await
-        .expect("fresh-install rollback should fully clean up");
-        assert!(!f["dest"].exists());
-        assert!(!patch_path(&f["instance"]).exists());
-    }
-
-    /* ------------------- interrupted-swap recovery (R2) ------------------- */
-
-    async fn transaction_fixture(tag: &str, previous: bool) -> std::path::PathBuf {
-        let profile = temp_root(tag);
-        let dest = profile.join("node_modules/dsh-foo");
-        std::fs::create_dir_all(profile.join("node_modules")).unwrap();
-        if previous {
-            std::fs::create_dir_all(&dest).unwrap();
-            std::fs::write(dest.join("old.js"), "complete old package").unwrap();
-            register_cordis_patch(&profile, "dsh-foo", Some(true))
-                .await
-                .unwrap();
-        }
-        begin_transaction(&profile, "dsh-foo").await.unwrap();
-        profile
-    }
-
-    fn simulate_landing(profile: &Path, previous: bool) {
-        let dest = profile.join("node_modules/dsh-foo");
-        if previous {
-            std::fs::rename(&dest, transaction_dir(profile).join("backup")).unwrap();
-        }
-        std::fs::create_dir_all(&dest).unwrap();
-        std::fs::write(dest.join("new.js"), "new package").unwrap();
-    }
-
-    #[tokio::test]
-    async fn transaction_every_precommit_cut_restores_old_package_and_disabled_state() {
-        // 0: journal only; 1: old renamed; 2: new landed; 3: early marker;
-        // 4: Cordis was enabled but final commit was not durably recorded.
-        for cut in 0..=4 {
-            let profile = transaction_fixture(&format!("txn-cut-{cut}"), true).await;
-            let dest = profile.join("node_modules/dsh-foo");
-            if cut >= 1 {
-                std::fs::rename(&dest, transaction_dir(&profile).join("backup")).unwrap();
-            }
-            if cut >= 2 {
-                std::fs::create_dir_all(&dest).unwrap();
-                std::fs::write(dest.join("new.js"), "incomplete dependencies").unwrap();
-            }
-            if cut >= 3 {
-                std::fs::write(dest.join("phl-plugin.json"), r#"{"version":"2.0.0"}"#).unwrap();
-            }
-            if cut >= 4 {
-                set_plugin_disabled(&profile, "dsh-foo", false)
-                    .await
-                    .unwrap();
-            }
-            // Another plugin edited while PHL was stopped must survive.
-            register_cordis_patch(&profile, "unrelated", Some(true))
-                .await
-                .unwrap();
-            recover_profile_transaction(&profile).await.unwrap();
-            recover_profile_transaction(&profile).await.unwrap();
-            assert!(dest.join("old.js").exists(), "cut {cut}");
-            assert!(!dest.join("new.js").exists(), "cut {cut}");
-            assert_eq!(
-                plugin_registration_state(&profile, "dsh-foo")
-                    .await
-                    .unwrap(),
-                Some(true)
-            );
-            assert_eq!(
-                plugin_registration_state(&profile, "unrelated")
-                    .await
-                    .unwrap(),
-                Some(true)
-            );
-            assert!(!transaction_dir(&profile).exists());
-            std::fs::remove_dir_all(profile).unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn transaction_recovery_crash_after_old_restore_is_idempotent() {
-        let profile = transaction_fixture("txn-rollback-cut", true).await;
-        simulate_landing(&profile, true);
-        set_plugin_disabled(&profile, "dsh-foo", false)
-            .await
-            .unwrap();
-        let mut transaction = read_transaction(&profile).await.unwrap();
-        transaction.phase = TransactionPhase::RollingBack;
-        save_transaction(&profile, &transaction).await.unwrap();
-        let dir = transaction_dir(&profile);
-        let dest = profile.join("node_modules/dsh-foo");
-        std::fs::rename(&dest, dir.join("reject")).unwrap();
-        std::fs::rename(dir.join("backup"), &dest).unwrap();
-        // Re-enter after the old package was restored, but before patch restore.
-        recover_profile_transaction(&profile).await.unwrap();
-        assert!(dest.join("old.js").exists());
-        assert!(!dest.join("new.js").exists());
-        assert_eq!(
-            plugin_registration_state(&profile, "dsh-foo")
-                .await
-                .unwrap(),
-            Some(true)
-        );
-        assert!(!dir.exists());
-        std::fs::remove_dir_all(profile).unwrap();
-    }
-
-    #[tokio::test]
-    async fn transaction_only_final_commit_retires_old_backup() {
-        let profile = transaction_fixture("txn-committed", true).await;
-        simulate_landing(&profile, true);
-        let dest = profile.join("node_modules/dsh-foo");
-        std::fs::write(
-            dest.join("package.json"),
-            r#"{"name":"dsh-foo","version":"2.0.0"}"#,
-        )
-        .unwrap();
-        commit_install(
-            &dest,
-            &serde_json::json!({"version":"2.0.0"}),
-            &profile,
-            "dsh-foo",
-            &test_task(),
-            None,
-            &system_deps(),
-        )
-        .await
-        .unwrap();
-        mark_transaction_committed(&profile).await.unwrap();
-        recover_profile_transaction(&profile).await.unwrap();
-        assert!(dest.join("new.js").exists());
-        assert!(!dest.join("old.js").exists());
-        assert_eq!(
-            plugin_registration_state(&profile, "dsh-foo")
-                .await
-                .unwrap(),
-            Some(false)
-        );
-        assert!(!transaction_dir(&profile).exists());
-        std::fs::remove_dir_all(profile).unwrap();
-    }
-
-    #[tokio::test]
-    async fn transaction_failed_fresh_install_removes_only_its_registration() {
-        let profile = transaction_fixture("txn-fresh", false).await;
-        simulate_landing(&profile, false);
-        register_cordis_patch(&profile, "dsh-foo", None)
-            .await
-            .unwrap();
-        register_cordis_patch(&profile, "unrelated", Some(true))
-            .await
-            .unwrap();
-        recover_profile_transaction(&profile).await.unwrap();
-        assert!(!profile.join("node_modules/dsh-foo").exists());
-        assert_eq!(
-            plugin_registration_state(&profile, "dsh-foo")
-                .await
-                .unwrap(),
-            None
-        );
-        assert_eq!(
-            plugin_registration_state(&profile, "unrelated")
-                .await
-                .unwrap(),
-            Some(true)
-        );
-        std::fs::remove_dir_all(profile).unwrap();
-    }
-
-    #[tokio::test]
-    async fn transaction_patch_restore_failure_retains_journal_and_restored_old_package() {
-        let profile = transaction_fixture("txn-patch-failure", true).await;
-        simulate_landing(&profile, true);
-        std::fs::remove_file(patch_path(&profile)).unwrap();
-        std::fs::create_dir(patch_path(&profile)).unwrap();
-        assert!(recover_profile_transaction(&profile).await.is_err());
-        assert!(profile.join("node_modules/dsh-foo/old.js").exists());
-        assert_eq!(
-            read_transaction(&profile).await.unwrap().phase,
-            TransactionPhase::RollingBack
-        );
-        std::fs::remove_dir(patch_path(&profile)).unwrap();
-        recover_profile_transaction(&profile).await.unwrap();
-        assert_eq!(
-            plugin_registration_state(&profile, "dsh-foo")
-                .await
-                .unwrap(),
-            Some(true)
-        );
-        std::fs::remove_dir_all(profile).unwrap();
-    }
-
-    #[tokio::test]
-    async fn transaction_committed_cleanup_interruption_never_rolls_back_new_package() {
-        let profile = transaction_fixture("txn-cleanup-cut", true).await;
-        simulate_landing(&profile, true);
-        mark_transaction_committed(&profile).await.unwrap();
-        // A hard exit after backup cleanup but before journal removal.
-        std::fs::remove_dir_all(transaction_dir(&profile).join("backup")).unwrap();
-        recover_profile_transaction(&profile).await.unwrap();
-        assert!(profile.join("node_modules/dsh-foo/new.js").exists());
-        assert!(!transaction_dir(&profile).exists());
-        std::fs::remove_dir_all(profile).unwrap();
-    }
-
-    #[tokio::test]
-    async fn legacy_backup_without_identity_is_preserved_and_blocks_mutation() {
-        let f = fixture("legacy-unknown", true);
-        assert!(recover_profile_transaction(&f["instance"]).await.is_err());
-        assert!(f["backup"].join("old.js").exists());
-        assert!(f["dest"].join("new.js").exists());
-    }
-
-    /// The crash window this recovery exists for: the old copy was renamed to
-    /// `.phl-old-*` and the process died before the new package landed. The
-    /// retry must move the OLD copy back — the pre-fix code deleted the
-    /// backup here, and a then-failing install left no copy of the plugin.
-    #[tokio::test]
-    async fn interrupted_swap_restores_the_old_copy_when_dest_is_gone() {
-        // `true`: the old package sits in the backup. Then `dest` disappears
-        // — the state a crash between the two renames of the swap leaves.
-        let f = fixture("recover-missing", true);
-        std::fs::remove_dir_all(&f["dest"]).unwrap();
-        recover_interrupted_swap(&f["node_modules"], &f["dest"], &f["backup"])
-            .await
-            .unwrap();
-        assert_eq!(
-            std::fs::read(f["dest"].join("old.js")).unwrap(),
-            b"old code",
-            "the old package is back at its real path"
-        );
-        assert!(!f["backup"].exists(), "restored by rename, not deleted");
-    }
-
-    /// The new package landed but never committed (no marker): the backup is
-    /// the only trustworthy copy — restore it, and the uncommitted landing is
-    /// discarded only once the restore has succeeded.
-    #[tokio::test]
-    async fn uncommitted_landing_restores_the_old_copy_then_rejects_the_new() {
-        let f = fixture("recover-uncommitted", true);
-        recover_interrupted_swap(&f["node_modules"], &f["dest"], &f["backup"])
-            .await
-            .unwrap();
-        assert_eq!(
-            std::fs::read(f["dest"].join("old.js")).unwrap(),
-            b"old code"
-        );
-        assert!(
-            !f["dest"].join("new.js").exists(),
-            "the uncommitted copy is gone"
-        );
-        assert!(!f["backup"].exists());
-        assert!(
-            !f["node_modules"].join(".phl-interrupted").exists(),
-            "the reject is discarded only after the restore"
-        );
-    }
-
-    /// The legacy marker was written before dependencies and Cordis, so even
-    /// a valid marker cannot authorize discarding the only complete old copy.
-    #[tokio::test]
-    async fn legacy_marker_does_not_prove_commit_or_retire_backup() {
-        let f = fixture("recover-committed", true);
-        std::fs::write(f["dest"].join("phl-plugin.json"), r#"{"version":"2.0.0"}"#).unwrap();
-        recover_interrupted_swap(&f["node_modules"], &f["dest"], &f["backup"])
-            .await
-            .unwrap();
-        assert!(
-            f["dest"].join("old.js").exists(),
-            "an early marker cannot prove dependency and Cordis commit"
-        );
-        assert!(!f["dest"].join("new.js").exists());
-    }
-
-    /// A torn marker is NOT a commit — half-written JSON reads as
-    /// uncommitted, and the old copy wins until the retry commits cleanly.
-    #[tokio::test]
-    async fn a_torn_marker_does_not_count_as_committed() {
-        let f = fixture("recover-torn", true);
-        std::fs::write(f["dest"].join("phl-plugin.json"), b"{\"version\":\"2").unwrap();
-        recover_interrupted_swap(&f["node_modules"], &f["dest"], &f["backup"])
-            .await
-            .unwrap();
-        assert!(f["dest"].join("old.js").exists());
-        assert!(!f["dest"].join("new.js").exists());
-    }
-
-    /// No residue at all: recovery is inert, the normal swap applies.
-    #[tokio::test]
-    async fn no_backup_leaves_nothing_to_recover() {
-        let f = fixture("recover-none", false);
-        recover_interrupted_swap(&f["node_modules"], &f["dest"], &f["backup"])
-            .await
-            .unwrap();
-        assert!(f["dest"].join("new.js").exists());
-    }
-
-    /// A writable directory on a volume *other* than `%TEMP%`, or `None` on a
-    /// single-volume machine (then the cross-device rename cannot be proven
-    /// and the test skips — same convention as the storage undo tests).
-    fn other_volume_dir(tag: &str) -> Option<std::path::PathBuf> {
-        let temp = std::env::temp_dir();
-        let temp_prefix = temp.components().next()?;
-        for letter in b'C'..=b'Z' {
-            let root = std::path::PathBuf::from(format!("{}:\\", letter as char));
-            if !root.is_dir() || root.components().next() == Some(temp_prefix) {
-                continue;
-            }
-            let probe = root.join(format!("phl-plugin-{tag}-{}", std::process::id()));
-            if std::fs::create_dir_all(&probe).is_ok() {
-                return Some(probe);
-            }
-        }
-        None
-    }
-
-    /// The failure path of the restore itself: recovery never trades the only
-    /// old copy for an error. The backup lives on a different volume, so the
-    /// `dest` landing rename fails exactly as it would for a wedged disk
-    /// (EXDEV / ERROR_NOT_SAME_DEVICE) — the old copy must survive untouched.
-    #[tokio::test]
-    async fn a_blocked_restore_keeps_the_backup_and_reports() {
-        let f = fixture("recover-xdev", true);
-        std::fs::remove_dir_all(&f["dest"]).unwrap();
-        let Some(other) = other_volume_dir("xdev") else {
-            eprintln!("[phl] 只有一个卷，跳过跨卷恢复失败测试");
-            return;
-        };
-        // Precondition stated, not assumed: a rename must genuinely fail
-        // between these two roots, otherwise the injection proves nothing.
-        let probe_src = f["node_modules"].join("xdev-probe");
-        std::fs::write(&probe_src, b"x").unwrap();
-        if std::fs::rename(&probe_src, other.join("xdev-probe")).is_ok() {
-            let _ = std::fs::rename(other.join("xdev-probe"), &probe_src);
-            let _ = std::fs::remove_file(&probe_src);
-            let _ = std::fs::remove_dir_all(&other);
-            eprintln!("[phl] 两个根之间可以重命名，跳过跨卷恢复失败测试");
-            return;
-        }
-        let _ = std::fs::remove_file(&probe_src);
-
-        let far_backup = other.join("dsh-far-backup");
-        std::fs::create_dir_all(&far_backup).unwrap();
-        std::fs::write(far_backup.join("old.js"), "old code").unwrap();
-        std::fs::remove_dir_all(&f["backup"]).unwrap();
-
-        let err = recover_interrupted_swap(&f["node_modules"], &f["dest"], &far_backup)
-            .await
-            .unwrap_err();
-        assert!(err.contains("放回"), "{err}");
-        assert!(
-            far_backup.join("old.js").exists(),
-            "the only copy of the old plugin survives the failed restore"
-        );
-        let _ = std::fs::remove_dir_all(&other);
-    }
-
-    #[tokio::test]
-    async fn rollback_keeps_backup_when_restore_fails() {
-        // Simulate the backup directory being unrecoverable: it was already
-        // deleted by an outside hand. The old package must NOT be destroyed
-        // and the backup path must not be reported as consumed.
-        let f = fixture("rollback-keep", true);
-        std::fs::remove_dir_all(&f["backup"]).unwrap();
-        rollback_install(
-            &f["instance"],
-            &f["node_modules"],
-            &f["dest"],
-            &f["backup"],
-            None,
-            true,
-        )
-        .await
-        .expect_err("a lost backup must be reported, not papered over");
-        // dest holds the new copy again (rename aside -> rename backup fails
-        // -> rename aside back), nothing is silently deleted.
-        assert!(f["dest"].join("new.js").exists());
-    }
-}
+mod tests;

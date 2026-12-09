@@ -5,8 +5,8 @@
 //! lists only apply when the field is absent. PHL follows that priority and
 //! refuses to guess — a range that cannot be parsed, a DSH binding that is
 //! not a clean semver, or a missing field all render as "unknown", never as
-//! "incompatible". PHL only surfaces the claim; the install decision stays
-//! with the user (issue #10: 未经授权不修改插件、不自动停用).
+//! "incompatible". Individual installs surface the claim as advice. Batch
+//! updates skip instances where the target is known to be incompatible.
 //!
 //! The range syntax is npm's, which is wider than what the `semver` crate
 //! parses directly: `||` alternatives, hyphen ranges, bare partial versions
@@ -19,6 +19,7 @@
 //! implements that rule natively, so evaluation after normalization is
 //! exactly npm's `satisfies`.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Serialize;
@@ -41,6 +42,33 @@ pub struct PluginEngineCompat {
     /// `compatible` | `incompatible` | `unknown`.
     pub verdict: String,
     pub reason: String,
+}
+
+#[derive(Serialize)]
+pub struct TargetEngineCompat {
+    verdict: &'static str,
+    reason: String,
+}
+
+/// Evaluate one release's metadata against the DSH bindings in the matrix.
+#[tauri::command]
+pub fn plugin_target_compat(
+    dsh_range: String,
+    version_ids: Vec<String>,
+) -> HashMap<String, TargetEngineCompat> {
+    version_ids
+        .into_iter()
+        .map(|id| {
+            let (verdict, reason) = evaluate(Some(&dsh_range), bare_dsh_version(&id).as_ref());
+            (
+                id,
+                TargetEngineCompat {
+                    verdict: verdict.as_str(),
+                    reason,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Internal verdict; the wire copy carries it as a plain string so the

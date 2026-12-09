@@ -6,6 +6,7 @@ import { useMotion } from '@/lib/motion'
 import { useUIStore, type PluginTransferState } from '@/stores'
 import type { InstalledPlugin, Plugin, PluginEngineCompat } from '@/types'
 import type { LatestVersionState } from '@/stores/catalogStore'
+import type { PluginInstallResult } from '@/stores/catalogTypes'
 import type { PluginHealthReport } from '@/lib/desktop'
 import { Badge, Button, EmptyState, Notice, Switch, Tooltip } from '@/components/ui'
 import { STAGE_LABEL, SourceBadge, TransferInline, compatHint } from './visuals'
@@ -47,7 +48,7 @@ const TRUST_HINT: Record<string, string> = {
  */
 async function updateWithTrustWarning(
   plugin: { name: string; trust?: string },
-  run: () => Promise<void>,
+  run: () => Promise<PluginInstallResult>,
 ): Promise<void> {
   if (plugin.trust === 'unverified' || plugin.trust === 'unknown') {
     const ok = await useUIStore.getState().confirm({
@@ -70,7 +71,7 @@ export interface PluginInstalledViewProps {
   installStateFor: (pluginId: string) => PluginTransferState['stage'] | undefined
   setEnabled: (instanceId: string, pluginId: string, enabled: boolean) => void
   uninstall: (instanceId: string, pluginId: string) => void
-  install: (instanceId: string, pluginId: string) => Promise<void>
+  install: (instanceId: string, pluginId: string) => Promise<PluginInstallResult>
   onGoUpdates: () => void
   onGoRegistry: () => void
   onRecheck: () => void

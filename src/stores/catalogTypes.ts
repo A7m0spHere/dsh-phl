@@ -28,6 +28,8 @@ export type LatestVersionState =
   | { status: 'unresolvable' }
   | { status: 'error'; message: string }
 
+export type PluginInstallResult = 'installed' | 'cleanup-pending' | 'incomplete'
+
 export interface CatalogState {
   versions: DshVersion[]
   runtimes: Runtime[]
@@ -58,7 +60,7 @@ export interface CatalogState {
   latestVersions: Record<string, LatestVersionState>
   refreshLatestVersions: (instanceId: string) => Promise<void>
   recheckLatestVersions: (instanceId: string) => Promise<void>
-  installPlugin: (instanceId: string, pluginId: string, requestedVersion?: string) => Promise<void>
+  installPlugin: (instanceId: string, pluginId: string, requestedVersion?: string, expectedInstalledVersion?: string) => Promise<PluginInstallResult>
   cancelPlugin: (instanceId: string, pluginId: string) => void
   setPluginEnabled: (instanceId: string, pluginId: string, enabled: boolean) => Promise<void>
   uninstallPlugin: (instanceId: string, pluginId: string) => Promise<void>
