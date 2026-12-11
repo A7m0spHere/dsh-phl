@@ -126,6 +126,7 @@ export interface TransferProgress {
   progress?: number
   bytesDone?: number
   bytesPerSec?: number
+  detail?: string
   /**
    * Stage words arrive exactly as the Rust backends serialize them — the
    * progress enums carry `#[serde(rename_all = "camelCase")]`, so the npm

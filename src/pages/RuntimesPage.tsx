@@ -5,6 +5,7 @@ import { cn } from '@/lib/cn'
 import { formatBytes, formatSpeed } from '@/lib/format'
 import { useMotion } from '@/lib/motion'
 import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
+import type { RuntimeTransferProgress } from '@/stores/catalogTypes'
 import { Badge, Button, Notice, ProgressBar, SectionCard, Skeleton, Spinner, Tooltip } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
 import { PanelDivider, PanelGroup, PanelShell, PanelStat } from '@/components/layout/Panel'
@@ -45,6 +46,55 @@ export function RuntimesPanel() {
   )
 }
 
+function RuntimeTransferFeedback({
+  runtimeId,
+  state,
+}: {
+  runtimeId: string
+  state: Runtime['state']
+}) {
+  const transfer = useCatalogStore(
+    (s): RuntimeTransferProgress | undefined => s.runtimeTransfers[runtimeId],
+  )
+  const kind: Runtime['state']['kind'] = transfer?.stage ?? state.kind
+  const progress = transfer?.progress ?? ('progress' in state ? state.progress : 0)
+  const bytesDone =
+    transfer?.bytesDone ?? (state.kind === 'downloading' ? state.bytesDone : 0)
+  const bytesPerSec =
+    transfer?.bytesPerSec ?? (state.kind === 'downloading' ? state.bytesPerSec : 0)
+
+  return (
+    <div className="pt-3">
+      <ProgressBar
+        value={progress}
+        indeterminate={kind === 'verifying' || kind === 'removing'}
+        active={kind === 'downloading'}
+        height={4}
+      />
+      <div className="mt-1.5 flex justify-between text-sm text-ink-faint">
+        <span>
+          {kind === 'removing'
+            ? '正在删除 Runtime 目录…'
+            : kind === 'downloading'
+              ? // 目录不发布体积；Rust 拿到的 content-length 体现在 progress 里，
+                // 分母由 已完成字节 ÷ 进度 反推，比显示「0 B」诚实。
+                progress > 0
+                ? `${formatBytes(bytesDone)} / ${formatBytes(bytesDone / progress)}`
+                : `${formatBytes(bytesDone)}（总大小未知）`
+              : kind === 'queued'
+                ? '排队中，等待传输槽位…'
+                : kind === 'verifying'
+                  ? '正在校验官方 SHASUMS…'
+                  : '正在解压…'}
+        </span>
+        <span className="num">
+          {kind === 'downloading' ? formatSpeed(bytesPerSec) : ''}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 export function RuntimesPage() {
   const runtimes = useCatalogStore((s) => s.runtimes)
   const loaded = useCatalogStore((s) => s.loaded)
@@ -54,6 +104,7 @@ export function RuntimesPage() {
   const instances = useInstanceStore((s) => s.instances)
   const confirm = useUIStore((s) => s.confirm)
   const { t, stagger, riseItem } = useMotion()
+  const listVariants = useMemo(() => stagger(), [stagger])
 
   const usedBy = useMemo(() => {
     const map = new Map<string, string[]>()
@@ -174,7 +225,7 @@ export function RuntimesPage() {
           ))}
         </div>
       ) : (
-        <motion.ul variants={stagger()} initial="hidden" animate="show" className="space-y-2">
+        <motion.ul variants={listVariants} initial="hidden" animate="show" className="space-y-2">
           {runtimes.map((r) => {
             const state = r.state
             const installed = state.kind === 'installed'
@@ -289,34 +340,7 @@ export function RuntimesPage() {
                         transition={t(0.24)}
                         className="overflow-hidden"
                       >
-                        <div className="pt-3">
-                          <ProgressBar
-                            value={'progress' in state ? state.progress : 0}
-                            indeterminate={state.kind === 'verifying' || state.kind === 'removing'}
-                            active={state.kind === 'downloading'}
-                            height={4}
-                          />
-                          <div className="mt-1.5 flex justify-between text-sm text-ink-faint">
-                            <span>
-                              {state.kind === 'removing'
-                                ? '正在删除 Runtime 目录…'
-                                : state.kind === 'downloading'
-                                ? // 目录不发布体积；Rust 拿到的 content-length 体现在 progress 里，
-                                  // 分母由 已完成字节 ÷ 进度 反推，比显示「0 B」诚实。
-                                  state.progress > 0
-                                  ? `${formatBytes(state.bytesDone)} / ${formatBytes(state.bytesDone / state.progress)}`
-                                  : `${formatBytes(state.bytesDone)}（总大小未知）`
-                                : state.kind === 'queued'
-                                  ? '排队中，等待传输槽位…'
-                                  : state.kind === 'verifying'
-                                    ? '正在校验官方 SHASUMS…'
-                                    : '正在解压…'}
-                            </span>
-                            <span className="num">
-                              {state.kind === 'downloading' ? formatSpeed(state.bytesPerSec) : ''}
-                            </span>
-                          </div>
-                        </div>
+                        <RuntimeTransferFeedback runtimeId={r.id} state={state} />
                       </motion.div>
                     )}
                   </AnimatePresence>

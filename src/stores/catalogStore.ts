@@ -33,6 +33,8 @@ export const useCatalogStore = create<CatalogState>()((set, get) => ({
   versionsSyncing: false,
   versionsSyncedAt: null,
   versionsSyncAttemptedAt: 0,
+  versionTransfers: {},
+  runtimeTransfers: {},
   pluginTransfers: {},
   pluginsOffline: false,
   pluginsOrigin: null,

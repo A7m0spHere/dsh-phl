@@ -32,7 +32,8 @@ export function ProgressBar({
   active = false,
 }: ProgressBarProps) {
   const { t } = useMotion()
-  const pct = Math.max(0, Math.min(1, value)) * 100
+  const ratio = Math.max(0, Math.min(1, value))
+  const pct = ratio * 100
 
   return (
     <div
@@ -45,16 +46,17 @@ export function ProgressBar({
         <div className={cn('absolute inset-y-0 w-1/3 animate-shimmer rounded-full', TONES[tone])} />
       ) : (
         <motion.div
-          className={cn('h-full rounded-full', TONES[tone])}
+          className={cn('h-full w-full rounded-full', TONES[tone])}
+          style={{ transformOrigin: 'left' }}
           initial={false}
-          animate={{ width: `${pct}%` }}
-          transition={t(0.32)}
+          animate={{ scaleX: ratio }}
+          transition={t(0.24)}
         />
       )}
       {active && !indeterminate && (
         <div
-          className="pointer-events-none absolute inset-y-0 left-0 overflow-hidden rounded-full"
-          style={{ width: `${pct}%` }}
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
+          style={{ clipPath: `inset(0 ${100 - pct}% 0 0)` }}
         >
           <div className="sheen absolute inset-y-0 w-1/3 animate-shimmer" style={{ '--sheen-alpha': '0.45' } as CSSProperties} />
         </div>
@@ -74,16 +76,18 @@ export function EdgeProgress({
   tone?: ProgressTone
 }) {
   const { t } = useMotion()
+  const ratio = Math.max(0, Math.min(1, value))
   return (
     <div className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden rounded-b-lg bg-ink/[0.06]">
       {indeterminate ? (
         <div className={cn('h-full w-1/3 animate-shimmer', TONES[tone])} />
       ) : (
         <motion.div
-          className={cn('h-full', TONES[tone])}
-          initial={{ width: 0 }}
-          animate={{ width: `${Math.min(100, value * 100)}%` }}
-          transition={t(0.3)}
+          className={cn('h-full w-full', TONES[tone])}
+          style={{ transformOrigin: 'left' }}
+          initial={{ scaleX: 0 }}
+          animate={{ scaleX: ratio }}
+          transition={t(0.24)}
         />
       )}
     </div>

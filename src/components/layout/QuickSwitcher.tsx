@@ -34,6 +34,14 @@ interface Command {
  */
 export function QuickSwitcher() {
   const open = useUIStore((s) => s.paletteOpen)
+  return (
+    <AnimatePresence>
+      {open && <QuickSwitcherContent />}
+    </AnimatePresence>
+  )
+}
+
+function QuickSwitcherContent() {
   const setOpen = useUIStore((s) => s.setPaletteOpen)
   const navigate = useUIStore((s) => s.navigate)
   const push = useUIStore((s) => s.push)
@@ -49,12 +57,11 @@ export function QuickSwitcher() {
   const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!open) return
     setQuery('')
     setCursor(0)
     const id = window.setTimeout(() => inputRef.current?.focus(), 50)
     return () => window.clearTimeout(id)
-  }, [open])
+  }, [])
 
   const commands = useMemo<Command[]>(() => {
     // Instance/create targets are drill-ins (they own a history entry);
@@ -155,7 +162,6 @@ export function QuickSwitcher() {
   useEffect(() => setCursor(0), [query])
 
   useEffect(() => {
-    if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpen(false)
@@ -172,7 +178,7 @@ export function QuickSwitcher() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [open, results, cursor, setOpen])
+  }, [results, cursor, setOpen])
 
   useEffect(() => {
     listRef.current
@@ -183,9 +189,7 @@ export function QuickSwitcher() {
   let lastGroup = ''
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div key="palette" className={`fixed inset-0 ${MODAL_Z} flex items-start justify-center pt-[14vh]`}>
+    <motion.div key="palette" className={`fixed inset-0 ${MODAL_Z} flex items-start justify-center pt-[14vh]`}>
           <motion.div
             variants={overlay}
             initial="hidden"
@@ -271,8 +275,6 @@ export function QuickSwitcher() {
               )}
             </div>
           </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    </motion.div>
   )
 }

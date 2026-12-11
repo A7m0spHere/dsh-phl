@@ -92,13 +92,12 @@ export function useMotion(): MotionKit {
      * and a drill-in must not be told apart by remembering two code paths.
      */
     const page: Variants = {
-      enter: (dir: number = 1) => ({ opacity: 0, x: dir * pageShift, filter: 'blur(1px)' }),
-      center: { opacity: 1, x: 0, filter: 'blur(0px)', transition: t(D.page) },
+      enter: (dir: number = 1) => ({ opacity: 0, x: dir * pageShift }),
+      center: { opacity: 1, x: 0, transition: t(D.fast) },
       exit: (dir: number = 1) => ({
         opacity: 0,
-        x: dir * -pageShift * 0.6,
-        filter: 'blur(1px)',
-        transition: t(D.fast),
+        x: dir * -pageShift * 0.5,
+        transition: t(D.micro),
       }),
     }
 

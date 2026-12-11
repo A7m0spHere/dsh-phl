@@ -9,7 +9,7 @@ use tauri::ipc::Channel;
 use tauri::State;
 
 use super::{
-    cancelled, download, extract, install_version_deps, now_iso, package_requires_deps,
+    cancelled, download, extract, install_version_deps_with_status, now_iso, package_requires_deps,
     pick_npm_capable_node, read_deps_marker, verify_integrity, InstalledVersionInfo, ProgressEvent,
 };
 use crate::launch::Processes;
@@ -239,6 +239,42 @@ pub(crate) fn check_version_health(dir: &Path, version_name: &str) -> Result<(),
     Ok(())
 }
 
+async fn cleanup_stale_version_staging(versions_dir: &Path, version_name: &str) {
+    let txn_root = versions_dir.join(".phl-txn");
+    let prefix = format!("{version_name}.staging-");
+    let Ok(mut entries) = tokio::fs::read_dir(&txn_root).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name();
+        // The remainder must be the transaction token, since another
+        // version can contain ".staging-" in its prerelease name.
+        let token = name.to_str().and_then(|name| name.strip_prefix(&prefix));
+        if token.is_some_and(|token| token.parse::<u128>().is_ok_and(|n| n.to_string() == token)) {
+            let _ = tokio::fs::remove_dir_all(entry.path()).await;
+        }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn staging_cleanup_only_removes_the_requested_versions_transactions() {
+    let dir = tempfile::tempdir().unwrap();
+    let version = "1.2.3-beta";
+    let stale = txn_dir(dir.path(), version, "staging", 123);
+    let other = txn_dir(dir.path(), "1.2.3-beta.staging-test", "staging", 456);
+    let backup = txn_dir(dir.path(), version, "backup", 789);
+    for path in [&stale, &other, &backup] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+
+    cleanup_stale_version_staging(dir.path(), version).await;
+
+    assert!(!stale.exists());
+    assert!(other.is_dir());
+    assert!(backup.is_dir());
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_install(
     flag: &Arc<AtomicBool>,
@@ -275,6 +311,7 @@ pub(crate) async fn run_install(
     // The existing install is never touched until a verified replacement is
     // fully staged: a download, integrity, extraction or dependency failure
     // must leave the old version exactly where it was.
+    cleanup_stale_version_staging(&versions_dir, &version_name).await;
     let _ = tokio::fs::remove_dir_all(&staging).await;
 
     let downloaded = download(
@@ -327,7 +364,10 @@ pub(crate) async fn run_install(
     // install. A version that boots into a surprise 30-second npm run would
     // be the worse failure mode.
     if package_requires_deps(&staging) {
-        let ev = ProgressEvent::InstallingDeps { progress: 0.0 };
+        let ev = ProgressEvent::InstallingDeps {
+            progress: 0.0,
+            detail: None,
+        };
         crate::versions::sync_task_progress(task, &ev);
         on_progress.send(ev).map_err(|e| e.to_string())?;
         // A managed runtime first, then the system Node — the documented
@@ -338,11 +378,31 @@ pub(crate) async fn run_install(
         let node = pick_npm_capable_node(root)
             .or_else(|| crate::discovery::inspect::resolve_system_node().map(|(path, _)| path))
             .unwrap_or_else(|| PathBuf::from("node"));
-        if let Err(e) = install_version_deps(&node, &staging, registry_base, flag, &|p| {
-            let ev = ProgressEvent::InstallingDeps { progress: p };
-            crate::versions::sync_task_progress(task, &ev);
-            let _ = on_progress.send(ev);
-        })
+        let last_sent = std::sync::Mutex::new((std::time::Instant::now(), Option::<String>::None));
+        if let Err(e) = install_version_deps_with_status(
+            &node,
+            &staging,
+            registry_base,
+            Some(&cache_dir),
+            flag,
+            |p, detail| {
+                let next_detail = detail.map(str::to_string);
+                {
+                    let mut guard = last_sent.lock().expect("deps progress lock");
+                    let changed = guard.1 != next_detail;
+                    if !changed && guard.0.elapsed() < std::time::Duration::from_millis(1000) {
+                        return;
+                    }
+                    *guard = (std::time::Instant::now(), next_detail.clone());
+                }
+                let ev = ProgressEvent::InstallingDeps {
+                    progress: p,
+                    detail: next_detail,
+                };
+                crate::versions::sync_task_progress(task, &ev);
+                let _ = on_progress.send(ev);
+            },
+        )
         .await
         {
             let _ = tokio::fs::remove_dir_all(&staging).await;

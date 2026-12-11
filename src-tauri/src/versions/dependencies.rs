@@ -2,6 +2,7 @@
 //! official 404 fallback and the experimental-only prune policy (T-005).
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -9,6 +10,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use super::now_iso;
+
+const DEPENDENCY_INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /* --------------------------- dependency install -------------------------- */
 
@@ -271,9 +274,30 @@ pub(crate) async fn install_version_deps(
     flag: &AtomicBool,
     on_progress: impl Fn(f64) + Send + Sync,
 ) -> Result<Vec<String>, String> {
-    let npm_cli = find_npm_cli(node_program).ok_or(
-        "未找到 Node 自带的 npm-cli.js，无法安装 DSH 版本依赖。请更换实例绑定的 Runtime 为 PHL 安装的 Node，或重新安装 Node。",
-    )?;
+    install_version_deps_with_status(
+        node_program,
+        version_dir,
+        registry_base,
+        None,
+        flag,
+        |p, _| {
+            on_progress(p);
+        },
+    )
+    .await
+}
+
+/// Same dependency installation pipeline as [`install_version_deps`], plus an
+/// optional shared cache root (for `pnpm-store` and `npm` cache) and live
+/// phase-detail messages for the UI.
+pub(crate) async fn install_version_deps_with_status(
+    node_program: &Path,
+    version_dir: &Path,
+    registry_base: &str,
+    cache_dir: Option<&Path>,
+    flag: &AtomicBool,
+    on_progress: impl Fn(f64, Option<&str>) + Send + Sync,
+) -> Result<Vec<String>, String> {
     // The manifest edits below are solver input only; the shipped bytes come
     // back before this function returns, success or not.
     let original_manifest =
@@ -281,15 +305,48 @@ pub(crate) async fn install_version_deps(
     let mut skipped: Vec<String> = Vec::new();
     strip_dev_dependencies(version_dir);
 
-    let outcome = install_deps_attempts(
-        node_program,
-        &npm_cli,
-        version_dir,
-        registry_base,
-        flag,
-        &on_progress,
-        &mut skipped,
-    )
+    let outcome = async {
+        // Try pnpm's shared store when a local entry point exists. An
+        // unavailable package manager or failed solve falls back to npm.
+        if let Some((pnpm_bin, path_prefix)) = find_local_pnpm(node_program) {
+            let pnpm_msg = "正在使用 pnpm 安装依赖（共享缓存）…";
+            on_progress(0.0, Some(pnpm_msg));
+            match run_pnpm_install(
+                &pnpm_bin,
+                path_prefix.as_deref(),
+                version_dir,
+                registry_base,
+                cache_dir,
+                flag,
+                &|p| on_progress(p, Some(pnpm_msg)),
+            )
+            .await
+            {
+                Ok(()) => return Ok(Vec::new()),
+                Err(e) if e == "cancelled" => return Err("cancelled".into()),
+                Err(e) => {
+                    eprintln!("[phl] pnpm 依赖安装未成功，回退 npm: {e}");
+                    let _ = tokio::fs::remove_dir_all(version_dir.join("node_modules")).await;
+                    on_progress(0.0, Some("pnpm 安装未完成，自动切换 npm 重试…"));
+                }
+            }
+        }
+
+        let npm_cli = find_npm_cli(node_program).ok_or(
+            "未找到 Node 自带的 npm-cli.js，无法安装 DSH 版本依赖。请更换实例绑定的 Runtime 为 PHL 安装的 Node，或重新安装 Node。",
+        )?;
+        install_deps_attempts(
+            node_program,
+            &npm_cli,
+            version_dir,
+            registry_base,
+            cache_dir,
+            flag,
+            &on_progress,
+            &mut skipped,
+        )
+        .await
+    }
     .await;
 
     if !original_manifest.is_empty() {
@@ -305,7 +362,7 @@ pub(crate) async fn install_version_deps(
         "skipped": skipped,
     });
     let _ = std::fs::write(version_dir.join("phl-deps.json"), marker.to_string());
-    on_progress(1.0);
+    on_progress(1.0, None);
     Ok(skipped)
 }
 
@@ -316,8 +373,9 @@ async fn install_deps_attempts(
     npm_cli: &Path,
     version_dir: &Path,
     registry_base: &str,
+    cache_dir: Option<&Path>,
     flag: &AtomicBool,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
+    on_progress: &(dyn Fn(f64, Option<&str>) + Send + Sync),
     skipped: &mut Vec<String>,
 ) -> Result<Vec<String>, String> {
     let mut effective_registry = registry_base.to_string();
@@ -325,15 +383,18 @@ async fn install_deps_attempts(
     // before any prune decision — a lagging mirror must not read as "the
     // package is gone".
     let mut fallback_pending = registry_base.trim_end_matches('/') != OFFICIAL_NPM_REGISTRY;
+    let mut detail = "正在使用 npm 安装依赖，冷安装可能需要几分钟…";
 
     for attempt in 0..12_u8 {
+        on_progress(0.0, Some(detail));
         match run_npm_install(
             node_program,
             npm_cli,
             version_dir,
             &effective_registry,
+            cache_dir,
             flag,
-            on_progress,
+            &|p| on_progress(p, Some(detail)),
         )
         .await
         {
@@ -365,6 +426,7 @@ async fn install_deps_attempts(
                         );
                         effective_registry = OFFICIAL_NPM_REGISTRY.to_string();
                         fallback_pending = false;
+                        detail = "镜像源同步延迟，已改用官方源重试依赖安装…";
                         continue;
                     }
                     NotFoundAction::Prune => {
@@ -379,6 +441,7 @@ async fn install_deps_attempts(
                             ));
                         }
                         skipped.push(pkg);
+                        detail = "已跳过未发布的实验性依赖，继续安装…";
                         if attempt == 11 {
                             let _ =
                                 tokio::fs::remove_dir_all(version_dir.join("node_modules")).await;
@@ -401,6 +464,129 @@ async fn install_deps_attempts(
     unreachable!("the loop always returns")
 }
 
+/// Locate a `pnpm` entry point beside `node_program` or on `PATH`.
+/// The entry point can be a Corepack shim.
+pub(crate) fn find_local_pnpm(node_program: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    let path_prefix = node_program
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf);
+    let bins: &[&str] = if cfg!(windows) {
+        &["pnpm.exe", "pnpm.cmd"]
+    } else {
+        &["pnpm"]
+    };
+    if let Some(dir) = &path_prefix {
+        for bin in bins {
+            let cand = dir.join(bin);
+            if cand.is_file() {
+                return Some((cand, path_prefix));
+            }
+        }
+    }
+    if let Some(path_env) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            for bin in bins {
+                let cand = dir.join(bin);
+                if cand.is_file() {
+                    return Some((cand, path_prefix));
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn build_pnpm_args(registry_base: &str, cache_dir: Option<&Path>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "install",
+        "--prod",
+        "--ignore-scripts",
+        "--ignore-pnpmfile",
+        "--no-lockfile",
+        "--ignore-workspace",
+        "--node-linker=hoisted",
+        "--prefer-offline",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    args.push("--registry".into());
+    args.push(registry_base.trim_end_matches('/').into());
+    if let Some(cache) = cache_dir {
+        args.push("--store-dir".into());
+        args.push(cache.join("pnpm-store").into_os_string());
+    }
+    args
+}
+
+pub(crate) fn build_npm_args(
+    version_dir: &Path,
+    registry_base: &str,
+    cache_dir: Option<&Path>,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "install",
+        "--omit=dev",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-package-lock",
+        "--no-progress",
+        "--prefer-offline",
+        "--fetch-retry-mintimeout=2000",
+        "--fetch-retry-maxtimeout=15000",
+        "--fetch-timeout=30000",
+        "--maxsockets=16",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    args.push("--prefix".into());
+    args.push(version_dir.as_os_str().to_os_string());
+    args.push("--registry".into());
+    args.push(registry_base.trim_end_matches('/').into());
+    if let Some(cache) = cache_dir {
+        args.push("--cache".into());
+        args.push(cache.join("npm").into_os_string());
+    }
+    args
+}
+
+async fn run_pnpm_install(
+    pnpm_bin: &Path,
+    path_prefix: Option<&Path>,
+    version_dir: &Path,
+    registry_base: &str,
+    cache_dir: Option<&Path>,
+    flag: &AtomicBool,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+) -> Result<(), String> {
+    let mut command = tokio::process::Command::new(pnpm_bin);
+    command
+        .args(build_pnpm_args(registry_base, cache_dir))
+        .current_dir(version_dir)
+        // Corepack shims may use a cached pnpm, but cannot fetch one.
+        .env("COREPACK_ENABLE_NETWORK", "0")
+        .env("COREPACK_DEFAULT_TO_LATEST", "0")
+        .env("COREPACK_ENV_FILE", "0")
+        // Standalone pnpm must also use the version already installed.
+        .env("npm_config_manage_package_manager_versions", "false");
+    if let Some(prefix) = path_prefix {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        command.env(
+            "PATH",
+            format!(
+                "{pfx}{sep}{existing}",
+                pfx = prefix.display(),
+                existing = std::env::var("PATH").unwrap_or_default()
+            ),
+        );
+    }
+    let child = spawn_dep_install_child(&mut command, "pnpm")?;
+    wait_dep_install_child(child, "pnpm", flag, on_progress).await
+}
+
 /// One `npm install` child. The returned Err is the raw stderr text when the
 /// solve failed (the retry loop parses 404s out of it) or "cancelled".
 ///
@@ -412,47 +598,77 @@ async fn run_npm_install(
     npm_cli: &Path,
     version_dir: &Path,
     registry_base: &str,
+    cache_dir: Option<&Path>,
+    flag: &AtomicBool,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+) -> Result<(), String> {
+    let mut command = tokio::process::Command::new(node_program);
+    command
+        .arg(npm_cli)
+        .args(build_npm_args(version_dir, registry_base, cache_dir))
+        .current_dir(version_dir);
+    let child = spawn_dep_install_child(&mut command, "npm")?;
+    wait_dep_install_child(child, "npm", flag, on_progress).await
+}
+
+fn spawn_dep_install_child(
+    command: &mut tokio::process::Command,
+    label: &str,
+) -> Result<tokio::process::Child, String> {
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(crate::launch::CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    command.process_group(0);
+
+    command
+        .spawn()
+        .map_err(|e| format!("无法运行 {label}: {e}"))
+}
+
+async fn stop_dep_install_child(mut child: tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(windows)]
+        let stopped = crate::launch::kill_tree(pid).await;
+        #[cfg(unix)]
+        let stopped = crate::launch::process::signal_group(pid, "KILL").await;
+        if let Err(e) = stopped {
+            eprintln!("[phl] {e}");
+            let _ = child.start_kill();
+        }
+    }
+    let _ = child.wait().await;
+}
+
+async fn wait_dep_install_child(
+    mut child: tokio::process::Child,
+    label: &str,
     flag: &AtomicBool,
     on_progress: &(dyn Fn(f64) + Send + Sync),
 ) -> Result<(), String> {
     use tokio::io::AsyncReadExt;
-    let mut command = tokio::process::Command::new(node_program);
-    command
-        .arg(npm_cli)
-        .args([
-            "install",
-            "--omit=dev",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--no-package-lock",
-        ])
-        .arg("--prefix")
-        .arg(version_dir)
-        .arg("--registry")
-        .arg(registry_base.trim_end_matches('/'))
-        .current_dir(version_dir)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    command.creation_flags(crate::launch::CREATE_NO_WINDOW);
-
-    let mut child = command.spawn().map_err(|e| format!("无法运行 npm: {e}"))?;
-    let mut stderr_pipe = child.stderr.take().ok_or("无法读取 npm 输出")?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| format!("无法读取 {label} 输出"))?;
     let started = Instant::now();
     let mut err_text = String::new();
     let mut buf = [0u8; 8192];
-    let mut child_status: Option<std::process::ExitStatus> = None;
-    let mut cancelled = false;
+    let mut stderr_closed = false;
+    let mut ticker = tokio::time::interval(Duration::from_millis(250));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    // A 250 ms tick drives both the cancel poll and the progress ramp; the
-    // stderr and wait arms do the rest. (A `select!` guard would be evaluated
-    // once per arm and never re-checked, so cancel lives in the tick arm.)
-    loop {
+    let status = loop {
         tokio::select! {
-            chunk = stderr_pipe.read(&mut buf) => {
+            chunk = stderr_pipe.read(&mut buf), if !stderr_closed => {
                 match chunk {
-                    Ok(0) => {}
+                    Ok(0) | Err(_) => {
+                        stderr_closed = true;
+                    }
                     Ok(n) => {
                         err_text.push_str(&String::from_utf8_lossy(&buf[..n]));
                         // npm logs can grow past the pipe into MBs; the tail
@@ -471,52 +687,36 @@ async fn run_npm_install(
                             err_text.replace_range(..start, "");
                         }
                     }
-                    Err(_) => {}
                 }
             }
-            _ = tokio::time::sleep(Duration::from_millis(250)) => {
+            _ = ticker.tick() => {
                 if cancelled_flag(flag) {
-                    if let Some(pid) = child.id() {
-                        let _ = crate::launch::kill_tree(pid).await;
-                    }
-                    cancelled = true;
-                    break;
+                    stop_dep_install_child(child).await;
+                    return Err("cancelled".into());
+                }
+                if started.elapsed() >= DEPENDENCY_INSTALL_TIMEOUT {
+                    stop_dep_install_child(child).await;
+                    return Err(format!(
+                        "{label} install 超时（超过 {} 秒）",
+                        DEPENDENCY_INSTALL_TIMEOUT.as_secs()
+                    ));
                 }
                 let elapsed = started.elapsed().as_secs_f64();
                 on_progress(0.95_f64.min(elapsed / (elapsed + 60.0) * 1.9));
             }
-            status = child.wait() => {
-                child_status = status.ok();
-                break;
+            // A descendant can keep stderr open after the leader exits.
+            // Keep the deadline and cancel poll active, and keep the leader
+            // unreaped so its process-group ID cannot be recycled meanwhile.
+            status = child.wait(), if stderr_closed => {
+                break status.map_err(|e| format!("无法等待 {label} 退出: {e}"))?;
             }
         }
-    }
-
-    if cancelled {
-        return Err("cancelled".into());
-    }
-
-    // The child is gone, so the pipe drains from buffers and hits EOF at
-    // once — the last few stderr lines still belong to the failure message.
-    while let Ok(n) = stderr_pipe.read(&mut buf).await {
-        if n == 0 {
-            break;
-        }
-        err_text.push_str(&String::from_utf8_lossy(&buf[..n]));
-    }
-
-    let status = match child_status {
-        Some(s) => s,
-        None => child
-            .wait()
-            .await
-            .map_err(|e| format!("无法等待 npm 退出: {e}"))?,
     };
     if status.success() {
         Ok(())
     } else if err_text.trim().is_empty() {
         Err(format!(
-            "npm install 失败 (code {})",
+            "{label} install 失败 (code {})",
             status.code().unwrap_or(-1)
         ))
     } else {
@@ -556,6 +756,7 @@ pub(crate) async fn run_profile_npm_install(
         &npm_cli,
         install_dir,
         registry_base,
+        None,
         flag,
         on_progress,
     )
@@ -607,5 +808,122 @@ mod tests {
             "semver-newest first, unparsable names last"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_npm_and_pnpm_args_include_cache_and_fast_flags() {
+        let ver_dir = std::path::Path::new("E:/PHL-DSH/versions/0.2.3");
+        let cache = std::path::Path::new("E:/PHL-DSH/cache");
+
+        let npm_args: Vec<String> =
+            super::build_npm_args(ver_dir, "https://registry.npmmirror.com/", Some(cache))
+                .into_iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
+        assert!(npm_args.contains(&"--prefer-offline".to_string()));
+        assert!(npm_args.contains(&"--fetch-timeout=30000".to_string()));
+        assert!(npm_args.contains(&"--maxsockets=16".to_string()));
+        assert!(npm_args.contains(&"https://registry.npmmirror.com".to_string()));
+        assert!(npm_args.iter().any(|a| a.ends_with("npm")));
+
+        let pnpm_args: Vec<String> =
+            super::build_pnpm_args("https://registry.npmmirror.com/", Some(cache))
+                .into_iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
+        assert!(pnpm_args.contains(&"--node-linker=hoisted".to_string()));
+        assert!(pnpm_args.contains(&"--ignore-pnpmfile".to_string()));
+        assert!(pnpm_args.contains(&"--ignore-workspace".to_string()));
+        assert!(pnpm_args.contains(&"--prefer-offline".to_string()));
+        assert!(pnpm_args.iter().any(|a| a.ends_with("pnpm-store")));
+    }
+
+    #[test]
+    fn find_local_pnpm_prefers_sibling_entry_point() {
+        let dir = std::env::temp_dir().join(format!("phl-pnpm-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = dir.join(if cfg!(windows) { "node.exe" } else { "node" });
+        let pnpm = dir.join(if cfg!(windows) { "pnpm.cmd" } else { "pnpm" });
+        std::fs::write(&node, "").unwrap();
+        std::fs::write(&pnpm, "").unwrap();
+
+        let found = super::find_local_pnpm(&node).expect("sibling pnpm should be found");
+        assert_eq!(found.0, pnpm);
+        assert_eq!(found.1.as_deref(), Some(dir.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn failed_install_returns_stderr_written_before_exit() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Duration;
+
+        #[cfg(windows)]
+        let (shell, args) = ("cmd", ["/C", "echo dep-install-error 1>&2 & exit /B 1"]);
+        #[cfg(unix)]
+        let (shell, args) = ("sh", ["-c", "echo dep-install-error >&2; exit 1"]);
+        let mut command = tokio::process::Command::new(shell);
+        command.args(args);
+        let child = super::spawn_dep_install_child(&mut command, "test").unwrap();
+        let flag = AtomicBool::new(false);
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            super::wait_dep_install_child(child, "test", &flag, &|_| {}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.unwrap_err().trim(), "dep-install-error");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelled_install_stops_descendants_after_the_group_leader_exits() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        use crate::launch::{probe::probe_process, process::confirm_exit, ProcessState};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("descendant.pid");
+        let mut command = tokio::process::Command::new("sh");
+        command
+            .args([
+                "-c",
+                r#"sleep 20 & printf '%s\n' "$!" > "$1"; exit 0"#,
+                "dep-install",
+            ])
+            .arg(&pid_file);
+        let child = super::spawn_dep_install_child(&mut command, "test").unwrap();
+        let leader = child.id().unwrap();
+        let flag = AtomicBool::new(false);
+        let (result, descendant) = tokio::join!(
+            tokio::time::timeout(
+                Duration::from_secs(6),
+                super::wait_dep_install_child(child, "test", &flag, &|_| {})
+            ),
+            async {
+                let descendant = tokio::time::timeout(Duration::from_secs(3), async {
+                    loop {
+                        if let Ok(pid) = tokio::fs::read_to_string(&pid_file).await {
+                            if let Ok(pid) = pid.trim().parse() {
+                                break pid;
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                assert!(confirm_exit(|| probe_process(leader).state, Duration::from_secs(2)).await);
+                assert_eq!(probe_process(descendant).state, ProcessState::Alive);
+                flag.store(true, Ordering::SeqCst);
+                descendant
+            },
+        );
+        assert_eq!(result.unwrap(), Err("cancelled".into()));
+        assert!(confirm_exit(|| probe_process(descendant).state, Duration::from_secs(2)).await);
     }
 }

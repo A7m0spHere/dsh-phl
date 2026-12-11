@@ -44,7 +44,8 @@ pub(crate) mod range;
 
 pub(crate) use catalog::parse_semver;
 pub(crate) use dependencies::{
-    install_version_deps, package_requires_deps, pick_npm_capable_node, version_deps_missing,
+    install_version_deps, install_version_deps_with_status, package_requires_deps,
+    pick_npm_capable_node, version_deps_missing,
 };
 pub(crate) use download::{download, sidecar_path_of, verify_integrity, Downloaded};
 pub(crate) use extract::{extract, safe_join, strip_first};
@@ -152,7 +153,11 @@ pub enum ProgressEvent {
     /// stage of a cold install. Progress is a slow indeterminate ramp from
     /// the npm child's wall clock, not a byte count.
     #[serde(rename_all = "camelCase")]
-    InstallingDeps { progress: f64 },
+    InstallingDeps {
+        progress: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
 }
 
 /// Mirror one progress event into the task-registry row (O-10), so the

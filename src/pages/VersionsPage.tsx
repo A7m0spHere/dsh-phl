@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Archive,
@@ -28,6 +28,7 @@ import {
   useViewStore,
   type VersionFilter,
 } from '@/stores'
+import type { VersionTransferProgress } from '@/stores/catalogTypes'
 import type { DshVersion } from '@/types'
 import { isVersionBusy } from '@/types/version'
 import {
@@ -192,7 +193,91 @@ function AgentBuildGuide({ versionName, onClose }: { versionName: string; onClos
   )
 }
 
-function VersionRow({ version, usedBy }: { version: DshVersion; usedBy: string[] }) {
+function formatElapsedSec(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s} 秒`
+  return `${Math.floor(s / 60)} 分 ${s % 60} 秒`
+}
+
+function VersionTransferFeedback({
+  versionId,
+  size,
+  state,
+}: {
+  versionId: string
+  size: number
+  state: DshVersion['state']
+}) {
+  const transfer = useCatalogStore(
+    (s): VersionTransferProgress | undefined => s.versionTransfers[versionId],
+  )
+  const kind: DshVersion['state']['kind'] = transfer?.stage ?? state.kind
+  const progress =
+    transfer?.progress ?? ('progress' in state ? state.progress : 0.97)
+  const bytesDone =
+    transfer?.bytesDone ?? (state.kind === 'downloading' ? state.bytesDone : 0)
+  const bytesPerSec =
+    transfer?.bytesPerSec ?? (state.kind === 'downloading' ? state.bytesPerSec : 0)
+  const depsStartedAt = transfer?.startedAt ?? 0
+
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (kind !== 'installing-deps') return
+    setNow(Date.now())
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [kind])
+
+  const elapsedLabel =
+    kind === 'installing-deps' && depsStartedAt > 0
+      ? `已用 ${formatElapsedSec(now - depsStartedAt)}`
+      : ''
+
+  return (
+    <div className="pt-3">
+      <ProgressBar
+        value={progress}
+        indeterminate={
+          kind === 'queued' || kind === 'installing-deps' || kind === 'removing'
+        }
+        active={kind === 'downloading'}
+        height={4}
+      />
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-sm text-ink-faint">
+        <span className="min-w-0 truncate">
+          {kind === 'queued'
+            ? '排队中…'
+            : kind === 'downloading'
+              ? `${formatBytes(bytesDone)} / ${formatBytes(size)}`
+              : kind === 'extracting'
+                ? '正在解压到版本目录…'
+                : kind === 'installing-deps'
+                  ? transfer?.detail || '正在安装依赖（npm），冷安装可能需要几分钟…'
+                  : kind === 'removing'
+                    ? '正在删除版本目录…'
+                    : '正在校验完整性…'}
+        </span>
+        <span className="num shrink-0">
+          {kind === 'downloading'
+            ? formatSpeed(bytesPerSec)
+            : kind === 'installing-deps'
+              ? elapsedLabel
+              : kind === 'removing' || kind === 'verifying' || kind === 'queued'
+                ? ''
+                : `${Math.round(progress * 100)}%`}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+const VersionRow = memo(function VersionRow({
+  version,
+  usedBy,
+}: {
+  version: DshVersion
+  usedBy: string[]
+}) {
   const install = useCatalogStore((s) => s.installVersion)
   const cancel = useCatalogStore((s) => s.cancelVersion)
   const remove = useCatalogStore((s) => s.removeVersion)
@@ -218,7 +303,7 @@ function VersionRow({ version, usedBy }: { version: DshVersion; usedBy: string[]
   }
 
   return (
-    <motion.li variants={riseItem} layout="position" transition={t(0.24)}>
+    <motion.li variants={riseItem}>
       <div
         className={cn(
           'group/row relative overflow-hidden rounded-lg bg-surface px-3.5 py-3 ring-1 ring-inset transition-[box-shadow,background-color] duration-200',
@@ -350,44 +435,11 @@ function VersionRow({ version, usedBy }: { version: DshVersion; usedBy: string[]
               transition={t(0.24)}
               className="overflow-hidden"
             >
-              <div className="pt-3">
-                <ProgressBar
-                  value={'progress' in state ? state.progress : 0.97}
-                  indeterminate={
-                    state.kind === 'queued' ||
-                    state.kind === 'installing-deps' ||
-                    state.kind === 'removing'
-                  }
-                  active={state.kind === 'downloading'}
-                  height={4}
-                />
-                <div className="mt-1.5 flex items-center justify-between text-sm text-ink-faint">
-                  <span>
-                    {state.kind === 'queued'
-                      ? '排队中…'
-                      : state.kind === 'downloading'
-                        ? `${formatBytes(state.bytesDone)} / ${formatBytes(version.size)}`
-                        : state.kind === 'extracting'
-                          ? '正在解压到版本目录…'
-                          : state.kind === 'installing-deps'
-                            ? // npm has no machine-readable progress without a TTY;
-                              // an indeterminate bar beats a fake percentage.
-                              '正在安装依赖（npm），冷安装可能需要几分钟…'
-                            : state.kind === 'removing'
-                              ? '正在删除版本目录…'
-                              : '正在校验完整性…'}
-                  </span>
-                  <span className="num">
-                    {state.kind === 'downloading'
-                      ? formatSpeed(state.bytesPerSec)
-                      : state.kind === 'installing-deps' || state.kind === 'removing'
-                        ? ''
-                        : 'progress' in state
-                          ? `${Math.round(state.progress * 100)}%`
-                          : ''}
-                  </span>
-                </div>
-              </div>
+              <VersionTransferFeedback
+                versionId={version.id}
+                size={version.size}
+                state={state}
+              />
             </motion.div>
           )}
         </AnimatePresence>
@@ -425,7 +477,7 @@ function VersionRow({ version, usedBy }: { version: DshVersion; usedBy: string[]
       </div>
     </motion.li>
   )
-}
+})
 
 /* ------------------------------------------------------------------ *
  * page
@@ -447,6 +499,7 @@ export function VersionsPage() {
   const filter = useViewStore((s) => s.versionFilter)
   const query = useViewStore((s) => s.versionQuery)
   const { stagger } = useMotion()
+  const listVariants = useMemo(() => stagger(), [stagger])
 
   const usedBy = useMemo(() => {
     const map = new Map<string, string[]>()
@@ -514,7 +567,7 @@ export function VersionsPage() {
       ) : visible.length === 0 ? (
         <EmptyState icon={<Package size={20} />} title="没有匹配的版本" description="换一个筛选条件试试。" />
       ) : (
-        <motion.ul variants={stagger()} initial="hidden" animate="show" className="space-y-2">
+        <motion.ul variants={listVariants} initial="hidden" animate="show" className="space-y-2">
           {visible.map((v) => (
             <VersionRow key={v.id} version={v} usedBy={usedBy.get(v.id) ?? []} />
           ))}

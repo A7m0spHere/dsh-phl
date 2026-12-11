@@ -5,7 +5,7 @@ import { isRuntimeBusy } from '@/types/runtime'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
 import { maybeHintMirror, officialRegistryLooksSlow } from './catalogNotifications'
 import { useUIStore } from './uiStore'
-import type { CatalogGet, CatalogSet, RuntimeActions, TransferControllers } from './catalogTypes'
+import type { CatalogGet, CatalogSet, RuntimeActions, RuntimeTransferProgress, TransferControllers } from './catalogTypes'
 
 export function createRuntimeActions(
   set: CatalogSet,
@@ -20,32 +20,55 @@ export function createRuntimeActions(
       const key = `r:${id}`
       controllers.set(key, controller)
       const startedAt = Date.now()
-      const patch = (state: Runtime['state']) =>
+      let lastKind: Runtime['state']['kind'] = 'queued'
+      const patch = (state: Runtime['state']) => {
+        lastKind = state.kind
         set((current) => ({
           runtimes: current.runtimes.map((candidate) => (candidate.id === id ? { ...candidate, state } : candidate)),
         }))
+      }
+      const patchTransfer = (transfer: RuntimeTransferProgress) =>
+        set((current) => ({
+          runtimeTransfers: { ...current.runtimeTransfers, [id]: transfer },
+        }))
+      const clearTransfer = () =>
+        set((current) => {
+          if (!(id in current.runtimeTransfers)) return current
+          const rest = { ...current.runtimeTransfers }
+          delete rest[id]
+          return { runtimeTransfers: rest }
+        })
 
       patch({ kind: 'queued' })
+      patchTransfer({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
       try {
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
         await repository.installRuntime(
           runtime,
           (progress) => {
             if (progress.stage === 'downloading') {
-              patch({
-                kind: 'downloading',
-                progress: progress.progress ?? 0,
-                bytesDone: progress.bytesDone ?? 0,
-                bytesPerSec: progress.bytesPerSec ?? 0,
-              })
-              maybeHintMirror(() => officialRegistryLooksSlow(startedAt, progress.bytesDone ?? 0))
+              const p = progress.progress ?? 0
+              const bytesDone = progress.bytesDone ?? 0
+              const bytesPerSec = progress.bytesPerSec ?? 0
+              patchTransfer({ stage: 'downloading', progress: p, bytesDone, bytesPerSec })
+              if (lastKind !== 'downloading') {
+                patch({ kind: 'downloading', progress: p, bytesDone, bytesPerSec })
+              }
+              maybeHintMirror(() => officialRegistryLooksSlow(startedAt, bytesDone))
             } else if (progress.stage === 'verifying') {
               // Before this, verifying fell into the `extracting 0` branch and
               // the bar jumped back to 0% reading "正在解压…" during the
               // SHASUMS check.
-              patch({ kind: 'verifying' })
+              patchTransfer({ stage: 'verifying', progress: 0, bytesDone: 0, bytesPerSec: 0 })
+              if (lastKind !== 'verifying') {
+                patch({ kind: 'verifying' })
+              }
             } else {
-              patch({ kind: 'extracting', progress: progress.progress ?? 0 })
+              const p = progress.progress ?? 0
+              patchTransfer({ stage: 'extracting', progress: p, bytesDone: 0, bytesPerSec: 0 })
+              if (lastKind !== 'extracting') {
+                patch({ kind: 'extracting', progress: p })
+              }
             }
           },
           controller.signal,
@@ -62,6 +85,7 @@ export function createRuntimeActions(
           useUIStore.getState().toast({ kind: 'error', title: `${runtime.name} 安装失败`, message: reason })
         }
       } finally {
+        clearTransfer()
         releaseTransferSlot(key)
         controllers.delete(key)
       }

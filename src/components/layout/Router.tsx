@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import { useMotion } from '@/lib/motion'
 import { Skeleton } from '@/components/ui'
 import { routeKey, routeTab, useUIStore, type Route } from '@/stores'
@@ -94,35 +94,29 @@ export function Router() {
   return (
     <div className="flex min-h-0 flex-1">
       <div className="relative shrink-0" style={{ width: 'var(--panel-w)' }}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={panelKey}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={t(0.14)}
-            className="absolute inset-0 flex"
-          >
-            <Suspense fallback={<LoadingPage />}>{renderPanel(route)}</Suspense>
-          </motion.div>
-        </AnimatePresence>
+        <motion.div
+          key={panelKey}
+          initial={scale === 0 ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={t(0.12)}
+          className="absolute inset-0 flex"
+        >
+          <Suspense fallback={<LoadingPage />}>{renderPanel(route)}</Suspense>
+        </motion.div>
       </div>
 
       <main className="canvas-field relative min-w-0 flex-1 overflow-hidden">
-        <AnimatePresence mode="wait" custom={direction} initial={false}>
-          <motion.div
-            key={routeKey(route)}
-            custom={direction}
-            variants={page}
-            initial="enter"
-            animate="center"
-            exit="exit"
-            className="absolute inset-0"
-            style={scale === 0 ? undefined : { willChange: 'transform, opacity' }}
-          >
-            <Suspense fallback={<LoadingPage />}>{renderPage(route)}</Suspense>
-          </motion.div>
-        </AnimatePresence>
+        <motion.div
+          key={routeKey(route)}
+          custom={direction}
+          variants={page}
+          initial={scale === 0 ? false : 'enter'}
+          animate="center"
+          className="absolute inset-0"
+          style={scale === 0 ? undefined : { willChange: 'transform, opacity' }}
+        >
+          <Suspense fallback={<LoadingPage />}>{renderPage(route)}</Suspense>
+        </motion.div>
       </main>
     </div>
   )

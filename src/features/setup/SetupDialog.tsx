@@ -28,10 +28,25 @@ const TRANSFER_LABEL: Record<string, string> = {
 }
 
 export function SetupDialog() {
+  const open = useSetupStore((state) => state.open)
+  return (
+    <AnimatePresence>
+      {open && <SetupDialogContent />}
+    </AnimatePresence>
+  )
+}
+
+function SetupDialogContent() {
   const setup = useSetupStore()
   const versions = useCatalogStore((state) => state.versions)
   const runtimes = useCatalogStore((state) => state.runtimes)
   const loading = useCatalogStore((state) => state.loading)
+  const versionTransfer = useCatalogStore((state) =>
+    setup.versionId ? state.versionTransfers[setup.versionId] : undefined,
+  )
+  const runtimeTransfer = useCatalogStore((state) =>
+    setup.runtimeId ? state.runtimeTransfers[setup.runtimeId] : undefined,
+  )
   const instanceStates = useInstanceStore((state) => state.states)
   const panelRef = useRef<HTMLDivElement>(null)
   const { pop, overlay } = useMotion()
@@ -94,14 +109,25 @@ export function SetupDialog() {
   }
 
   const transfer = setup.step === 'runtime' ? runtime?.state : version?.state
+  const liveTransfer = setup.step === 'runtime' ? runtimeTransfer : versionTransfer
   const launch = setup.instanceId ? instanceStates[setup.instanceId] : undefined
   let progress = setup.progress
   let detail = setup.detail
   if (setup.step === 'runtime' || setup.step === 'version') {
-    detail = transfer ? TRANSFER_LABEL[transfer.kind] ?? '' : ''
-    progress = transfer && 'progress' in transfer ? transfer.progress : null
-    if (transfer?.kind === 'downloading') {
-      detail += ` · ${formatBytes(transfer.bytesDone)} · ${formatBytes(transfer.bytesPerSec)}/s`
+    const kind = liveTransfer?.stage ?? transfer?.kind
+    detail =
+      setup.step === 'version' && versionTransfer?.detail
+        ? versionTransfer.detail
+        : kind
+          ? TRANSFER_LABEL[kind] ?? ''
+          : ''
+    progress = liveTransfer?.progress ?? (transfer && 'progress' in transfer ? transfer.progress : null)
+    if (kind === 'downloading') {
+      const bytesDone =
+        liveTransfer?.bytesDone ?? (transfer?.kind === 'downloading' ? transfer.bytesDone : 0)
+      const bytesPerSec =
+        liveTransfer?.bytesPerSec ?? (transfer?.kind === 'downloading' ? transfer.bytesPerSec : 0)
+      detail += ` · ${formatBytes(bytesDone)} · ${formatBytes(bytesPerSec)}/s`
     }
   }
   if (setup.step === 'launch') {
@@ -112,9 +138,7 @@ export function SetupDialog() {
   const canRun = !!version && !!runtime && !!setup.name.trim() && isRuntimeCompatible(runtime, version)
 
   return (
-    <AnimatePresence>
-      {setup.open && (
-        <motion.div className={`fixed inset-0 ${MODAL_Z} flex items-center justify-center p-4 sm:p-6`}>
+    <motion.div className={`fixed inset-0 ${MODAL_Z} flex items-center justify-center p-4 sm:p-6`}>
           <motion.div variants={overlay} initial="hidden" animate="show" exit="out" className={MODAL_SCRIM} />
           <motion.div
             ref={panelRef} variants={pop} initial="hidden" animate="show" exit="out"
@@ -211,7 +235,5 @@ export function SetupDialog() {
             </footer>
           </motion.div>
         </motion.div>
-      )}
-    </AnimatePresence>
   )
 }

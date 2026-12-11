@@ -4,8 +4,11 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
+
+const EXTRACT_PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 struct CountingReader<R> {
     inner: R,
@@ -70,6 +73,7 @@ pub(crate) async fn extract<F: Fn(f64) + Send + Sync>(
             };
             let mut archive = tar::Archive::new(GzDecoder::new(counted));
             let entries = archive.entries().map_err(|e| e.to_string())?;
+            let mut last_emit: Option<Instant> = None;
             for entry in entries {
                 // The cancel flag has to be read *here*, not only by the
                 // async receiver: without it the thread kept unpacking after
@@ -110,14 +114,23 @@ pub(crate) async fn extract<F: Fn(f64) + Send + Sync>(
                         }
                     }
                 }
-                let progress = if compressed > 0 {
-                    (consumed.load(Ordering::Relaxed) as f64 / compressed as f64).min(1.0)
-                } else {
-                    0.0
-                };
-                // A closed channel means the caller gave up; stop rather
-                // than keep writing into a directory it is cleaning up.
-                if tx.blocking_send(Ok(progress)).is_err() {
+                let now = Instant::now();
+                let should_emit = last_emit
+                    .map(|t| now.duration_since(t) >= EXTRACT_PROGRESS_INTERVAL)
+                    .unwrap_or(true);
+                if should_emit {
+                    last_emit = Some(now);
+                    let progress = if compressed > 0 {
+                        (consumed.load(Ordering::Relaxed) as f64 / compressed as f64).min(1.0)
+                    } else {
+                        0.0
+                    };
+                    // A closed channel means the caller gave up; stop rather
+                    // than keep writing into a directory it is cleaning up.
+                    if tx.blocking_send(Ok(progress)).is_err() {
+                        return Err("cancelled".into());
+                    }
+                } else if tx.is_closed() {
                     return Err("cancelled".into());
                 }
             }
@@ -145,4 +158,52 @@ pub(crate) fn strip_first(path: &Path) -> Option<PathBuf> {
     let mut components = path.components();
     components.next()?;
     Some(components.as_path().to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+
+    #[tokio::test]
+    async fn extract_throttles_many_small_files_and_finishes_at_one() {
+        let dir = std::env::temp_dir().join(format!("phl-extract-throttle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tgz = dir.join("many.tgz");
+        {
+            let file = std::fs::File::create(&tgz).unwrap();
+            let enc = GzEncoder::new(file, Compression::default());
+            let mut tar = tar::Builder::new(enc);
+            for i in 0..250 {
+                let data = format!("file-{i}");
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                tar.append_data(&mut header, format!("package/f-{i}.txt"), data.as_bytes())
+                    .unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+
+        let dest = dir.join("out");
+        let ticks = std::sync::Mutex::new(Vec::<f64>::new());
+        let flag = Arc::new(AtomicBool::new(false));
+        extract(&tgz, &dest, &|p| ticks.lock().unwrap().push(p), &flag)
+            .await
+            .unwrap();
+
+        let recorded = ticks.into_inner().unwrap();
+        assert!(!recorded.is_empty());
+        assert_eq!(recorded.last().copied(), Some(1.0));
+        assert!(
+            recorded.len() < 250,
+            "progress ticks should be throttled, got {}",
+            recorded.len()
+        );
+        assert!(dest.join("f-249.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

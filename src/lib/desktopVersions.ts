@@ -105,6 +105,7 @@ export interface DownloadArgs {
     progress?: number
     bytesDone?: number
     bytesPerSec?: number
+    detail?: string
   }) => void
 }
 

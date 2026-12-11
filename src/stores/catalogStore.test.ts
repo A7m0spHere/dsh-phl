@@ -5,6 +5,8 @@ import { pluginSeed } from '@/data/plugins'
 // repository surface is irrelevant to these actions and stubbed empty.
 const latest = vi.hoisted(() => vi.fn())
 const toggled = vi.hoisted(() => vi.fn())
+const installVersionMock = vi.hoisted(() => vi.fn())
+const installRuntimeMock = vi.hoisted(() => vi.fn())
 const toastSpy = vi.hoisted(() => vi.fn())
 // Mutable so individual tests can run actions against a running instance.
 const instanceStatus = vi.hoisted(() => ({ current: 'stopped' as string }))
@@ -13,6 +15,8 @@ vi.mock('@/services', () => ({
   repository: {
     latestPluginVersion: (...args: unknown[]) => latest(...args),
     setPluginEnabled: (...args: unknown[]) => toggled(...args),
+    installVersion: (...args: unknown[]) => installVersionMock(...args),
+    installRuntime: (...args: unknown[]) => installRuntimeMock(...args),
   },
   Cancelled: class Cancelled extends Error {},
 }))
@@ -45,10 +49,16 @@ import { useCatalogStore } from './catalogStore'
 beforeEach(() => {
   latest.mockReset()
   toggled.mockReset()
+  installVersionMock.mockReset()
+  installRuntimeMock.mockReset()
   toastSpy.mockReset()
   instanceStatus.current = 'stopped'
   useCatalogStore.setState({
     latestVersions: {},
+    versionTransfers: {},
+    runtimeTransfers: {},
+    versions: [],
+    runtimes: [],
     plugins: [{ ...pluginSeed[0], id: 'p-a', name: 'A', source: { kind: 'npm', pkg: 'p-a' } }],
   })
 })
@@ -203,5 +213,111 @@ describe('plugin toggle runtime semantics', () => {
     expect(toastSpy).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'success', title: expect.stringContaining('已启用') }),
     )
+  })
+})
+
+describe('transfer progress isolation', () => {
+  it('installVersion updates versionTransfers on same-stage ticks without replacing versions array', async () => {
+    useCatalogStore.setState({
+      versions: [
+        {
+          id: 'dsh-1.0.0',
+          name: '1.0.0',
+          channel: 'stable',
+          releasedAt: '2026-01-01T00:00:00Z',
+          size: 1000,
+          requiresNode: [22],
+          notes: [],
+          source: { tarball: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-1.0.0.tgz' },
+          state: { kind: 'available' },
+        },
+      ],
+    })
+
+    let versionsAtFirstDownload: unknown
+    let versionsAtSecondDownload: unknown
+    installVersionMock.mockImplementation(
+      async (
+        _version: unknown,
+        onProgress: (p: {
+          stage: string
+          progress?: number
+          bytesDone?: number
+          bytesPerSec?: number
+          detail?: string
+        }) => void,
+      ) => {
+        onProgress({ stage: 'downloading', progress: 0.25, bytesDone: 250, bytesPerSec: 100 })
+        versionsAtFirstDownload = useCatalogStore.getState().versions
+        onProgress({ stage: 'downloading', progress: 0.75, bytesDone: 750, bytesPerSec: 200 })
+        versionsAtSecondDownload = useCatalogStore.getState().versions
+        expect(useCatalogStore.getState().versionTransfers['dsh-1.0.0']).toMatchObject({
+          stage: 'downloading',
+          progress: 0.75,
+          bytesDone: 750,
+          bytesPerSec: 200,
+        })
+        onProgress({
+          stage: 'installingDeps',
+          progress: 0.1,
+          detail: '正在使用 pnpm 安装依赖（共享缓存）…',
+        })
+        expect(useCatalogStore.getState().versionTransfers['dsh-1.0.0']).toMatchObject({
+          stage: 'installing-deps',
+          detail: '正在使用 pnpm 安装依赖（共享缓存）…',
+        })
+      },
+    )
+
+    await useCatalogStore.getState().installVersion('dsh-1.0.0')
+    expect(versionsAtSecondDownload).toBe(versionsAtFirstDownload)
+    expect(useCatalogStore.getState().versionTransfers['dsh-1.0.0']).toBeUndefined()
+    expect(useCatalogStore.getState().versions[0].state.kind).toBe('installed')
+  })
+
+  it('installRuntime updates runtimeTransfers on same-stage ticks and clears on finish', async () => {
+    useCatalogStore.setState({
+      runtimes: [
+        {
+          id: 'node-22.12.0',
+          name: 'Node 22',
+          major: 22,
+          version: '22.12.0',
+          size: 30_000_000,
+          lts: true,
+          state: { kind: 'available' },
+        },
+      ],
+    })
+
+    let runtimesAtFirstDownload: unknown
+    let runtimesAtSecondDownload: unknown
+    installRuntimeMock.mockImplementation(
+      async (
+        _runtime: unknown,
+        onProgress: (p: {
+          stage: string
+          progress?: number
+          bytesDone?: number
+          bytesPerSec?: number
+        }) => void,
+      ) => {
+        onProgress({ stage: 'downloading', progress: 0.3, bytesDone: 900, bytesPerSec: 300 })
+        runtimesAtFirstDownload = useCatalogStore.getState().runtimes
+        onProgress({ stage: 'downloading', progress: 0.6, bytesDone: 1800, bytesPerSec: 600 })
+        runtimesAtSecondDownload = useCatalogStore.getState().runtimes
+        expect(useCatalogStore.getState().runtimeTransfers['node-22.12.0']).toMatchObject({
+          stage: 'downloading',
+          progress: 0.6,
+          bytesDone: 1800,
+          bytesPerSec: 600,
+        })
+      },
+    )
+
+    await useCatalogStore.getState().installRuntime('node-22.12.0')
+    expect(runtimesAtSecondDownload).toBe(runtimesAtFirstDownload)
+    expect(useCatalogStore.getState().runtimeTransfers['node-22.12.0']).toBeUndefined()
+    expect(useCatalogStore.getState().runtimes[0].state.kind).toBe('installed')
   })
 })

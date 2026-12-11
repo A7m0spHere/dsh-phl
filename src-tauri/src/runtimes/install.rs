@@ -10,6 +10,7 @@ use tauri::ipc::Channel;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::{
     cancelled, download, extract, http_client, now_iso, now_millis, safe_join, sanitize_version,
@@ -365,6 +366,7 @@ pub(crate) async fn extract_zip<F: Fn(f64) + Send + Sync>(
             let mut archive =
                 zip::ZipArchive::new(file).map_err(|e| format!("无法读取 zip: {e}"))?;
             let total = archive.len().max(1);
+            let mut last_emit: Option<Instant> = None;
             for index in 0..archive.len() {
                 // Read here, not only in the receiver, or unpacking kept going
                 // while the caller was already deleting the directory.
@@ -404,10 +406,19 @@ pub(crate) async fn extract_zip<F: Fn(f64) + Send + Sync>(
                         );
                     }
                 }
-                let progress = (index + 1) as f64 / total as f64;
-                // A closed channel means the caller gave up; stop rather than
-                // keep writing into a directory it is cleaning up.
-                if tx.blocking_send(Ok(progress)).is_err() {
+                let now = Instant::now();
+                let should_emit = last_emit
+                    .map(|t| now.duration_since(t) >= Duration::from_millis(100))
+                    .unwrap_or(true);
+                if should_emit {
+                    last_emit = Some(now);
+                    let progress = (index + 1) as f64 / total as f64;
+                    // A closed channel means the caller gave up; stop rather than
+                    // keep writing into a directory it is cleaning up.
+                    if tx.blocking_send(Ok(progress)).is_err() {
+                        return Err("cancelled".into());
+                    }
+                } else if tx.is_closed() {
                     return Err("cancelled".into());
                 }
             }

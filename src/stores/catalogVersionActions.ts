@@ -5,7 +5,7 @@ import { parseThrownError } from '@/lib/errorCodes'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
 import { maybeHintMirror, observePendingReleases, officialRegistryLooksSlow } from './catalogNotifications'
 import { useUIStore } from './uiStore'
-import type { CatalogGet, CatalogSet, TransferControllers, VersionActions } from './catalogTypes'
+import type { CatalogGet, CatalogSet, TransferControllers, VersionActions, VersionTransferProgress } from './catalogTypes'
 
 export function createVersionActions(
   set: CatalogSet,
@@ -64,37 +64,71 @@ export function createVersionActions(
       controllers.set(key, controller)
       const startedAt = Date.now()
       let depsStartedAt = 0
-      const patch = (state: DshVersion['state']) =>
+      let lastKind: DshVersion['state']['kind'] = 'queued'
+      const patch = (state: DshVersion['state']) => {
+        lastKind = state.kind
         set((current) => ({
           versions: current.versions.map((candidate) => (candidate.id === id ? { ...candidate, state } : candidate)),
         }))
+      }
+      const patchTransfer = (transfer: VersionTransferProgress) =>
+        set((current) => ({
+          versionTransfers: { ...current.versionTransfers, [id]: transfer },
+        }))
+      const clearTransfer = () =>
+        set((current) => {
+          if (!(id in current.versionTransfers)) return current
+          const rest = { ...current.versionTransfers }
+          delete rest[id]
+          return { versionTransfers: rest }
+        })
 
       patch({ kind: 'queued' })
+      patchTransfer({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0, startedAt })
       try {
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
         await repository.installVersion(
           version,
           (progress) => {
             if (progress.stage === 'downloading') {
-              patch({
-                kind: 'downloading',
-                progress: progress.progress ?? 0,
-                bytesDone: progress.bytesDone ?? 0,
-                bytesPerSec: progress.bytesPerSec ?? 0,
-              })
-              maybeHintMirror(() => officialRegistryLooksSlow(startedAt, progress.bytesDone ?? 0))
+              const p = progress.progress ?? 0
+              const bytesDone = progress.bytesDone ?? 0
+              const bytesPerSec = progress.bytesPerSec ?? 0
+              patchTransfer({ stage: 'downloading', progress: p, bytesDone, bytesPerSec, startedAt })
+              if (lastKind !== 'downloading') {
+                patch({ kind: 'downloading', progress: p, bytesDone, bytesPerSec })
+              }
+              maybeHintMirror(() => officialRegistryLooksSlow(startedAt, bytesDone))
             } else if (progress.stage === 'extracting') {
-              patch({ kind: 'extracting', progress: progress.progress ?? 0 })
+              const p = progress.progress ?? 0
+              patchTransfer({ stage: 'extracting', progress: p, bytesDone: 0, bytesPerSec: 0, startedAt })
+              if (lastKind !== 'extracting') {
+                patch({ kind: 'extracting', progress: p })
+              }
             } else if (progress.stage === 'installingDeps' || progress.stage === 'installing-deps') {
               // The wire word is camelCase (the Rust enum's serde rename); the
               // kebab form is the browser mock's. Before this matched, the
               // longest stage of a cold install fell through to "verifying"
               // and the page pinned the bar at a fake 97%.
               if (depsStartedAt === 0) depsStartedAt = Date.now()
-              patch({ kind: 'installing-deps', progress: progress.progress ?? 0 })
+              const p = progress.progress ?? 0
+              patchTransfer({
+                stage: 'installing-deps',
+                progress: p,
+                bytesDone: 0,
+                bytesPerSec: 0,
+                detail: progress.detail,
+                startedAt: depsStartedAt,
+              })
+              if (lastKind !== 'installing-deps') {
+                patch({ kind: 'installing-deps', progress: p })
+              }
               maybeHintMirror(() => Date.now() - depsStartedAt > 60_000)
             } else {
-              patch({ kind: 'verifying' })
+              patchTransfer({ stage: 'verifying', progress: 0.97, bytesDone: 0, bytesPerSec: 0, startedAt })
+              if (lastKind !== 'verifying') {
+                patch({ kind: 'verifying' })
+              }
             }
           },
           controller.signal,
@@ -121,6 +155,7 @@ export function createVersionActions(
           })
         }
       } finally {
+        clearTransfer()
         releaseTransferSlot(key)
         controllers.delete(key)
       }

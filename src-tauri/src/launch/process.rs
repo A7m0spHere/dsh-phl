@@ -611,8 +611,9 @@ pub(crate) async fn terminate_tree(pid: u32, grace: Duration) -> Result<(), Stri
 
 /// One signal to a process group. `--` ends the option list: the group form is
 /// a negative id, which `kill` would otherwise read as an option.
+/// The caller must have established that this is a group owned by the task.
 #[cfg(not(windows))]
-async fn signal_group(group: u32, signal: &'static str) -> Result<(), String> {
+pub(crate) async fn signal_group(group: u32, signal: &'static str) -> Result<(), String> {
     let output = tokio::time::timeout(
         KILL_TIMEOUT,
         tokio::task::spawn_blocking(move || {

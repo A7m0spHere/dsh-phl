@@ -21,6 +21,24 @@ export interface PluginTransferState {
   bytesPerSec: number
 }
 
+/** Live transfer progress for one DSH version install (high-frequency updates). */
+export interface VersionTransferProgress {
+  stage: 'queued' | 'downloading' | 'extracting' | 'verifying' | 'installing-deps'
+  progress: number
+  bytesDone: number
+  bytesPerSec: number
+  detail?: string
+  startedAt: number
+}
+
+/** Live transfer progress for one Node runtime install (high-frequency updates). */
+export interface RuntimeTransferProgress {
+  stage: 'queued' | 'downloading' | 'extracting' | 'verifying'
+  progress: number
+  bytesDone: number
+  bytesPerSec: number
+}
+
 /** Per-plugin update-check state (§R5). */
 export type LatestVersionState =
   | { status: 'checking' }
@@ -56,6 +74,8 @@ export interface CatalogState {
   cancelRuntime: (id: string) => void
   removeRuntime: (id: string) => Promise<void>
 
+  versionTransfers: Record<string, VersionTransferProgress>
+  runtimeTransfers: Record<string, RuntimeTransferProgress>
   pluginTransfers: Record<string, PluginTransferState>
   latestVersions: Record<string, LatestVersionState>
   refreshLatestVersions: (instanceId: string) => Promise<void>
