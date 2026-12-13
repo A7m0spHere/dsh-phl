@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Copy, X } from 'lucide-react'
+import { Copy, ExternalLink, Play, X } from 'lucide-react'
 import { useMotion, MODAL_SCRIM, MODAL_Z } from '@/lib/motion'
-import { Badge, Button, Notice, Spinner } from '@/components/ui'
+import { Button, Notice, Spinner } from '@/components/ui'
 import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
 import { isVersionInstalled } from '@/types/version'
 import { formatBytes } from '@/lib/format'
@@ -20,22 +20,16 @@ import {
   trialPlanKey,
   type TrialPlanRef,
 } from './trialPlan'
+import { isTrialEligibleInstance, summarizeTrialChanges } from './trialNarrative'
+import { TrialResultView } from './TrialResultView'
 
 type Step = 'configure' | 'progress' | 'result'
 
-const READINESS_LABEL: Record<string, string> = {
-  needsDependencies: '存在无法解析的依赖，副本标记为待补依赖',
-  needsCredentials: '副本未绑定凭据，启动前需要配置 API',
-  readyToLaunch: '副本资源齐备，可以启动',
-}
-
-/** Issue #8 — the report's overall verdict, stated without overclaiming. */
-const OVERALL_LABEL: Record<string, string> = {
-  pass: '通过（启动与 WebUI）',
-  partial: '部分验证',
-  fail: '发现疑似错误',
-  unverified: '未验证',
-}
+const STEPS: { id: Step; label: string }[] = [
+  { id: 'configure', label: '1 选择目标' },
+  { id: 'progress', label: '2 复制隔离副本' },
+  { id: 'result', label: '3 启动并核对报告' },
+]
 
 /**
  * 复制并试用新版 (R1 · M3). The backend owns the plan (this dialog only
@@ -49,6 +43,8 @@ export function TrialDialog() {
   const close = useTrialWizardStore((s) => s.close)
   const instances = useInstanceStore((s) => s.instances)
   const stop = useInstanceStore((s) => s.stop)
+  const launch = useInstanceStore((s) => s.launch)
+  const openWebUi = useInstanceStore((s) => s.openWebUi)
   const reload = useInstanceStore((s) => s.reload)
   const stateOf = useInstanceStore((s) => s.stateOf)
   const deleteInstance = useInstanceStore((s) => s.deleteInstance)
@@ -122,8 +118,13 @@ export function TrialDialog() {
     return popOverlay
   }, [sourceId, pushOverlay, popOverlay])
 
+  const managedInstances = useMemo(
+    () => instances.filter(isTrialEligibleInstance),
+    [instances],
+  )
   const source = instances.find((i) => i.id === sourceId)
   const runtimeStatus = sourceId ? stateOf(sourceId).status : 'stopped'
+  const copyStatus = outcome ? stateOf(outcome.record.id).status : 'stopped'
   /** Knobs the plan must cover; the source's own runtime is the default. */
   const resolvedRuntimeId = targetRuntimeId || source?.runtimeId || ''
   const planKey = sourceId && targetVersion
@@ -343,6 +344,25 @@ export function TrialDialog() {
     }
   }
 
+  const onLaunchCopy = async () => {
+    if (!outcome) return
+    if (!useInstanceStore.getState().instances.some((i) => i.id === outcome.record.id)) {
+      await reload().catch(() => undefined)
+    }
+    await launch(outcome.record.id)
+  }
+
+  const changeSummary = summarizeTrialChanges({
+    source,
+    targetVersion,
+    targetRuntimeId: resolvedRuntimeId,
+    scope,
+    workspace,
+    versions,
+    runtimes,
+  })
+  const stepIndex = STEPS.findIndex((s) => s.id === step)
+
   return (
     <AnimatePresence>
       <motion.div key="trial" className={`fixed inset-0 ${MODAL_Z} flex items-center justify-center p-8`}>
@@ -361,15 +381,51 @@ export function TrialDialog() {
           <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
             <Copy size={15} className="text-ink-faint" />
             <h2 className="text-md font-medium text-ink">复制并试用新版</h2>
-            <span className="text-sm text-ink-faint">源：{sourceName}</span>
+            <span className="truncate text-sm text-ink-faint">源：{sourceName}</span>
             <Button size="sm" variant="ghost" onClick={close} disabled={step === 'progress'} className="ml-auto" aria-label="关闭">
               <X size={14} />
             </Button>
           </div>
 
+          <div className="flex items-center gap-1.5 border-b border-line bg-surface-sunken/40 px-4 py-2 text-xs">
+            {STEPS.map((s, idx) => (
+              <div key={s.id} className="flex items-center gap-1.5">
+                {idx > 0 && <span className="text-ink-faint/50">→</span>}
+                <span
+                  className={
+                    idx === stepIndex
+                      ? 'rounded-xs bg-accent-soft px-1.5 py-0.5 font-medium text-accent-ink'
+                      : idx < stepIndex
+                        ? 'text-ink-muted'
+                        : 'text-ink-faint'
+                  }
+                >
+                  {s.label}
+                </span>
+              </div>
+            ))}
+          </div>
+
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
             {step === 'configure' && (
               <>
+                {managedInstances.length > 1 && (
+                  <label className="block space-y-1">
+                    <span className="text-sm text-ink-muted">源实例（不会被修改）</span>
+                    <select
+                      value={sourceId}
+                      onChange={(e) => useTrialWizardStore.getState().open(e.target.value, null)}
+                      className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
+                    >
+                      {managedInstances.map((inst) => (
+                        <option key={inst.id} value={inst.id}>
+                          {inst.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
                 <label className="block space-y-1">
                   <span className="text-sm text-ink-muted">副本名称</span>
                   <input
@@ -395,6 +451,26 @@ export function TrialDialog() {
                     ))}
                   </select>
                 </label>
+
+                {versionOptions.length <= 1 && (
+                  <Notice tone="info">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="flex-1">
+                        当前仅安装了 {versionOptions.length} 个 DSH 版本；如需试升级到其他版本，请先到版本库下载安装。
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => {
+                          close()
+                          useUIStore.getState().navigate({ name: 'versions' })
+                        }}
+                      >
+                        前往版本库
+                      </Button>
+                    </div>
+                  </Notice>
+                )}
 
                 <label className="block space-y-1">
                   <span className="text-sm text-ink-muted">目标 Runtime</span>
@@ -588,130 +664,20 @@ export function TrialDialog() {
             )}
 
             {step === 'result' && outcome && (
-              <div className="space-y-3">
-                <Notice tone="info">副本已创建：「{outcome.record.name}」</Notice>
-                <ul className="space-y-1 text-sm text-ink-muted">
-                  <li>
-                    <Badge tone={outcome.readiness === 'readyToLaunch' ? 'ok' : 'warn'}>状态</Badge>{' '}
-                    {READINESS_LABEL[outcome.readiness] ?? outcome.readiness}
-                  </li>
-                  <li>内部链接重定向 {outcome.linkRedirects} 个，已验证指向新版本。</li>
-                  {outcome.linkFailures.length > 0 && (
-                    <li className="text-warn">
-                      {outcome.linkFailures.length} 个链接在新版本下无法解析（副本标记为待补依赖）：
-                      <ul className="mt-1 list-disc pl-5">
-                        {outcome.linkFailures.slice(0, 5).map((f) => (
-                          <li key={f} className="break-all">{f}</li>
-                        ))}
-                      </ul>
-                    </li>
-                  )}
-                  {outcome.mismatchedPackages?.length > 0 && (
-                    <li className="text-warn">
-                      {outcome.mismatchedPackages.length} 个 profile 内实体插件与目标版本不一致的处理（已在副本内替换或保留，见各条说明；启动报错时按指引重装）：
-                      <ul className="mt-1 list-disc pl-5">
-                        {outcome.mismatchedPackages.slice(0, 5).map((m) => (
-                          <li key={m} className="break-all">{m}</li>
-                        ))}
-                        {outcome.mismatchedPackages.length > 5 && (
-                          <li>……等 {outcome.mismatchedPackages.length} 项</li>
-                        )}
-                      </ul>
-                    </li>
-                  )}
-                  {outcome.sessionsImported > 0 && <li>已携带 {outcome.sessionsImported} 个会话。</li>}
-                  {outcome.notes.map((n) => (
-                    <li key={n}>{n}</li>
-                  ))}
-                  <li className="text-ink-faint">原实例未被修改；插件加载与实际任务在启动后仍未验证。</li>
-                </ul>
-                {/* Issue #8: the upgrade report — evidence, indicators and
-                    unverified gaps on one page, regenerated on demand. */}
-                {(report || reportError) && (
-                  <div className="mt-3 space-y-2 rounded-lg bg-surface p-3 ring-1 ring-inset ring-line">
-                    {reportError && <Notice tone="warn">报告生成失败：{reportError}</Notice>}
-                    {report && (
-                      <>
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            tone={
-                              report.overall === 'pass'
-                                ? 'ok'
-                                : report.overall === 'fail'
-                                  ? 'danger'
-                                  : 'warn'
-                            }
-                          >
-                            {OVERALL_LABEL[report.overall] ?? report.overall}
-                          </Badge>
-                          <span className="text-xs text-ink-faint">
-                            对目标 dsh-{report.targetVersion} · {report.generatedAt}
-                          </span>
-                        </div>
-                        <ul className="space-y-1 text-sm text-ink-muted">
-                          <li>
-                            WebUI：{report.webuiDetail}（{report.exitNote}）
-                          </li>
-                          {report.errorLines.length > 0 && (
-                            <li className="text-warn">
-                              启动日志中 {report.errorLines.length}{' '}
-                              行疑似错误（启发式摘录，需人工判读，token 已脱敏）：
-                              <ul className="mt-1 list-disc pl-5">
-                                {report.errorLines.slice(0, 4).map((line, i) => (
-                                  <li key={i} className="break-all font-mono text-xs">{line}</li>
-                                ))}
-                                {report.errorLines.length > 4 && (
-                                  <li>……等 {report.errorLines.length} 行</li>
-                                )}
-                              </ul>
-                            </li>
-                          )}
-                          {report.linkFailures.length > 0 && (
-                            <li className="text-warn">
-                              提交时 {report.linkFailures.length} 个内部链接未能重定向（副本标记待补依赖）。
-                            </li>
-                          )}
-                          {report.mismatchedPackages.length > 0 && (
-                            <li className="text-warn">
-                              提交时 {report.mismatchedPackages.length}{' '}
-                              个包与目标版本不一致（处理记录见上方创建结果）。
-                            </li>
-                          )}
-                          {report.sessions && (
-                            <li>
-                              会话：{report.sessions.count} 个
-                              {report.sessions.unreadable.length > 0 &&
-                                `，另有 ${report.sessions.unreadable.length} 个不可读（未计入）`}
-                              。
-                            </li>
-                          )}
-                          {report.plugins.some((p) => p.engineRange) && (
-                            <li className="break-all">
-                              插件自述兼容性（engines.dsh）：
-                              {report.plugins
-                                .filter((p) => p.engineRange)
-                                .map((p) => ` ${p.registryId}=${p.verdict}`)
-                                .join('，')}
-                              。
-                            </li>
-                          )}
-                          <li className="text-ink-faint">{report.sourceNote}</li>
-                          {report.reportPath && (
-                            <li className="break-all text-ink-faint">报告已保存：{report.reportPath}</li>
-                          )}
-                        </ul>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+              <TrialResultView
+                outcome={outcome}
+                preview={preview}
+                summary={changeSummary}
+                report={report}
+                reportError={reportError}
+              />
             )}
           </div>
 
-          <div className="flex items-center gap-2 border-t border-line px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
             {step === 'configure' && (
               <>
-                <span className="text-xs text-ink-faint">复制过程中源实例保持锁定</span>
+                <span className="text-xs text-ink-faint">复制过程中源实例保持锁定，失败或取消均不修改源实例</span>
                 <div className="ml-auto flex gap-2">
                   <Button variant="ghost" onClick={close}>取消</Button>
                   <Button
@@ -732,33 +698,54 @@ export function TrialDialog() {
               </>
             )}
             {step === 'result' && outcome && (
-              <div className="ml-auto flex gap-2">
-                <Button variant="ghost" onClick={close}>关闭</Button>
+              <>
                 <Button variant="ghost" onClick={() => void deleteCopy()}>
                   删除副本
                 </Button>
-                <Button variant="secondary" disabled={reportBusy} onClick={() => void generateReport()}>
-                  {reportBusy ? '生成中…' : '生成升级报告'}
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    useEnvCompareStore.getState().open(sourceId, outcome.record.id)
-                    close()
-                  }}
-                >
-                  比较环境
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    useUIStore.getState().push({ name: 'instance', id: outcome.record.id })
-                    close()
-                  }}
-                >
-                  打开副本
-                </Button>
-              </div>
+                <div className="ml-auto flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      useEnvCompareStore.getState().open(sourceId, outcome.record.id)
+                      close()
+                    }}
+                  >
+                    比较环境
+                  </Button>
+                  <Button variant="secondary" disabled={reportBusy} onClick={() => void generateReport()}>
+                    {reportBusy ? '生成中…' : report ? '刷新报告' : '生成升级报告'}
+                  </Button>
+                  {copyStatus === 'running' ? (
+                    <Button variant="secondary" onClick={() => void openWebUi(outcome.record.id)}>
+                      <ExternalLink size={13} />
+                      打开 WebUI
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      loading={copyStatus === 'starting'}
+                      disabled={copyStatus === 'starting' || copyStatus === 'stopping'}
+                      onClick={() => void onLaunchCopy()}
+                    >
+                      {copyStatus === 'starting' ? '启动中…' : (
+                        <>
+                          <Play size={12} className="fill-current" />
+                          启动副本
+                        </>
+                      )}
+                    </Button>
+                  )}
+                  <Button
+                    variant={copyStatus === 'running' ? 'primary' : 'secondary'}
+                    onClick={() => {
+                      useUIStore.getState().push({ name: 'instance', id: outcome.record.id })
+                      close()
+                    }}
+                  >
+                    打开副本
+                  </Button>
+                </div>
+              </>
             )}
           </div>
         </motion.div>

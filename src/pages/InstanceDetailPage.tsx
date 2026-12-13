@@ -4,6 +4,7 @@ import {
   Camera,
   Copy,
   ExternalLink,
+  FlaskConical,
   FolderOpen,
   MessageSquare,
   MoreHorizontal,
@@ -61,6 +62,7 @@ import { InstanceRecovery } from '@/features/recovery/InstanceRecovery'
 import { RecoveryPendingNotices } from '@/features/recovery/RecoveryPendingNotices'
 import { catalogPluginForInstall } from '@/lib/pluginIdentity'
 import { confirmRestoreSnapshot } from '@/features/recovery/restoreSnapshot'
+import { useTrialWizardStore } from '@/features/trial/trialStore'
 
 /* ------------------------------------------------------------------ *
  * context panel — sibling instances, so switching stays one click away
@@ -464,12 +466,26 @@ export function InstanceDetailPage({ id }: { id: string }) {
                   </Button>
                 </>
               ) : (
-                <Tooltip content={running || busy ? '停止实例后才能修改绑定' : '修改版本、Runtime 与端口'}>
-                  <Button size="xs" variant="ghost" onClick={beginEdit} disabled={running || busy}>
-                    <Pencil size={11} />
-                    编辑
-                  </Button>
-                </Tooltip>
+                <div className="flex items-center gap-1">
+                  {instance.managementMode !== 'external' && (
+                    <Tooltip content="复制到隔离副本试用新版本，原实例不受影响">
+                      <Button
+                        size="xs"
+                        variant="quiet"
+                        onClick={() => useTrialWizardStore.getState().open(instance.id)}
+                      >
+                        <FlaskConical size={11} />
+                        试升级
+                      </Button>
+                    </Tooltip>
+                  )}
+                  <Tooltip content={running || busy ? '停止实例后才能修改绑定' : '修改版本、Runtime 与端口'}>
+                    <Button size="xs" variant="ghost" onClick={beginEdit} disabled={running || busy}>
+                      <Pencil size={11} />
+                      编辑
+                    </Button>
+                  </Tooltip>
+                </div>
               )
             }
           >
@@ -485,7 +501,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                 >
                   <Field
                     label="DSH 版本"
-                    hint="实例将永久固定这个版本，直到你再次修改"
+                    hint="直接切换前建议先用「试升级」在隔离副本验证，原实例不受影响"
                   >
                     <Select
                       value={edit.versionId}
