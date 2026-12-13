@@ -429,10 +429,20 @@ mod win {
                 return out;
             }
             out.state = ProcessState::Alive;
-            let mut buf = [0u16; 32768];
-            let mut size = buf.len() as u32;
-            if QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size) != 0 {
-                out.exe_path = Some(String::from_utf16_lossy(&buf[..size as usize]));
+            // Most executable paths fit easily in 1024 UTF-16 code units; only
+            // heap-allocate the 32K long-path buffer on ERROR_INSUFFICIENT_BUFFER.
+            const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+            let mut stack_buf = [0u16; 1024];
+            let mut size = stack_buf.len() as u32;
+            if QueryFullProcessImageNameW(handle, 0, stack_buf.as_mut_ptr(), &mut size) != 0 {
+                out.exe_path = Some(String::from_utf16_lossy(&stack_buf[..size as usize]));
+            } else if GetLastError() == ERROR_INSUFFICIENT_BUFFER {
+                let mut heap_buf = vec![0u16; 32768];
+                let mut heap_size = heap_buf.len() as u32;
+                if QueryFullProcessImageNameW(handle, 0, heap_buf.as_mut_ptr(), &mut heap_size) != 0
+                {
+                    out.exe_path = Some(String::from_utf16_lossy(&heap_buf[..heap_size as usize]));
+                }
             }
             let mut creation = FileTime::default();
             let mut exit = FileTime::default();

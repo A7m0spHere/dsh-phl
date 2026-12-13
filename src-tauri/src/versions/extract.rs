@@ -1,6 +1,7 @@
 //! Archive handling: tar.gz extraction with traversal-safe path resolution
 //! and compressed-byte progress.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 use flate2::read::GzDecoder;
 
 const EXTRACT_PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+const EXTRACT_READ_BUFFER: usize = 128 * 1024;
 
 struct CountingReader<R> {
     inner: R,
@@ -57,97 +59,109 @@ pub(crate) async fn extract<F: Fn(f64) + Send + Sync>(
         .map(|m| m.len())
         .unwrap_or(0);
 
-    // The tar jobs are blocking; run them on a worker thread and report
-    // progress through a channel the async loop can forward.
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<f64, String>>(16);
+    // Run blocking tar/gzip work on Tokio's blocking pool so the caller can
+    // await worker completion before cleaning up `dest` on cancel/error —
+    // returning early on Windows races the still-open file handle against
+    // `remove_dir_all` and leaves a stranded staging tree.
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<f64>(16);
     let path = archive_path.to_path_buf();
     let dest_clone = dest.to_path_buf();
     let flag_worker = Arc::clone(flag);
-    std::thread::spawn(move || {
+    let worker = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let consumed = Arc::new(AtomicU64::new(0));
-        let result = (|| -> Result<(), String> {
-            let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-            let counted = CountingReader {
-                inner: file,
-                read: Arc::clone(&consumed),
-            };
-            let mut archive = tar::Archive::new(GzDecoder::new(counted));
-            let entries = archive.entries().map_err(|e| e.to_string())?;
-            let mut last_emit: Option<Instant> = None;
-            for entry in entries {
-                // The cancel flag has to be read *here*, not only by the
-                // async receiver: without it the thread kept unpacking after
-                // the caller had already started deleting the directory.
-                if flag_worker.load(Ordering::SeqCst) {
-                    return Err("cancelled".into());
-                }
-                let mut entry = entry.map_err(|e| e.to_string())?;
-                let relative = strip_first(&entry.path().map_err(|e| e.to_string())?)
-                    .ok_or("压缩包内没有预期的 package/ 前缀")?;
-                if relative.as_os_str().is_empty() {
-                    continue; // the prefix directory entry itself
-                }
-                let target = safe_join(&dest_clone, &relative)?;
-                if entry.header().entry_type().is_dir() {
+        let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let counted = CountingReader {
+            inner: file,
+            read: Arc::clone(&consumed),
+        };
+        let buffered = std::io::BufReader::with_capacity(EXTRACT_READ_BUFFER, counted);
+        let mut archive = tar::Archive::new(GzDecoder::new(buffered));
+        let entries = archive.entries().map_err(|e| e.to_string())?;
+        let mut created_dirs = HashSet::<PathBuf>::new();
+        let mut last_emit: Option<Instant> = None;
+        for entry in entries {
+            // The cancel flag has to be read *here*, not only by the async
+            // receiver, so an abort stops unpacking immediately.
+            if flag_worker.load(Ordering::SeqCst) {
+                return Err("cancelled".into());
+            }
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let relative = strip_first(&entry.path().map_err(|e| e.to_string())?)
+                .ok_or("压缩包内没有预期的 package/ 前缀")?;
+            if relative.as_os_str().is_empty() {
+                continue; // the prefix directory entry itself
+            }
+            let target = safe_join(&dest_clone, &relative)?;
+            if entry.header().entry_type().is_dir() {
+                if created_dirs.insert(target.clone()) {
                     std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-                } else {
-                    if let Some(parent) = target.parent() {
+                }
+            } else {
+                if let Some(parent) = target.parent() {
+                    if !created_dirs.contains(parent) {
                         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                    }
-                    let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
-                    std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-                    // Preserve only the archive's executable bits. Files are
-                    // created with the process umask's read/write permissions;
-                    // setuid, setgid and sticky bits are never restored.
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-
-                        let executable = entry.header().mode().unwrap_or_default() & 0o111;
-                        if executable != 0 {
-                            let mut permissions = std::fs::metadata(&target)
-                                .map_err(|e| e.to_string())?
-                                .permissions();
-                            permissions.set_mode(permissions.mode() | executable);
-                            std::fs::set_permissions(&target, permissions)
-                                .map_err(|e| format!("解压权限写入失败: {e}"))?;
-                        }
+                        created_dirs.insert(parent.to_path_buf());
                     }
                 }
-                let now = Instant::now();
-                let should_emit = last_emit
-                    .map(|t| now.duration_since(t) >= EXTRACT_PROGRESS_INTERVAL)
-                    .unwrap_or(true);
-                if should_emit {
-                    last_emit = Some(now);
-                    let progress = if compressed > 0 {
-                        (consumed.load(Ordering::Relaxed) as f64 / compressed as f64).min(1.0)
-                    } else {
-                        0.0
-                    };
-                    // A closed channel means the caller gave up; stop rather
-                    // than keep writing into a directory it is cleaning up.
-                    if tx.blocking_send(Ok(progress)).is_err() {
-                        return Err("cancelled".into());
+                let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                // Preserve only the archive's executable bits. Files are
+                // created with the process umask's read/write permissions;
+                // setuid, setgid and sticky bits are never restored.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+
+                    let executable = entry.header().mode().unwrap_or_default() & 0o111;
+                    if executable != 0 {
+                        let mut permissions = std::fs::metadata(&target)
+                            .map_err(|e| e.to_string())?
+                            .permissions();
+                        permissions.set_mode(permissions.mode() | executable);
+                        std::fs::set_permissions(&target, permissions)
+                            .map_err(|e| format!("解压权限写入失败: {e}"))?;
                     }
-                } else if tx.is_closed() {
-                    return Err("cancelled".into());
                 }
             }
-            Ok(())
-        })();
-        let _ = tx.blocking_send(result.map(|()| 1.0));
+            let now = Instant::now();
+            let should_emit = last_emit
+                .map(|t| now.duration_since(t) >= EXTRACT_PROGRESS_INTERVAL)
+                .unwrap_or(true);
+            if should_emit {
+                last_emit = Some(now);
+                let progress = if compressed > 0 {
+                    (consumed.load(Ordering::Relaxed) as f64 / compressed as f64).min(1.0)
+                } else {
+                    0.0
+                };
+                if tx.blocking_send(progress).is_err() {
+                    return Err("cancelled".into());
+                }
+            } else if tx.is_closed() {
+                return Err("cancelled".into());
+            }
+        }
+        Ok(())
     });
 
-    while let Some(msg) = rx.recv().await {
-        match msg {
-            Ok(progress) => on_tick(progress),
-            Err(e) => return Err(e),
-        }
+    let mut aborted = false;
+    while let Some(progress) = rx.recv().await {
+        on_tick(progress);
         if flag.load(Ordering::SeqCst) {
-            return Err("cancelled".into());
+            aborted = true;
+            break;
         }
     }
+    // Drop the receiver before joining so a blocked `blocking_send` unblocks
+    // immediately and releases all open file handles before the caller cleans
+    // up `dest`.
+    drop(rx);
+    let result = worker.await.map_err(|e| format!("解压任务异常中止: {e}"))?;
+    if aborted || flag.load(Ordering::SeqCst) {
+        return Err("cancelled".into());
+    }
+    result?;
+    on_tick(1.0);
     Ok(())
 }
 

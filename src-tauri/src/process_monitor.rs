@@ -86,11 +86,20 @@ impl Sampler {
             .iter()
             .map(|entry| (entry.instance_id.clone(), entry.pid))
             .collect();
-        if self.topology != topology {
-            // Keep the native cache bounded to current registrations. Reset CPU
-            // baselines when membership changes, including stop/restart cycles.
-            self.system = System::new();
-            self.previous.clear();
+        let topology_changed = self.topology != topology;
+        if topology_changed {
+            // Keep CPU baselines for unchanged running instances when another
+            // instance starts or stops; only drop removed/changed entries, and
+            // reset the native cache completely once nothing is tracked.
+            let active: HashMap<&str, u32> = tracked
+                .iter()
+                .map(|entry| (entry.instance_id.as_str(), entry.pid))
+                .collect();
+            self.previous
+                .retain(|id, (pid, _, _)| active.get(id.as_str()) == Some(pid));
+            if tracked.is_empty() {
+                self.system = System::new();
+            }
             self.last_refresh = None;
             self.topology = topology;
         }
@@ -100,10 +109,64 @@ impl Sampler {
         {
             return self.samples.clone();
         }
-        let pids: Vec<_> = tracked
-            .iter()
-            .map(|entry| Pid::from_u32(entry.pid))
-            .collect();
+        let sampled_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+
+        // First identity check BEFORE the native resource refresh: exited or
+        // unverified PIDs never reach sysinfo, and the post-refresh check below
+        // truly brackets the refresh against mid-sample PID reuse.
+        enum PreCheck {
+            Ready(crate::launch::Probe),
+            Rejected(ProcessSample),
+        }
+        let mut pre_checks = Vec::with_capacity(tracked.len());
+        let mut pids = Vec::with_capacity(tracked.len());
+        for entry in &tracked {
+            let mut sample = ProcessSample {
+                instance_id: entry.instance_id.clone(),
+                pid: entry.pid,
+                port: entry.port,
+                status: "unknown".into(),
+                started_at_ms: None,
+                sampled_at_ms,
+                cpu_percent: None,
+                memory_bytes: None,
+                reason: None,
+            };
+            let observed = probe_process(entry.pid);
+            if observed.state == crate::launch::ProcessState::Exited {
+                sample.status = "exited".into();
+                sample.reason = Some("进程已退出，等待实例状态同步".into());
+                self.previous.remove(&entry.instance_id);
+                pre_checks.push(PreCheck::Rejected(sample));
+                continue;
+            }
+            let Some(record) = &entry.record else {
+                sample.reason = Some("缺少进程身份登记".into());
+                pre_checks.push(PreCheck::Rejected(sample));
+                continue;
+            };
+            #[cfg(any(windows, target_os = "macos"))]
+            if record.process_start_token.is_none()
+                || record.process_start_token != observed.process_start_token
+            {
+                sample.reason = Some("进程创建标识缺失或不匹配，请查看日志并核对实例状态".into());
+                self.previous.remove(&entry.instance_id);
+                pre_checks.push(PreCheck::Rejected(sample));
+                continue;
+            }
+            if let Adoption::Forget { reason, .. } = decide(record, &observed) {
+                sample.reason = Some(reason);
+                self.previous.remove(&entry.instance_id);
+                pre_checks.push(PreCheck::Rejected(sample));
+                continue;
+            }
+            pids.push(Pid::from_u32(entry.pid));
+            pre_checks.push(PreCheck::Ready(observed));
+        }
+
         if !pids.is_empty() {
             self.system.refresh_processes_specifics(
                 ProcessesToUpdate::Some(&pids),
@@ -114,16 +177,17 @@ impl Sampler {
                     .without_tasks(),
             );
         }
-        let sampled_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
         let logical_cpus = std::thread::available_parallelism()
             .ok()
             .map(|count| count.get());
         self.samples = tracked
             .iter()
-            .map(|entry| {
+            .zip(pre_checks)
+            .map(|(entry, pre)| {
+                let observed = match pre {
+                    PreCheck::Ready(probe) => probe,
+                    PreCheck::Rejected(sample) => return sample,
+                };
                 let mut sample = ProcessSample {
                     instance_id: entry.instance_id.clone(),
                     pid: entry.pid,
@@ -135,36 +199,12 @@ impl Sampler {
                     memory_bytes: None,
                     reason: None,
                 };
-                let observed = probe_process(entry.pid);
-                if observed.state == crate::launch::ProcessState::Exited {
-                    sample.status = "exited".into();
-                    sample.reason = Some("进程已退出，等待实例状态同步".into());
-                    self.previous.remove(&entry.instance_id);
-                    return sample;
-                }
-                let Some(record) = &entry.record else {
-                    sample.reason = Some("缺少进程身份登记".into());
-                    return sample;
-                };
-                #[cfg(any(windows, target_os = "macos"))]
-                if record.process_start_token.is_none()
-                    || record.process_start_token != observed.process_start_token
-                {
-                    sample.reason =
-                        Some("进程创建标识缺失或不匹配，请查看日志并核对实例状态".into());
-                    self.previous.remove(&entry.instance_id);
-                    return sample;
-                }
-                if let Adoption::Forget { reason, .. } = decide(record, &observed) {
-                    sample.reason = Some(reason);
-                    self.previous.remove(&entry.instance_id);
-                    return sample;
-                }
+                let record = entry.record.as_ref().expect("verified in pre-check above");
                 let Some(process) = self.system.process(Pid::from_u32(entry.pid)) else {
                     sample.reason = Some("系统未返回进程资源数据".into());
                     return sample;
                 };
-                // Check again after the native refresh. A recycled PID may not
+                // Check again AFTER the native refresh. A recycled PID may not
                 // donate the resource usage of another process to this instance.
                 let after = probe_process(entry.pid);
                 if !matches!(decide(record, &after), Adoption::Adopt)
@@ -272,6 +312,35 @@ mod tests {
         let result = sampler.sample(vec![entry]);
         assert_eq!(result[0].status, "unknown");
         assert!(result[0].cpu_percent.is_none());
+    }
+
+    #[test]
+    fn process_monitor_preserves_cpu_baseline_for_unchanged_instance_on_topology_change() {
+        let mut sampler = Sampler::default();
+        let first = sampler.sample(vec![this_process()]);
+        assert!(first[0].cpu_percent.is_none());
+        std::thread::sleep(
+            sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + std::time::Duration::from_millis(100),
+        );
+        // Add a second (missing) instance to change topology; the existing
+        // running instance must keep its warmed CPU baseline instead of
+        // resetting back to `None`.
+        let ghost = TrackedProcess {
+            instance_id: "ghost".into(),
+            pid: u32::MAX - 1,
+            port: 3081,
+            record: None,
+        };
+        let next = sampler.sample(vec![this_process(), ghost]);
+        let probe_row = next
+            .iter()
+            .find(|row| row.instance_id == "probe")
+            .expect("probe row present");
+        assert_eq!(probe_row.status, "running");
+        assert!(
+            probe_row.cpu_percent.is_some(),
+            "existing running instance should keep CPU baseline across topology changes"
+        );
     }
 
     #[test]

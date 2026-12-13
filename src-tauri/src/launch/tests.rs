@@ -587,6 +587,24 @@ fn port_allocation_skips_phl_and_os_conflicts() {
 }
 
 #[test]
+fn concurrent_port_reservations_never_collide_and_release_on_drop() {
+    let processes = Processes::default();
+    let first = reserve_port(&processes, "inst-a", 25_000, true).unwrap();
+    let second = reserve_port(&processes, "inst-b", first.port(), true).unwrap();
+    assert_ne!(first.port(), second.port());
+
+    let fixed_err = reserve_port(&processes, "inst-c", first.port(), false)
+        .err()
+        .expect("reserved port must block fixed allocation");
+    assert!(fixed_err.contains("inst-a"), "{fixed_err}");
+
+    let released = first.port();
+    drop(first);
+    let reused = reserve_port(&processes, "inst-c", released, false).unwrap();
+    assert_eq!(reused.port(), released);
+}
+
+#[test]
 fn log_tail_keeps_the_last_lines() {
     let dir = temp_dir("tail");
     let path = dir.join("launch.log");

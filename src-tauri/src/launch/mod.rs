@@ -43,7 +43,8 @@ pub(crate) use registry::{
 
 pub(crate) use process::{
     allocate_port, build_command, confirm_exit, kill_tree, log_tail, node_binary, parse_web_url,
-    read_web_url_once, redact_web_token, resolve_node, runtime_bin_dir, terminate_tree, TERM_GRACE,
+    read_web_url_once, redact_web_token, reserve_port, resolve_node, runtime_bin_dir,
+    terminate_tree, TERM_GRACE,
 };
 // Only defined (and only referenced, at `creation_flags` call sites) on
 // Windows; an unconditional re-export breaks `cargo check` on macOS.
@@ -150,11 +151,16 @@ impl Processes {
     }
 }
 
-/// instance id → live process. Memory is the working set; `registry` mirrors
-/// it to disk so a PHL restart can re-adopt the children it launched (see
-/// `registry` and `adopt_processes`).
+/// instance id → live process, paired with in-flight port reservations so
+/// concurrent auto-port launches never claim the same port before spawn.
+/// Memory is the working set; `registry` mirrors live entries to disk so a PHL
+/// restart can re-adopt the children it launched (see `registry` and
+/// `adopt_processes`).
 #[derive(Default)]
-pub struct Processes(pub Mutex<HashMap<String, ProcessEntry>>);
+pub struct Processes(
+    pub Mutex<HashMap<String, ProcessEntry>>,
+    pub(crate) Mutex<HashMap<String, u16>>,
+);
 
 /// Per-attempt cancel flags, the same shape as `versions::Transfers`: ids are
 /// unique per attempt, so a cancel racing the spawn is still observed and a
@@ -240,6 +246,7 @@ pub async fn launch_instance(
     let result = run_launch(
         &processes,
         &registry,
+        &locks,
         &cancel,
         &retain_child,
         &phl.root(),
@@ -674,6 +681,7 @@ type RetainChild<'a> = dyn Fn(&str, u32, tokio::process::Child, Option<String>) 
 pub(crate) async fn run_launch(
     processes: &Processes,
     registry: &Registry,
+    locks: &crate::resources::ResourceLocks,
     cancel: &AtomicBool,
     // Hands a *retained* child (kept registration after cancel/timeout, or
     // the successfully launched process) to whoever watches its exit. The GUI
@@ -725,40 +733,18 @@ pub(crate) async fn run_launch(
     }
 
     // A version extracted before dependency installs existed (or whose
-    // node_modules went missing) can never boot: ESM resolution from
-    // `versions/<name>/lib/bin.js` only looks up the version's own tree.
-    // Repair it on the spot so existing installs self-heal on first launch.
-    let version_dir = root.join("versions").join(&version_name);
-    if crate::versions::version_deps_missing(&version_dir) {
-        // The installer's ramp restarts per npm attempt, so the *global*
-        // timeline is additionally floored at the highest value already sent:
-        // within its window the launch bar only ever moves forward.
-        let emitted = std::sync::Mutex::new(map_launch_phase_progress("install-deps", 0.0));
-        let _ = on_progress.send(LaunchEvent {
-            stage: "install-deps".into(),
-            progress: *emitted.lock().unwrap(),
-            detail: Some(version_name.clone()),
-        });
-        let node = resolve_node(root, &runtime_name)?;
-        let floor = &emitted;
-        let version_for_detail = version_name.clone();
-        crate::versions::install_version_deps(&node, &version_dir, registry_base, cancel, |p| {
-            let mapped = map_launch_phase_progress("install-deps", p);
-            let mut last = floor.lock().unwrap();
-            if mapped > *last {
-                *last = mapped;
-            } else {
-                return;
-            }
-            let _ = on_progress.send(LaunchEvent {
-                stage: "install-deps".into(),
-                progress: mapped,
-                detail: Some(version_for_detail.clone()),
-            });
-        })
-        .await
-        .map_err(|e| format!("安装 DSH {version_name} 的依赖失败: {e}"))?;
-    }
+    // node_modules went missing) can never boot; repair it under the version
+    // lock with shared cache before preparing the home.
+    home::ensure_version_deps(
+        locks,
+        root,
+        &version_name,
+        &runtime_name,
+        registry_base,
+        cancel,
+        on_progress,
+    )
+    .await?;
 
     let (mut safe_home, dsh_home, workspace, launch_binding) = if safe_mode {
         let (directory, home, workspace) = safe::prepare().await?;
@@ -789,7 +775,8 @@ pub(crate) async fn run_launch(
         detail: Some(format!("{plugin_count} 个插件")),
     });
 
-    let port = allocate_port(processes, &instance_id, port, auto_port)?;
+    let port_guard = reserve_port(processes, &instance_id, port, auto_port)?;
+    let port = port_guard.port();
     let _ = on_progress.send(LaunchEvent {
         stage: "allocate-port".into(),
         progress: 0.3,
@@ -887,6 +874,7 @@ pub(crate) async fn run_launch(
         .exe_path
         .unwrap_or_else(|| program.to_string_lossy().into_owned());
     processes.set(&instance_id, ProcessEntry { pid, port });
+    drop(port_guard);
     // The durable half of the pairing: recorded right at spawn so a PHL that
     // crashes a second later still knows what to adopt (or forget) at boot.
     registry.remember(PersistedProcess {

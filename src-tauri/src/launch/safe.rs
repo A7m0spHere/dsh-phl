@@ -131,6 +131,7 @@ http.createServer((_, res) => res.end('ok')).listen(port, '127.0.0.1', () => {
                 crate::launch::run_launch(
                     &session.processes,
                     &session.registry,
+                    &session.locks,
                     &cancel,
                     &detach_child,
                     &root,

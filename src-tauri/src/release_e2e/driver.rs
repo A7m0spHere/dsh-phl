@@ -160,6 +160,7 @@ pub(crate) async fn launch(
     let result = crate::launch::run_launch(
         &session.processes,
         &session.registry,
+        &session.locks,
         &cancel,
         &|_id: &str, _pid, _child, _safe_home| {},
         &session.root(),

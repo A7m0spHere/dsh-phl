@@ -362,9 +362,50 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// the auto-scan advanced to 1, and that is exactly what happened (2026-09-11).
 pub(crate) const MIN_WEB_PORT: u16 = 1024;
 
-/// Picks the port to listen on. PHL's own running instances are named in the
-/// error; anything else on the machine is caught by the bind test. Pure and
-/// synchronous — the async caller turns `Err` into a launch failure.
+/// RAII reservation of an allocated port while a launch is between port
+/// selection and `processes.set`. Prevents two concurrent auto-port launches
+/// from picking the same port before either child binds its socket.
+pub(crate) struct PortReservation<'a> {
+    processes: &'a Processes,
+    instance_id: String,
+    port: u16,
+}
+
+impl PortReservation<'_> {
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for PortReservation<'_> {
+    fn drop(&mut self) {
+        let mut reserved = self.processes.1.lock().expect("reserved ports lock");
+        if reserved.get(&self.instance_id) == Some(&self.port) {
+            reserved.remove(&self.instance_id);
+        }
+    }
+}
+
+/// Atomically picks a free port and reserves it for `instance_id` until
+/// `processes.set` takes ownership or the guard drops on failure.
+pub(crate) fn reserve_port<'a>(
+    processes: &'a Processes,
+    instance_id: &str,
+    wanted: u16,
+    auto: bool,
+) -> Result<PortReservation<'a>, String> {
+    let map = processes.0.lock().expect("processes lock");
+    let mut reserved = processes.1.lock().expect("reserved ports lock");
+    let port = pick_available_port(&map, &reserved, instance_id, wanted, auto)?;
+    reserved.insert(instance_id.to_string(), port);
+    Ok(PortReservation {
+        processes,
+        instance_id: instance_id.to_string(),
+        port,
+    })
+}
+
+/// Picks a free port without reserving it (used by preview flows and tests).
 pub(crate) fn allocate_port(
     processes: &Processes,
     instance_id: &str,
@@ -372,10 +413,30 @@ pub(crate) fn allocate_port(
     auto: bool,
 ) -> Result<u16, String> {
     let map = processes.0.lock().expect("processes lock");
+    let reserved = processes.1.lock().expect("reserved ports lock");
+    pick_available_port(&map, &reserved, instance_id, wanted, auto)
+}
+
+fn pick_available_port(
+    map: &std::collections::HashMap<String, super::ProcessEntry>,
+    reserved: &std::collections::HashMap<String, u16>,
+    instance_id: &str,
+    wanted: u16,
+    auto: bool,
+) -> Result<u16, String> {
+    let owner_of = |port: u16| -> Option<&str> {
+        map.iter()
+            .find(|(id, e)| e.port == port && id.as_str() != instance_id)
+            .map(|(id, _)| id.as_str())
+            .or_else(|| {
+                reserved
+                    .iter()
+                    .find(|(id, p)| **p == port && id.as_str() != instance_id)
+                    .map(|(id, _)| id.as_str())
+            })
+    };
     if !auto {
         if wanted < MIN_WEB_PORT {
-            // The same blocklist as the auto branch, but without a scan to
-            // rescue the choice: say why the configured port can never open.
             return Err(crate::errors::coded(
                 crate::errors::ErrCode::PortConflict,
                 format!(
@@ -384,40 +445,22 @@ pub(crate) fn allocate_port(
                 ),
             ));
         }
-        if let Some((other, _)) = map
-            .iter()
-            .find(|(id, e)| e.port == wanted && id.as_str() != instance_id)
-        {
+        if let Some(other) = owner_of(wanted) {
             return Err(crate::errors::coded(
                 crate::errors::ErrCode::PortConflict,
                 format!("端口 {wanted} 已被实例 {other} 占用"),
             ));
         }
-        // The bind test is not optional here either. Checking only PHL's own
-        // map meant a port held by an unrelated program passed: DSH then failed
-        // to bind, but the readiness probe connected to *that* program and the
-        // launch was reported as ready, with 打开 WebUI pointing at a stranger.
         if !port_free(wanted) {
             return Err(format!("端口 {wanted} 已被本机其他程序占用"));
         }
         return Ok(wanted);
     }
-    // A stored port below the floor (the old adoption's `port: 0`, or a port
-    // allocated before this guard existed) must not seed the scan: advancing
-    // 0 → 1 used to "succeed" on Windows and strand the WebUI behind
-    // `ERR_UNSAFE_PORT`. The scan always resumes inside the openable range.
     let mut port = wanted.max(MIN_WEB_PORT);
     for _ in 0..100 {
-        let phl_taken = map
-            .iter()
-            .any(|(id, e)| e.port == port && id != instance_id);
-        if !phl_taken && port_free(port) {
+        if owner_of(port).is_none() && port_free(port) {
             return Ok(port);
         }
-        // `wrapping_add` walked 65535 → 0, and binding port 0 always succeeds
-        // (it means "give me any ephemeral port"), so `port_free(0)` was true
-        // and DSH got `--port 0` — after which the readiness probe could never
-        // connect and the launch hung for the whole timeout.
         match port.checked_add(1) {
             Some(next) => port = next,
             None => break,
@@ -429,7 +472,22 @@ pub(crate) fn allocate_port(
 pub(crate) fn port_free(port: u16) -> bool {
     // Port 0 is never a real target: `bind` treats it as "assign an ephemeral
     // port" and would always report it free.
-    port != 0 && TcpListener::bind(("127.0.0.1", port)).is_ok()
+    if port == 0 || TcpListener::bind(("127.0.0.1", port)).is_err() {
+        return false;
+    }
+    match TcpListener::bind(("::1", port)) {
+        Ok(_) => true,
+        // Hosts without IPv6 loopback enabled must not reject valid IPv4 ports.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::Unsupported
+            ) =>
+        {
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// Per-instance retention for `launch-*.log` (O-12). A long-running instance

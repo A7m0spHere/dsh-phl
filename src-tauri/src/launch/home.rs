@@ -1,10 +1,75 @@
 //! Prepare a managed/external home under the launcher's instance lock.
 //! Restore recovery must precede directory creation or plugin/API writes.
-use super::import_launch_gate;
+use super::{import_launch_gate, map_launch_phase_progress, resolve_node, LaunchEvent};
 use crate::api_config::ApiBinding;
+use crate::resources::{Resource, ResourceLocks};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use tauri::ipc::Channel;
+
+/// Self-heal a DSH version whose `node_modules` is missing before launch.
+/// Serializes against concurrent launches or version installs via
+/// `Resource::Version` and reuses `<root>/cache` for pnpm/npm caches.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn ensure_version_deps(
+    locks: &ResourceLocks,
+    root: &Path,
+    version_name: &str,
+    runtime_name: &str,
+    registry_base: &str,
+    cancel: &AtomicBool,
+    on_progress: &Channel<LaunchEvent>,
+) -> Result<(), String> {
+    let version_dir = root.join("versions").join(version_name);
+    if !crate::versions::version_deps_missing(&version_dir) {
+        return Ok(());
+    }
+    let _version_lock = locks
+        .acquire(&[Resource::Version(version_name.to_string())])
+        .map_err(|e| crate::errors::coded(crate::errors::ErrCode::Busy, e.to_string()))?;
+    // Re-check under the version lock: another launch may have just completed.
+    if !crate::versions::version_deps_missing(&version_dir) {
+        return Ok(());
+    }
+    let emitted = std::sync::Mutex::new(map_launch_phase_progress("install-deps", 0.0));
+    let _ = on_progress.send(LaunchEvent {
+        stage: "install-deps".into(),
+        progress: *emitted.lock().unwrap(),
+        detail: Some(version_name.to_string()),
+    });
+    let node = resolve_node(root, runtime_name)?;
+    let cache_dir = root.join("cache");
+    let floor = &emitted;
+    let version_for_detail = version_name.to_string();
+    crate::versions::install_version_deps_with_status(
+        &node,
+        &version_dir,
+        registry_base,
+        Some(&cache_dir),
+        cancel,
+        |p, detail| {
+            let mapped = map_launch_phase_progress("install-deps", p);
+            let mut last = floor.lock().unwrap();
+            let progressed = mapped > *last;
+            if progressed {
+                *last = mapped;
+            }
+            if !progressed && detail.is_none() {
+                return;
+            }
+            let _ = on_progress.send(LaunchEvent {
+                stage: "install-deps".into(),
+                progress: *last,
+                detail: Some(detail.unwrap_or(&version_for_detail).to_string()),
+            });
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("安装 DSH {version_name} 的依赖失败: {e}"))
+}
 
 pub(super) async fn recover_bindings_for_launch(
     instance_dir: &Path,
@@ -133,4 +198,41 @@ pub(super) fn apply_instance_env(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn self_heal_version_deps_respects_version_resource_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let version_dir = dir.path().join("versions").join("0.2.0-test");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::write(
+            version_dir.join("package.json"),
+            r#"{"name":"dsh","dependencies":{"commander":"^15.0.0"}}"#,
+        )
+        .unwrap();
+
+        let locks = ResourceLocks::default();
+        let _busy = locks
+            .acquire(&[Resource::Version("0.2.0-test".into())])
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let channel = Channel::new(|_| Ok(()));
+
+        let err = ensure_version_deps(
+            &locks,
+            dir.path(),
+            "0.2.0-test",
+            "node-system",
+            "https://registry.npmjs.org",
+            &cancel,
+            &channel,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("[busy]"), "{err}");
+    }
 }

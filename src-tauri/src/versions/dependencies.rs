@@ -259,37 +259,11 @@ pub(crate) fn parse_404_package(stderr_text: &str) -> Option<String> {
     }
     None
 }
-/// Run `npm install` for a version's own dependencies. Dev deps are stripped
-/// from the manifest first (see `strip_dev_dependencies`), scripts are never
-/// run (this is a package manager, not a build system), and the user's
-/// configured registry mirror is honoured. A dependency that still 404s is
-/// pruned from the scratch manifest and the solve is retried — refusing to
-/// start the whole instance over one phantom package is worse than starting
-/// it without an unused experimental plugin. Returns the skipped list.
-/// Progress is a slow indeterminate ramp per attempt.
-pub(crate) async fn install_version_deps(
-    node_program: &Path,
-    version_dir: &Path,
-    registry_base: &str,
-    flag: &AtomicBool,
-    on_progress: impl Fn(f64) + Send + Sync,
-) -> Result<Vec<String>, String> {
-    install_version_deps_with_status(
-        node_program,
-        version_dir,
-        registry_base,
-        None,
-        flag,
-        |p, _| {
-            on_progress(p);
-        },
-    )
-    .await
-}
-
-/// Same dependency installation pipeline as [`install_version_deps`], plus an
-/// optional shared cache root (for `pnpm-store` and `npm` cache) and live
-/// phase-detail messages for the UI.
+/// Run `pnpm` (when available locally) or `npm install` for a version's own
+/// dependencies. Dev deps are stripped from the manifest first (see
+/// `strip_dev_dependencies`), scripts are never run, the user's configured
+/// registry mirror is honoured with official-registry 404 fallback, and an
+/// optional shared cache root feeds `pnpm-store` / `npm` cache.
 pub(crate) async fn install_version_deps_with_status(
     node_program: &Path,
     version_dir: &Path,

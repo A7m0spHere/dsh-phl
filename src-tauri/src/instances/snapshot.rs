@@ -490,7 +490,7 @@ mod tests {
     }
 
     fn fake_processes() -> Processes {
-        Processes(std::sync::Mutex::new(std::collections::HashMap::new()))
+        Processes::default()
     }
 
     fn manifest(id: &str) -> InstanceManifest {
