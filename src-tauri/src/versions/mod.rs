@@ -28,11 +28,16 @@ const GITHUB_RELEASES: &str =
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) fn http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent("PHL/0.1 (dsh-phl)")
-        .connect_timeout(HTTP_TIMEOUT)
-        .build()
-        .expect("reqwest client")
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent("PHL/0.1 (dsh-phl)")
+                .connect_timeout(HTTP_TIMEOUT)
+                .build()
+                .expect("reqwest client")
+        })
+        .clone()
 }
 
 pub(crate) mod catalog;

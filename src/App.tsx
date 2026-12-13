@@ -56,37 +56,44 @@ export default function App() {
     // resolved against once the stores start reading the disk.
     const load = () => void syncPhlRootWithBackend()
       .then(() => initDesktopRoot())
-      .then(() => Promise.all([loadCatalog(), loadInstances(), loadApiConfig()]))
-      .then(() => useInstanceStore.getState().adoptPreviousSession())
-      .then(async () => {
-        // An interrupted root migration is the one state a restart must not
-        // silently ignore: half the data lives in a different directory
-        // until the user chooses 继续 or 撤销 (O-06). A *committed* journal
-        // whose pointer switch never landed is the other recovery shape —
-        // the data is complete at the new root, one click adopts it.
-        const journal = await migrationStatus()
-        if (!journal) {
-          setStartupReady(true)
-          return
-        }
-        const ui = useUIStore.getState()
-        ui.toast({
-          kind: 'warn',
-          title: journal.committed
-            ? '检测到待确认的数据目录迁移'
-            : '检测到未完成的数据目录迁移',
-          message: journal.committed
-            ? '数据已全部到达新目录。前往「设置 → 存储」确认目录并清理迁移记录。'
-            : '部分数据仍在新目录中。前往「设置 → 存储」可从中断处继续，或将已复制的数据原路退回。',
-          duration: 10_000,
-          action: {
-            label: '去处理',
-            run: () => {
-              useViewStore.getState().setSettingsSection('storage')
-              useUIStore.getState().navigate({ name: 'settings' })
-            },
-          },
-        })
+      .then(() => {
+        // Remote catalog requests (npm, GitHub, plugin registries) run in
+        // parallel with local boot so surviving DSH processes are adopted as
+        // soon as local instances finish loading instead of waiting on network.
+        const catalogTask = loadCatalog()
+        const localTask = Promise.all([loadInstances(), loadApiConfig()])
+          .then(() => useInstanceStore.getState().adoptPreviousSession())
+          .then(async () => {
+            // An interrupted root migration is the one state a restart must not
+            // silently ignore: half the data lives in a different directory
+            // until the user chooses 继续 or 撤销 (O-06). A *committed* journal
+            // whose pointer switch never landed is the other recovery shape —
+            // the data is complete at the new root, one click adopts it.
+            const journal = await migrationStatus()
+            if (!journal) {
+              setStartupReady(true)
+              return
+            }
+            const ui = useUIStore.getState()
+            ui.toast({
+              kind: 'warn',
+              title: journal.committed
+                ? '检测到待确认的数据目录迁移'
+                : '检测到未完成的数据目录迁移',
+              message: journal.committed
+                ? '数据已全部到达新目录。前往「设置 → 存储」确认目录并清理迁移记录。'
+                : '部分数据仍在新目录中。前往「设置 → 存储」可从中断处继续，或将已复制的数据原路退回。',
+              duration: 10_000,
+              action: {
+                label: '去处理',
+                run: () => {
+                  useViewStore.getState().setSettingsSection('storage')
+                  useUIStore.getState().navigate({ name: 'settings' })
+                },
+              },
+            })
+          })
+        return Promise.all([localTask, catalogTask])
       })
       .catch((err) => {
         console.error('[phl] startup load failed:', err)

@@ -489,6 +489,8 @@ function formatClock(ms: number) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+const EMPTY_USED_BY: string[] = []
+
 export function VersionsPage() {
   const versions = useCatalogStore((s) => s.versions)
   const loaded = useCatalogStore((s) => s.versionsLoaded)
@@ -504,30 +506,34 @@ export function VersionsPage() {
   const usedBy = useMemo(() => {
     const map = new Map<string, string[]>()
     for (const i of instances) {
-      map.set(i.versionId, [...(map.get(i.versionId) ?? []), i.name])
+      const list = map.get(i.versionId)
+      if (list) list.push(i.name)
+      else map.set(i.versionId, [i.name])
     }
     return map
   }, [instances])
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return versions
-      .filter((v) => {
-        if (filter === 'installed' && v.state.kind !== 'installed') return false
-        if (filter === 'available' && v.state.kind === 'installed') return false
-        if (filter === 'legacy' && !v.legacy) return false
-        return !q || v.name.toLowerCase().includes(q)
-      })
-      .sort((a, b) => new Date(b.releasedAt).getTime() - new Date(a.releasedAt).getTime())
+    const filtered = versions.filter((v) => {
+      if (filter === 'installed' && v.state.kind !== 'installed') return false
+      if (filter === 'available' && v.state.kind === 'installed') return false
+      if (filter === 'legacy' && !v.legacy) return false
+      return !q || v.name.toLowerCase().includes(q)
+    })
+    return filtered
+      .map((v) => ({ v, ts: v.releasedAt ? Date.parse(v.releasedAt) || 0 : 0 }))
+      .sort((a, b) => b.ts - a.ts)
+      .map((entry) => entry.v)
   }, [versions, filter, query])
 
-  const orphaned = useMemo(
-    () =>
-      instances.filter(
-        (i) => versions.find((v) => v.id === i.versionId)?.state.kind !== 'installed',
-      ),
-    [instances, versions],
-  )
+  const orphaned = useMemo(() => {
+    const installedIds = new Set<string>()
+    for (const v of versions) {
+      if (v.state.kind === 'installed') installedIds.add(v.id)
+    }
+    return instances.filter((i) => !installedIds.has(i.versionId))
+  }, [instances, versions])
 
   return (
     <PageShell
@@ -569,7 +575,7 @@ export function VersionsPage() {
       ) : (
         <motion.ul variants={listVariants} initial="hidden" animate="show" className="space-y-2">
           {visible.map((v) => (
-            <VersionRow key={v.id} version={v} usedBy={usedBy.get(v.id) ?? []} />
+            <VersionRow key={v.id} version={v} usedBy={usedBy.get(v.id) ?? EMPTY_USED_BY} />
           ))}
         </motion.ul>
       )}

@@ -15,17 +15,21 @@ use super::{
 #[tauri::command]
 pub async fn list_dsh_versions(registry_base: String) -> Result<Vec<DshVersionMeta>, String> {
     let client = http_client();
-    // `newest_npm` is the newest *installable* version; it drives the legacy
-    // line below, not the「最新」badge (see mark_upstream_latest).
-    let (npm, newest_npm) = npm_catalog(&client, &registry_base).await?;
     // CN registry choice implies the user also wants CN-friendly GitHub access.
     let prefer_mirror = registry_base.contains("npmmirror");
-    let github = github_releases(&client, prefer_mirror)
-        .await
-        .unwrap_or_else(|e| {
-            eprintln!("[phl] github releases unavailable, npm-only catalog: {e}");
-            HashMap::new()
-        });
+    // Fetch npm packument and GitHub releases in parallel: the two sources are
+    // independent, so waiting sequentially doubled catalog latency.
+    let (npm_res, github_res) = tokio::join!(
+        npm_catalog(&client, &registry_base),
+        github_releases(&client, prefer_mirror),
+    );
+    // `newest_npm` is the newest *installable* version; it drives the legacy
+    // line below, not the「最新」badge (see mark_upstream_latest).
+    let (npm, newest_npm) = npm_res?;
+    let github = github_res.unwrap_or_else(|e| {
+        eprintln!("[phl] github releases unavailable, npm-only catalog: {e}");
+        HashMap::new()
+    });
 
     let npm_names: std::collections::HashSet<String> =
         npm.iter().map(|(ver, _)| ver.clone()).collect();
@@ -441,59 +445,113 @@ fn clean_note_line(line: &str) -> String {
     cleaned.to_string()
 }
 
+/// Brief grace window when a fallback source answers before the preferred one:
+/// keeps preference order when both are healthy, without waiting out the full
+/// 8-second timeout of an unreachable source.
+const PREFERRED_GITHUB_GRACE: Duration = Duration::from_millis(350);
+
+fn github_release_candidates(prefer_mirror: bool) -> Vec<String> {
+    const MIRRORS: &[&str] = &["https://gh-proxy.com/"];
+    let mirrors = MIRRORS.iter().map(|m| format!("{m}{GITHUB_RELEASES}"));
+    if prefer_mirror {
+        mirrors
+            .chain(std::iter::once(GITHUB_RELEASES.to_string()))
+            .collect()
+    } else {
+        std::iter::once(GITHUB_RELEASES.to_string())
+            .chain(mirrors)
+            .collect()
+    }
+}
+
+async fn race_github_sources<F, Fut>(
+    candidates: Vec<String>,
+    preferred_grace: Duration,
+    fetch: F,
+) -> Result<HashMap<String, GhInfo>, String>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<HashMap<String, GhInfo>, String>> + Send + 'static,
+{
+    let total = candidates.len();
+    if total == 0 {
+        return Err("没有可用的 GitHub 源".into());
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, url) in candidates.into_iter().enumerate() {
+        let fut = fetch(url);
+        set.spawn(async move { (idx, fut.await) });
+    }
+
+    let mut settled = vec![false; total];
+    let mut best: Option<(usize, HashMap<String, GhInfo>)> = None;
+    let mut last_err = String::from("没有可用的 GitHub 源");
+    let mut grace_deadline: Option<tokio::time::Instant> = None;
+
+    loop {
+        let joined = match grace_deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, set.join_next()).await {
+                Ok(Some(res)) => res,
+                Ok(None) | Err(_) => break,
+            },
+            None => match set.join_next().await {
+                Some(res) => res,
+                None => break,
+            },
+        };
+
+        match joined {
+            Ok((idx, Ok(map))) => {
+                settled[idx] = true;
+                if best.as_ref().is_none_or(|(best_idx, _)| idx < *best_idx) {
+                    best = Some((idx, map));
+                }
+            }
+            Ok((idx, Err(e))) => {
+                settled[idx] = true;
+                eprintln!("[phl] github source failed: {e}");
+                last_err = e;
+            }
+            Err(e) => {
+                eprintln!("[phl] github source task crashed: {e}");
+            }
+        }
+
+        if let Some((best_idx, _)) = &best {
+            if settled[..*best_idx].iter().all(|&done| done) {
+                break;
+            }
+            grace_deadline.get_or_insert_with(|| tokio::time::Instant::now() + preferred_grace);
+        }
+    }
+
+    set.abort_all();
+    match best {
+        Some((_, map)) => Ok(map),
+        None => Err(last_err),
+    }
+}
+
 pub(crate) async fn github_releases(
     client: &reqwest::Client,
     prefer_mirror: bool,
 ) -> Result<HashMap<String, GhInfo>, String> {
-    // api.github.com is unreachable for many CN networks. Prefix proxies that
-    // mirror the full URL work for the API too. The endpoints are raced in
-    // parallel rather than tried in sequence: a sequential fallback pays the
-    // full 8-second timeout of every dead source *before* the good one starts,
-    // which is exactly what made each catalog sync feel slow. `prefer_mirror`
-    // still decides the winner when both return the same data at the same time.
-    const MIRRORS: &[&str] = &["https://gh-proxy.com/"];
-    let official = GITHUB_RELEASES.to_string();
-    let mut candidates: Vec<String> = MIRRORS.iter().map(|m| format!("{m}{official}")).collect();
-    if !prefer_mirror {
-        candidates.push(official);
-    }
-
-    let mut set = tokio::task::JoinSet::new();
-    for url in &candidates {
-        set.spawn(fetch_github_releases(client.clone(), url.clone()));
-    }
-
-    // Preferred-first order: the loop returns on the *first* success, so with
-    // the mirror at the front of `candidates` a CN user is served by the
-    // mirror as soon as it answers, and vice versa. JoinSet completion order
-    // is arrival order, not candidate order, so instead of racing blindly we
-    // keep every successful result and prefer the candidate we listed first.
-    let mut results: HashMap<String, HashMap<String, GhInfo>> = HashMap::new();
-    let mut last_err = String::from("没有可用的 GitHub 源");
-    while let Some(joined) = set.join_next().await {
-        match joined {
-            Ok(Ok((url, map))) => {
-                results.insert(url, map);
-            }
-            Ok(Err(e)) => {
-                eprintln!("[phl] github source failed: {e}");
-                last_err = e;
-            }
-            Err(e) => eprintln!("[phl] github source task crashed: {e}"),
-        }
-    }
-    for url in &candidates {
-        if let Some(map) = results.remove(url) {
-            return Ok(map);
-        }
-    }
-    Err(last_err)
+    // api.github.com is unreachable for many CN networks, while prefix mirrors
+    // can be slow or down outside CN. Keep both in preference order, race them
+    // in parallel, and return as soon as the preferred source succeeds (or
+    // after a short grace window when the fallback answers first).
+    let candidates = github_release_candidates(prefer_mirror);
+    race_github_sources(candidates, PREFERRED_GITHUB_GRACE, |url| {
+        fetch_github_releases(client.clone(), url)
+    })
+    .await
 }
 
 async fn fetch_github_releases(
     client: reqwest::Client,
     url: String,
-) -> Result<(String, HashMap<String, GhInfo>), String> {
+) -> Result<HashMap<String, GhInfo>, String> {
     let releases: Vec<GhRelease> = client
         .get(&url)
         // GitHub is frequently unreachable behind CN proxies; fail fast and
@@ -531,5 +589,133 @@ async fn fetch_github_releases(
             },
         );
     }
-    Ok((url, out))
+    Ok(out)
+}
+
+#[cfg(test)]
+mod github_race_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn sample_map(tag: &str) -> HashMap<String, GhInfo> {
+        let mut map = HashMap::new();
+        map.insert(
+            tag.to_string(),
+            GhInfo {
+                published_at: "2026-12-13T00:00:00Z".into(),
+                notes: vec![],
+            },
+        );
+        map
+    }
+
+    #[test]
+    fn candidate_order_respects_preference_and_keeps_fallback() {
+        let cn = github_release_candidates(true);
+        assert_eq!(cn.len(), 2);
+        assert!(cn[0].starts_with("https://gh-proxy.com/"));
+        assert_eq!(cn[1], GITHUB_RELEASES);
+
+        let global = github_release_candidates(false);
+        assert_eq!(global.len(), 2);
+        assert_eq!(global[0], GITHUB_RELEASES);
+        assert!(global[1].starts_with("https://gh-proxy.com/"));
+    }
+
+    #[tokio::test]
+    async fn preferred_success_returns_immediately_without_waiting_on_stalled_fallback() {
+        let started = Instant::now();
+        let res = race_github_sources(
+            vec!["preferred".into(), "stalled".into()],
+            Duration::from_millis(200),
+            |url| async move {
+                if url == "preferred" {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Ok(sample_map("preferred"))
+                } else {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    Ok(sample_map("stalled"))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(res.contains_key("preferred"));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "must not wait for stalled fallback, took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn fallback_wins_after_brief_grace_when_preferred_stalls() {
+        let started = Instant::now();
+        let res = race_github_sources(
+            vec!["stalled".into(), "fallback".into()],
+            Duration::from_millis(80),
+            |url| async move {
+                if url == "fallback" {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    Ok(sample_map("fallback"))
+                } else {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    Ok(sample_map("stalled"))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(res.contains_key("fallback"));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "must not wait 8s when fallback already answered, took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn preferred_still_wins_when_it_arrives_within_grace() {
+        let res = race_github_sources(
+            vec!["preferred".into(), "fallback".into()],
+            Duration::from_millis(300),
+            |url| async move {
+                if url == "fallback" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Ok(sample_map("fallback"))
+                } else {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Ok(sample_map("preferred"))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(res.contains_key("preferred"));
+    }
+
+    #[tokio::test]
+    async fn fallback_returns_immediately_after_preferred_fails() {
+        let started = Instant::now();
+        let res = race_github_sources(
+            vec!["failed".into(), "fallback".into()],
+            Duration::from_secs(5),
+            |url| async move {
+                if url == "failed" {
+                    Err("boom".into())
+                } else {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Ok(sample_map("fallback"))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(res.contains_key("fallback"));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "should not wait grace once preferred already failed, took {:?}",
+            started.elapsed()
+        );
+    }
 }

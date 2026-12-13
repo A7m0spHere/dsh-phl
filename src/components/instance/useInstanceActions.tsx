@@ -42,9 +42,8 @@ import type { Instance } from '@/types'
  * exactly like one started from the detail page.
  */
 export function useInstanceActions(instance: Instance | undefined) {
-  const store = useInstanceStore()
-  const ui = useUIStore()
   const id = instance?.id
+  const status = useInstanceStore((s) => (id ? (s.states[id]?.status ?? 'stopped') : 'stopped'))
   // Card and detail page share this menu. The route subscription is what
   // re-renders the card list when navigation happens, so the 查看详情 entry
   // can hide itself on the page that already *is* the detail.
@@ -64,6 +63,8 @@ export function useInstanceActions(instance: Instance | undefined) {
 
   const clone = useCallback(async () => {
     if (!instance) return
+    const store = useInstanceStore.getState()
+    const ui = useUIStore.getState()
     const name = await ui.prompt({
       title: '克隆实例',
       label: '新实例名称',
@@ -73,15 +74,17 @@ export function useInstanceActions(instance: Instance | undefined) {
       validate: (v) =>
         !v.trim()
           ? '名称不能为空'
-          : store.instances.some((i) => i.name === v.trim())
+          : useInstanceStore.getState().instances.some((i) => i.name === v.trim())
             ? '已存在同名实例'
             : null,
     })
     if (name) await store.cloneInstance(instance.id, name)
-  }, [instance, store, ui])
+  }, [instance])
 
   const rename = useCallback(async () => {
     if (!instance) return
+    const store = useInstanceStore.getState()
+    const ui = useUIStore.getState()
     const name = await ui.prompt({
       title: '重命名实例',
       label: '实例名称',
@@ -90,18 +93,20 @@ export function useInstanceActions(instance: Instance | undefined) {
       validate: (v) =>
         !v.trim()
           ? '名称不能为空'
-          : store.instances.some((i) => i.name === v.trim() && i.id !== instance.id)
+          : useInstanceStore.getState().instances.some((i) => i.name === v.trim() && i.id !== instance.id)
             ? '已存在同名实例'
             : null,
     })
     if (name) store.updateInstance(instance.id, { name })
-  }, [instance, store, ui])
+  }, [instance])
 
   const remove = useCallback(async () => {
     if (!instance) return
-    const status = store.stateOf(instance.id).status
+    const store = useInstanceStore.getState()
+    const ui = useUIStore.getState()
+    const currentStatus = store.stateOf(instance.id).status
     // starting/stopping 也不放行：删除会和正在中止的启动过程赛跑。
-    if (status !== 'stopped' && status !== 'error') {
+    if (currentStatus !== 'stopped' && currentStatus !== 'error') {
       ui.toast({
         kind: 'warn',
         title: '实例忙',
@@ -125,23 +130,26 @@ export function useInstanceActions(instance: Instance | undefined) {
         })
       : true
     if (ok) {
-      if (ui.route.name === 'instance' && ui.route.id === instance.id) ui.navigate({ name: 'instances' })
-      await store.deleteInstance(instance.id)
+      const latestUi = useUIStore.getState()
+      if (latestUi.route.name === 'instance' && latestUi.route.id === instance.id) {
+        latestUi.navigate({ name: 'instances' })
+      }
+      await useInstanceStore.getState().deleteInstance(instance.id)
     }
-  }, [instance, store, ui])
+  }, [instance])
 
   /** Snapshot creation and progress are owned by the instance store. */
   const snapshot = useCallback(async () => {
     if (!instance || !id) return
-    await store.createSnapshot(id)
-  }, [instance, id, store])
+    await useInstanceStore.getState().createSnapshot(id)
+  }, [instance, id])
 
   const copyPort = useCallback(() => {
     if (!instance) return
     const url = webUrl()
     void navigator.clipboard?.writeText(url)
-    ui.toast({ kind: 'info', title: '已复制访问地址', message: url, duration: 2600 })
-  }, [instance, ui])
+    useUIStore.getState().toast({ kind: 'info', title: '已复制访问地址', message: url, duration: 2600 })
+  }, [instance])
 
   const revealFolder = useCallback(() => {
     if (!instance) return
@@ -149,13 +157,13 @@ export function useInstanceActions(instance: Instance | undefined) {
     // 分隔符统一用 / 拼接（macOS/Linux 原生就是 /）；Windows 下 reveal_path
     // 会在拉起 explorer 前归一成 \ —— explorer 自己解析不了正斜杠路径。
     void revealPath([root, 'instances', instance.id].join('/')).catch((err) => {
-      ui.toast({
+      useUIStore.getState().toast({
         kind: 'error',
         title: '无法打开实例目录',
         message: parseThrownError(err).message,
       })
     })
-  }, [instance, ui])
+  }, [instance])
 
   const webUrl = (): string => {
     // The launch-captured URL carries DSH's per-boot auth token; the bare
@@ -181,6 +189,7 @@ export function useInstanceActions(instance: Instance | undefined) {
 
   const exportBundle = useCallback(async () => {
     if (!instance) return
+    const ui = useUIStore.getState()
     try {
       // The preview is the promise: exactly these fields stay out of the
       // file, so sharing it is a decision the user makes with full knowledge.
@@ -222,13 +231,14 @@ export function useInstanceActions(instance: Instance | undefined) {
         message: parseThrownError(err).message,
       })
     }
-  }, [instance, ui])
+  }, [instance])
 
   /** Issue #13: distill this instance into a reusable environment template —
    *  a reproduction list (versions, runtime, non-sensitive settings, the
    *  managed plugin list), explicitly NOT a backup. */
   const exportTemplate = useCallback(async () => {
     if (!instance) return
+    const ui = useUIStore.getState()
     try {
       const ok = await ui.confirm({
         title: `导出「${instance.name}」的实例模板`,
@@ -260,11 +270,10 @@ export function useInstanceActions(instance: Instance | undefined) {
         message: parseThrownError(err).message,
       })
     }
-  }, [instance, ui])
+  }, [instance])
 
   const menuItems = useMemo<MenuItem[]>(() => {
     if (!instance || !id) return []
-    const status = store.stateOf(id).status
     const running = status === 'running'
     // The backend gates these too (clone of an external home, snapshot
     // restore, plugin writes); the menu explains instead of letting the user
@@ -275,7 +284,7 @@ export function useInstanceActions(instance: Instance | undefined) {
         id: 'toggle',
         label: running ? '停止实例' : '启动实例',
         icon: running ? <Square size={13} /> : <Play size={13} />,
-        onSelect: () => store.toggle(id),
+        onSelect: () => useInstanceStore.getState().toggle(id),
       },
       ...(isDesktop ? [{
         id: 'safe-start',
@@ -305,7 +314,7 @@ export function useInstanceActions(instance: Instance | undefined) {
               id: 'detail',
               label: '查看详情',
               icon: <ArrowUpRight size={13} />,
-              onSelect: () => ui.push({ name: 'instance', id }),
+              onSelect: () => useUIStore.getState().push({ name: 'instance', id }),
             },
           ]),
       {
@@ -313,7 +322,7 @@ export function useInstanceActions(instance: Instance | undefined) {
         label: instance.favorite ? '取消置顶' : '置顶',
         icon: <Star size={13} />,
         separated: true,
-        onSelect: () => store.toggleFavorite(id),
+        onSelect: () => useInstanceStore.getState().toggleFavorite(id),
       },
       { id: 'rename', label: '重命名', icon: <Pencil size={13} />, onSelect: rename },
       {
@@ -347,7 +356,7 @@ export function useInstanceActions(instance: Instance | undefined) {
         id: 'export-pack',
         label: '导出整合包',
         icon: <Download size={13} />,
-        onSelect: () => ui.push({ name: 'exportPack', id }),
+        onSelect: () => useUIStore.getState().push({ name: 'exportPack', id }),
       },
       {
         id: 'snapshot',
@@ -372,7 +381,7 @@ export function useInstanceActions(instance: Instance | undefined) {
         onSelect: remove,
       },
     ]
-  }, [instance, id, store, ui, onDetailPage, rename, clone, snapshot, remove, revealFolder, openWebUI, openWebUIInBrowser, startSafeMode])
+  }, [instance, id, status, onDetailPage, rename, clone, snapshot, remove, revealFolder, openWebUI, openWebUIInBrowser, exportBundle, exportTemplate, startSafeMode])
 
   return {
     clone,

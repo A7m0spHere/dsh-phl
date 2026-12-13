@@ -53,11 +53,9 @@ pub(crate) const REGISTRY_FALLBACKS: &[&str] = &[
 ];
 
 pub(crate) fn http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent("PHL/0.1 (dsh-phl)")
-        .connect_timeout(HTTP_TIMEOUT)
-        .build()
-        .expect("reqwest client")
+    // Share the singleton client (connection pool + TLS root store) across
+    // version, runtime and plugin network paths.
+    crate::versions::http_client()
 }
 
 /* ----------------------------- wire types ----------------------------- */
