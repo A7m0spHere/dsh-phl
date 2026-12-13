@@ -336,6 +336,8 @@ pub(crate) async fn run_install(
     crate::versions::sync_task_progress(task, &ev);
     on_progress.send(ev).map_err(|e| e.to_string())?;
     if let Err(e) = verify_integrity(&downloaded.sha512, integrity) {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        let _ = tokio::fs::remove_file(super::sidecar_path_of(&part_path)).await;
         let _ = tokio::fs::remove_dir_all(&staging).await;
         return Err(e);
     }

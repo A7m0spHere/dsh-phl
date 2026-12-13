@@ -952,3 +952,57 @@ fn a_watcher_only_closes_the_window_of_its_own_process() {
     assert!(processes.is_current_or_empty("inst", 222));
     assert!(processes.is_current_or_empty("never-seen", 1));
 }
+
+#[tokio::test]
+async fn readiness_finds_web_url_appended_past_the_256k_head_window() {
+    let dir = temp_dir("url-past-head");
+    let log = dir.join("launch.log");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // Pre-fill more than LOG_HEAD_WINDOW (256 KiB) of startup noise, then
+    // append the tokenised URL asynchronously across a line split.
+    let noise = "plugin boot info line\n".repeat(14_000); // > 300 KiB
+    std::fs::write(&log, &noise).unwrap();
+    let writer_log = log.clone();
+    tokio::spawn(async move {
+        use std::io::Write;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&writer_log)
+            .unwrap();
+        let _ =
+            f.write_all(format!("dsh web: http://127.0.0.1:{port}/?token=late123\n").as_bytes());
+    });
+
+    let mut child = if cfg!(windows) {
+        tokio::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 > nul"])
+            .spawn()
+            .unwrap()
+    } else {
+        tokio::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap()
+    };
+    let readiness = process::await_readiness(
+        &mut child,
+        port,
+        &log,
+        Duration::from_secs(10),
+        Duration::from_secs(5),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .await;
+    let _ = child.kill().await;
+    drop(listener);
+    assert_eq!(
+        readiness,
+        process::Readiness::Ready {
+            web_url: Some(format!("http://127.0.0.1:{port}/?token=late123")),
+        }
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

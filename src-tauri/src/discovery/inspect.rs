@@ -299,8 +299,28 @@ pub(crate) fn real_node_path(candidate: &Path) -> PathBuf {
 /// toolchain a shell user has. The path is absolute and *verified* (that
 /// binary answered `--version`), which is what lets the runtime page report
 /// the version of the Node a launch will actually execute.
+/// Positive cache TTL for `resolve_system_node`: avoids re-scanning PATH/nvm/fnm
+/// and spawning `node --version` repeatedly across boot, launch, and runtime checks.
+const SYSTEM_NODE_CACHE_TTL: Duration = Duration::from_secs(30);
+
 pub(crate) fn resolve_system_node() -> Option<(PathBuf, String)> {
-    resolve_system_node_within(NODE_PROBE_TIMEOUT)
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Option<(Instant, PathBuf, String)>>> = OnceLock::new();
+    let slot = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = slot.lock() {
+        if let Some((at, path, version)) = guard.as_ref() {
+            if at.elapsed() < SYSTEM_NODE_CACHE_TTL && path.is_file() {
+                return Some((path.clone(), version.clone()));
+            }
+        }
+    }
+    let found = resolve_system_node_within(NODE_PROBE_TIMEOUT);
+    if let Some((path, version)) = &found {
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some((Instant::now(), path.clone(), version.clone()));
+        }
+    }
+    found
 }
 
 /// How long one candidate's `--version` may take. Long enough for a cold

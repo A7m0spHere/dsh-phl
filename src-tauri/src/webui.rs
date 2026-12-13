@@ -89,6 +89,17 @@ const BOOT_PROBE_JS: &str = r##"
     if (window.__phlWebuiProbe) return;
     window.__phlWebuiProbe = 1;
     var last = '';
+    var observer = null;
+    var pollTimer = null;
+    var pending = null;
+    var stopped = false;
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      if (observer) { try { observer.disconnect(); } catch (e) {} observer = null; }
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (pending) { clearTimeout(pending); pending = null; }
+    }
     function cardText() {
       var card = document.querySelector('[data-dsh-boot]');
       if (!card) return null;
@@ -97,6 +108,7 @@ const BOOT_PROBE_JS: &str = r##"
       return null;
     }
     function check() {
+      if (stopped) return;
       var t = cardText();
       if (!t || t === last) return;
       last = t;
@@ -104,13 +116,23 @@ const BOOT_PROBE_JS: &str = r##"
         location.assign('phl-webui-error:report#' + encodeURIComponent(t.slice(0, 16000)));
       } catch (e) {}
     }
+    function scheduleCheck() {
+      if (stopped || pending) return;
+      pending = setTimeout(function () {
+        pending = null;
+        check();
+      }, 250);
+    }
     function watch() {
       check();
       try {
-        new MutationObserver(check).observe(document.documentElement,
-          { childList: true, subtree: true, characterData: true });
+        observer = new MutationObserver(scheduleCheck);
+        observer.observe(document.documentElement, { childList: true, subtree: true });
       } catch (e) {}
-      setInterval(check, 3000);
+      pollTimer = setInterval(check, 3000);
+      // Boot failures appear right after load; disconnect after 60s so streaming
+      // chat output never pays DOM-observer overhead for the rest of the session.
+      setTimeout(stop, 60000);
     }
     if (document.documentElement) watch();
     else document.addEventListener('DOMContentLoaded', watch);
@@ -361,12 +383,18 @@ pub async fn open_or_focus_webui(
         .on_navigation(move |url| match probe_report(url) {
             None => true,
             Some(report) => {
-                write_page_error(&logs_dir, &probe_id, &report);
+                let log_path = logs_dir.join(PAGE_ERROR_LOG);
+                let bg_dir = logs_dir.clone();
+                let bg_id = probe_id.clone();
+                let bg_report = report.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    write_page_error(&bg_dir, &bg_id, &bg_report);
+                });
                 let _ = probe_app.emit(
                     WEBUI_PAGE_ERROR,
                     serde_json::json!({
                         "instanceId": probe_id.clone(),
-                        "logPath": logs_dir.join(PAGE_ERROR_LOG),
+                        "logPath": log_path,
                         "detail": report,
                     }),
                 );

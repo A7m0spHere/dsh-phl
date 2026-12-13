@@ -750,8 +750,9 @@ pub(crate) async fn run_launch(
         let (directory, home, workspace) = safe::prepare().await?;
         (Some(directory), home, workspace, None)
     } else {
-        let (home, workspace) = home::prepare(&instance_dir, &profile).await?;
-        let binding = home::prepare_api(root, &instance_dir, &instance_id, &home, api).await;
+        let (home, workspace, manifest) = home::prepare(&instance_dir, &profile).await?;
+        let binding =
+            home::prepare_api(root, &instance_dir, &instance_id, &home, manifest, api).await;
         (None, home, workspace, binding)
     };
     let _ = on_progress.send(LaunchEvent {

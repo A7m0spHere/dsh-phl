@@ -29,7 +29,10 @@ use sha2::{Digest, Sha256, Sha512};
 use super::{cancelled, http_client};
 
 /// Granularity of the cancel-poll racing every network await.
-const POLL: Duration = Duration::from_millis(1000);
+const POLL: Duration = Duration::from_millis(250);
+/// Write buffer size for streaming downloads: batches small network chunks
+/// instead of dispatching one blocking filesystem write per chunk.
+const WRITE_BUFFER_BYTES: usize = 256 * 1024;
 /// A stream that delivers nothing this long is treated as a dead connection
 /// (a retryable error, not a hang).
 const IDLE_LIMIT: Duration = Duration::from_secs(45);
@@ -176,21 +179,14 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
         if have == 0 {
             return None;
         }
-        Some(meta)
+        Some((meta, have))
     }
     .await;
 
     let client = http_client();
     let mut request = client.get(url);
-    let resuming = resumable.is_some();
-    let have = if resuming {
-        tokio::fs::metadata(part_path)
-            .await
-            .map(|m| m.len())
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    let have = resumable.as_ref().map(|(_, len)| *len).unwrap_or(0);
+    let resuming = have > 0;
     if resuming {
         request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
@@ -225,7 +221,7 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
     let truly_resuming = resuming && status == reqwest::StatusCode::PARTIAL_CONTENT && {
         match resumable
             .as_ref()
-            .and_then(|m| m.etag.as_ref().or(m.last_modified.as_ref()))
+            .and_then(|(m, _)| m.etag.as_ref().or(m.last_modified.as_ref()))
         {
             None => false,
             Some(saved) => {
@@ -235,7 +231,7 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
         }
     };
 
-    let (mut file, mut bytes_done): (tokio::fs::File, u64) = if truly_resuming {
+    let (file, mut bytes_done): (tokio::fs::File, u64) = if truly_resuming {
         (
             tokio::fs::OpenOptions::new()
                 .append(true)
@@ -262,6 +258,10 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
         .await?;
         (f, 0)
     };
+    let mut writer = tokio::io::BufWriter::with_capacity(WRITE_BUFFER_BYTES, file);
+    // Fresh downloads hash in one pass while streaming; resumed downloads
+    // re-hash the full file after flush because the prefix came from an earlier run.
+    let mut stream_hasher = (!truly_resuming).then(|| (Sha512::new(), Sha256::new()));
     let total = response
         .content_length()
         .map(|c| c + bytes_done)
@@ -284,11 +284,13 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
                     Ok(res) => break res,
                     Err(_elapsed) => {
                         if cancelled(flag) {
-                            let _ = file.shutdown().await;
+                            let _ = writer.flush().await;
+                            let _ = writer.shutdown().await;
                             return Err(Failure::Cancelled); // prefix stays
                         }
                         if last_chunk_at.elapsed() >= IDLE_LIMIT {
-                            let _ = file.shutdown().await;
+                            let _ = writer.flush().await;
+                            let _ = writer.shutdown().await;
                             return Err(Failure::Retryable(crate::errors::coded(
                                 crate::errors::ErrCode::NetRetryable,
                                 format!(
@@ -305,10 +307,8 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
         let chunk = match chunk {
             Ok(c) => c,
             Err(e) => {
-                let _ = file.shutdown().await;
-                // A decode failure may have already written bad bytes past
-                // the last clean flush; retry from scratch. Everything else
-                // network-shaped keeps the prefix.
+                let _ = writer.flush().await;
+                let _ = writer.shutdown().await;
                 return Err(if e.is_decode() {
                     Failure::RetryFresh(crate::errors::coded(
                         crate::errors::ErrCode::NetRetryable,
@@ -323,12 +323,16 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
             }
         };
         last_chunk_at = Instant::now();
-        file.write_all(&chunk).await.map_err(|e| {
+        writer.write_all(&chunk).await.map_err(|e| {
             Failure::Fatal(crate::errors::coded(
                 crate::errors::io_code(&e),
                 format!("写入缓存失败: {e}"),
             ))
         })?;
+        if let Some((h512, h256)) = &mut stream_hasher {
+            h512.update(&chunk);
+            h256.update(&chunk);
+        }
         bytes_done += chunk.len() as u64;
 
         let elapsed = last_report.elapsed();
@@ -349,9 +353,17 @@ async fn download_attempt<F: Fn(f64, u64, u64) + Send + Sync>(
             on_tick(progress, bytes_done, last_speed);
         }
     }
-    file.flush().await.map_err(|e| e.to_string())?;
+    writer.flush().await.map_err(|e| e.to_string())?;
+    drop(writer);
 
-    let downloaded = hash_file(part_path).await?;
+    let downloaded = match stream_hasher {
+        Some((h512, h256)) => Downloaded {
+            bytes: bytes_done,
+            sha512: h512.finalize().to_vec(),
+            sha256: h256.finalize().to_vec(),
+        },
+        None => hash_file(part_path).await?,
+    };
     let _ = tokio::fs::remove_file(sidecar).await;
     on_tick(1.0, downloaded.bytes, last_speed);
     Ok(downloaded)
@@ -415,36 +427,37 @@ async fn send_cancellable(
     }
 }
 
-/// Re-hash the finished file. Resume makes the streaming-hash trick wrong
-/// (the prefix was hashed by a *previous* process), so the final pass over
-/// the file is both simpler and always right; 50 MB hashes in well under the
-/// time one network round-trip takes.
+/// Re-hash a resumed (or 416) file in a single blocking pass instead of
+/// bouncing every 64 KiB chunk across Tokio's blocking pool.
 async fn hash_file(path: &Path) -> Result<Downloaded, Failure> {
-    use tokio::io::AsyncReadExt;
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|e| Failure::Fatal(format!("无法读回缓存文件: {e}")))?;
-    let mut hasher = Sha512::new();
-    let mut hasher256 = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut bytes = 0u64;
-    loop {
-        let n = file
-            .read(&mut buf)
-            .await
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&path)
             .map_err(|e| Failure::Fatal(format!("无法读回缓存文件: {e}")))?;
-        if n == 0 {
-            break;
+        let mut hasher = Sha512::new();
+        let mut hasher256 = Sha256::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut bytes = 0u64;
+        loop {
+            let n = file
+                .read(&mut buf)
+                .map_err(|e| Failure::Fatal(format!("无法读回缓存文件: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            hasher256.update(&buf[..n]);
+            bytes += n as u64;
         }
-        hasher.update(&buf[..n]);
-        hasher256.update(&buf[..n]);
-        bytes += n as u64;
-    }
-    Ok(Downloaded {
-        bytes,
-        sha512: hasher.finalize().to_vec(),
-        sha256: hasher256.finalize().to_vec(),
+        Ok(Downloaded {
+            bytes,
+            sha512: hasher.finalize().to_vec(),
+            sha256: hasher256.finalize().to_vec(),
+        })
     })
+    .await
+    .map_err(|e| Failure::Fatal(format!("校验任务异常中止: {e}")))?
 }
 
 /// Compares npm's `dist.integrity` against the digest the download already

@@ -83,19 +83,8 @@ pub(crate) fn open_launch_log(path: &Path) -> std::io::Result<std::fs::File> {
 
 /* --------------------------- launch readiness --------------------------- */
 
-/// How long a launch keeps waiting for this boot's `dsh web:` line after the
-/// port starts answering.
-///
-/// DSH prints the authenticated URL only *after* its listener is bound —
-/// measured at 1.3 s on an idle machine and 2.1 s on a loaded one
-/// (2026-09-15) — so "the socket accepts" does not mean "the URL is in the
-/// log". The old fixed 2 s read lost that race by 70 ms on a real launch: the
-/// frontend received a URL-less outcome, fell back to the bare `host:port`,
-/// and DSH answered with its 401 "dsh web authentication required" page in a
-/// window PHL reported as running. The grace is generous on purpose, because
-/// the gap is the tail of DSH's profile boot and stretches on a cold first
-/// run; it costs nothing when the line arrives on time, and only a DSH that
-/// prints no line at all ever pays it.
+/// How long a launch waits for this boot's `dsh web:` line after the port
+/// starts answering (DSH prints the tokenized URL at the tail of profile boot).
 pub(crate) const WEB_URL_GRACE: Duration = Duration::from_secs(15);
 
 /// What the readiness wait observed — the loop's old exit reasons, kept one for
@@ -114,16 +103,53 @@ pub(crate) enum Readiness {
     Timeout,
 }
 
+/// Incremental scanner for `dsh web:` across a growing launch log. Tracks byte
+/// offset so each poll reads only newly appended bytes and finds URLs printed
+/// past the first 256 KiB of startup output.
+#[derive(Default)]
+struct LogUrlScanner {
+    offset: u64,
+    carry: Vec<u8>,
+}
+
+impl LogUrlScanner {
+    async fn poll(&mut self, log_path: &Path) -> Option<String> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let mut file = tokio::fs::File::open(log_path).await.ok()?;
+        if file.metadata().await.ok()?.len() <= self.offset {
+            return None;
+        }
+        file.seek(std::io::SeekFrom::Start(self.offset))
+            .await
+            .ok()?;
+        let mut chunk = Vec::new();
+        file.take(LOG_HEAD_WINDOW)
+            .read_to_end(&mut chunk)
+            .await
+            .ok()?;
+        if chunk.is_empty() {
+            return None;
+        }
+        self.offset += chunk.len() as u64;
+        let mut buf = std::mem::take(&mut self.carry);
+        buf.extend_from_slice(&chunk);
+        if let Some(url) = parse_web_url(&String::from_utf8_lossy(&buf)) {
+            return Some(url);
+        }
+        self.carry = match buf.iter().rposition(|&b| b == b'\n') {
+            Some(pos) => buf[pos + 1..].to_vec(),
+            None => buf,
+        };
+        if self.carry.len() > 8192 {
+            let cut = self.carry.len() - 4096;
+            self.carry.drain(..cut);
+        }
+        None
+    }
+}
+
 /// Wait for one launch to become ready: the port accepting connections *and*
-/// this boot's own `dsh web:` line, when DSH prints one.
-///
-/// Both halves matter. A socket alone can belong to a stranger — a port
-/// collision hands the probe another instance's DSH, which is why the
-/// check-then-use allocation came up in review — while the token line is the
-/// one thing only *our* child can have written into this launch's freshly
-/// truncated file. And the URL has to be in hand before the caller reports
-/// success: the frontend opens the embedded window straight from the outcome,
-/// and the bare address it falls back to is a 401 page.
+/// this boot's own `dsh web:` line (when DSH prints one).
 pub(crate) async fn await_readiness(
     child: &mut tokio::process::Child,
     port: u16,
@@ -136,6 +162,8 @@ pub(crate) async fn await_readiness(
     let started = Instant::now();
     // When the socket first answered — the clock the URL grace runs on.
     let mut port_ready_at: Option<Instant> = None;
+    let mut scanner = LogUrlScanner::default();
+    let mut cached_url: Option<String> = None;
     loop {
         if cancelled.load(Ordering::SeqCst) {
             return Readiness::Cancelled;
@@ -145,12 +173,18 @@ pub(crate) async fn await_readiness(
                 code: status.code(),
             };
         }
-        if tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .is_ok()
+        if cached_url.is_none() {
+            cached_url = scanner.poll(log_path).await;
+        }
+        if port_ready_at.is_none()
+            && tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_ok()
         {
-            let since = *port_ready_at.get_or_insert_with(Instant::now);
-            if let Some(web_url) = read_web_url_once(log_path).await {
+            port_ready_at = Some(Instant::now());
+        }
+        if let Some(since) = port_ready_at {
+            if let Some(web_url) = cached_url.take() {
                 return Readiness::Ready {
                     web_url: Some(web_url),
                 };
@@ -166,10 +200,7 @@ pub(crate) async fn await_readiness(
             return Readiness::Timeout;
         }
         on_wait(elapsed);
-        // Once the socket is up the clock that matters is the URL grace, which
-        // is finer than the boot wait — a shorter tick keeps the wait off the
-        // launch timeline.
-        let tick = if port_ready_at.is_some() { 200 } else { 500 };
+        let tick = if port_ready_at.is_some() { 150 } else { 250 };
         tokio::time::sleep(Duration::from_millis(tick)).await;
     }
 }

@@ -99,7 +99,7 @@ pub(super) async fn recover_bindings_for_launch(
 pub(crate) async fn prepare(
     instance_dir: &Path,
     profile: &str,
-) -> Result<(PathBuf, PathBuf), String> {
+) -> Result<(PathBuf, PathBuf, Option<crate::instances::InstanceManifest>), String> {
     // The home follows the manifest: a managed copy lives inside the instance
     // directory, an externally-adopted instance points at its own DSH_HOME.
     // Creating `profiles/web` under it is idempotent (external homes already
@@ -136,7 +136,7 @@ pub(crate) async fn prepare(
         .await?;
     }
 
-    Ok((dsh_home, workspace))
+    Ok((dsh_home, workspace, manifest))
 }
 
 pub(super) async fn prepare_api(
@@ -144,11 +144,12 @@ pub(super) async fn prepare_api(
     instance_dir: &Path,
     instance_id: &str,
     dsh_home: &Path,
+    manifest: Option<crate::instances::InstanceManifest>,
     api: Option<ApiBinding>,
 ) -> Option<ApiBinding> {
     // The latest UI binding takes priority over a pending manifest write.
     // Existing settings.yaml stays authoritative so normal boot preserves local edits.
-    let mut manifest = crate::instances::read_manifest(instance_dir).await?;
+    let mut manifest = manifest?;
     if let Some(api) = api {
         if manifest.api.as_ref() != Some(&api) {
             let _ = crate::instances::set_instance_api(root, instance_id, &api).await;
