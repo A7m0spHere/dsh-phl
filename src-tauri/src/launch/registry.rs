@@ -81,13 +81,18 @@ pub fn decide(rec: &PersistedProcess, probe: &Probe) -> Adoption {
             keep_running: true,
         },
         Some(got) => {
-            if normalize_exe(got) != normalize_exe(&rec.exe_path) {
+            let matches_path = if cfg!(target_os = "linux") && got.starts_with('/') {
+                got == &rec.exe_path
+            } else {
+                normalize_exe(got) == normalize_exe(&rec.exe_path)
+            };
+            if !matches_path {
                 return Adoption::Forget {
                     reason: "该 PID 已被其他程序复用".into(),
                     keep_running: true,
                 };
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
                 if !super::probe::same_process_start_token(
                     &rec.process_start_token,
