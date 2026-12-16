@@ -140,6 +140,8 @@ export const unmanagedApiBinding = (): ApiBinding => ({
  * operation (instance → library) and stays a human decision.
  */
 export interface InstanceLiveSnapshot {
+  revision?: string
+  conflict?: string | null
   inheritance: ApiInheritance
   /** Parsed providers + default model as the file currently has them. */
   live: ApiConfig | null
@@ -168,6 +170,8 @@ export type ProviderState =
   | 'unbound'
 
 export interface ProviderLiveView {
+  /** Models outside the global provider definition that sync preserves. */
+  localModelIds?: string[]
   provider: ApiProvider
   state: ProviderState
   /** Field labels (端点/密钥变量/模型) that differ, for the 修改 badge tooltip. */

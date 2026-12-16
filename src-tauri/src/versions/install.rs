@@ -10,7 +10,7 @@ use tauri::State;
 
 use super::{
     cancelled, download, extract, install_version_deps_with_status, now_iso, package_requires_deps,
-    pick_npm_capable_node, read_deps_marker, verify_integrity, InstalledVersionInfo, ProgressEvent,
+    read_deps_marker, verify_integrity, InstalledVersionInfo, ProgressEvent,
 };
 use crate::launch::Processes;
 use crate::paths::{ensure_under_root, PhlState};
@@ -49,6 +49,7 @@ pub async fn list_installed_versions(
         };
         let (install_health, skipped_dependencies) = read_deps_marker(&path);
         out.push(InstalledVersionInfo {
+            node_range: super::node::package_range(&path).await,
             name: entry.file_name().to_string_lossy().into_owned(),
             installed_at,
             install_health,
@@ -372,14 +373,13 @@ pub(crate) async fn run_install(
         };
         crate::versions::sync_task_progress(task, &ev);
         on_progress.send(ev).map_err(|e| e.to_string())?;
-        // A managed runtime first, then the system Node — the documented
-        // fallback, resolved rather than assumed: a bare `node` is not on a
-        // GUI-launched app's PATH, and `find_npm_cli` cannot find npm beside a
-        // name it cannot resolve, so the same version that installed fine from
-        // a terminal failed here.
-        let node = pick_npm_capable_node(root)
-            .or_else(|| crate::discovery::inspect::resolve_system_node().map(|(path, _)| path))
-            .unwrap_or_else(|| PathBuf::from("node"));
+        let node = match super::node::install_node(root, &staging, flag).await {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = tokio::fs::remove_dir_all(&staging).await;
+                return Err(error);
+            }
+        };
         let last_sent = std::sync::Mutex::new((std::time::Instant::now(), Option::<String>::None));
         if let Err(e) = install_version_deps_with_status(
             &node,

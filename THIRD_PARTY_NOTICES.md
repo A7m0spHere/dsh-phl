@@ -14,6 +14,7 @@ PHL 依赖下列第三方组件。此清单由 `package.json` 与 `src-tauri/Car
 | @types/node | 26.4.0 | MIT | [https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node) |
 | @types/react | 18.3.31 | MIT | [https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react) |
 | @types/react-dom | 18.3.7 | MIT | [https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react-dom](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react-dom) |
+| @types/semver | 7.8.0 | MIT | [DefinitelyTyped](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/semver) |
 | @vitejs/plugin-react | 4.7.0 | MIT | [https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#readme](https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#readme) |
 | autoprefixer | 10.5.4 | MIT | [https://www.npmjs.com/package/autoprefixer](https://www.npmjs.com/package/autoprefixer) |
 | clsx | 2.1.1 | MIT | [https://www.npmjs.com/package/clsx](https://www.npmjs.com/package/clsx) |
@@ -22,12 +23,31 @@ PHL 依赖下列第三方组件。此清单由 `package.json` 与 `src-tauri/Car
 | postcss | 8.5.26 | MIT | [https://postcss.org/](https://postcss.org/) |
 | react | 18.3.1 | MIT | [https://reactjs.org/](https://reactjs.org/) |
 | react-dom | 18.3.1 | MIT | [https://reactjs.org/](https://reactjs.org/) |
+| semver | 7.8.6 | ISC | [npm/node-semver](https://github.com/npm/node-semver) |
 | tailwind-merge | 2.6.1 | MIT | [https://github.com/dcastil/tailwind-merge](https://github.com/dcastil/tailwind-merge) |
 | tailwindcss | 3.4.19 | MIT | [https://tailwindcss.com](https://tailwindcss.com) |
 | typescript | 5.9.3 | Apache-2.0 | [https://www.typescriptlang.org/](https://www.typescriptlang.org/) |
 | vite | 6.4.3 | MIT | [https://vite.dev](https://vite.dev) |
 | vitest | 3.2.7 | MIT | [https://github.com/vitest-dev/vitest#readme](https://github.com/vitest-dev/vitest#readme) |
 | zustand | 5.0.15 | MIT | [https://github.com/pmndrs/zustand](https://github.com/pmndrs/zustand) |
+
+### semver 7.8.6
+
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## Rust crates（含传递依赖，来自 Cargo.lock）
 

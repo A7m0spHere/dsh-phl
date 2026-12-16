@@ -27,7 +27,6 @@ pub(crate) mod matrix;
 pub(crate) mod resolve;
 pub(crate) mod security;
 
-pub(crate) use cordis::disabled_plugin_ids;
 pub(crate) use resolve::sanitize_pkg_path;
 pub(crate) use security::compute_trust;
 

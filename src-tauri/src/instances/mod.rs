@@ -16,7 +16,7 @@
 //! only references them by id. Sharing the bits while isolating the state is
 //! the whole point of the product.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -29,7 +29,6 @@ use crate::api_config::ApiBinding;
 use crate::launch::Processes;
 use crate::paths::{ensure_under_root, sanitize_segment, PhlState};
 use crate::plugins::cordis::declared_plugin_ids;
-use crate::plugins::disabled_plugin_ids;
 use crate::versions::{now_iso, Transfers};
 
 pub(crate) mod adoption;
@@ -45,7 +44,7 @@ pub(crate) mod trial;
 pub(crate) use copy::{
     copy_tree_with_progress, dir_size, repoint_managed_links, LinkMatch, LinkPolicy, SkipRule,
 };
-pub(crate) use import_state::{read_import_failures, read_import_state, ImportState};
+pub(crate) use import_state::{read_import_state, ImportState};
 use manifest::{classify_manifest, write_manifest, ManifestRead};
 pub(crate) use manifest::{
     home_of, load_manifest, profile_root_of, read_manifest, AdoptedFrom, InstanceManifest,
@@ -298,6 +297,7 @@ pub(crate) async fn create_instance_inner(
     mut manifest: InstanceManifest,
 ) -> Result<InstanceRecord, String> {
     canonicalize_version_binding(&mut manifest);
+    crate::versions::node::check_binding(root, &manifest.version_id, &manifest.runtime_id).await?;
     let dir = build_instance_tree(root, &manifest).await?;
     let manifest = apply_api_at_create(root, &dir, manifest).await;
     Ok(build_record(&dir, manifest).await)
@@ -856,8 +856,7 @@ pub(crate) async fn set_instance_api(
 
 pub(crate) async fn build_record(dir: &Path, manifest: InstanceManifest) -> InstanceRecord {
     let profile = profile_root_of(dir, &manifest);
-    let readiness = read_import_state(dir, Some(&manifest)).await;
-    let import_failures = read_import_failures(dir).await;
+    let (readiness, import_failures) = import_state::read_import_details(dir, &manifest).await;
     InstanceRecord {
         dsh_home: home_of(dir, &manifest).to_string_lossy().into_owned(),
         workspace: dir.join("workspace").to_string_lossy().into_owned(),
@@ -888,19 +887,10 @@ pub(crate) async fn build_record(dir: &Path, manifest: InstanceManifest) -> Inst
 /// `node_modules` (transitive deps, pnpm's store layout) still stay invisible.
 pub(crate) async fn scan_plugins(profile: &Path) -> Vec<InstalledPluginInfo> {
     let node_modules = profile.join("node_modules");
-    let disabled = disabled_plugin_ids(profile).await;
     let declared = declared_plugin_ids(profile).await;
     let bundles = profile_bundle_packages(profile).await;
     let mut out = Vec::new();
-    collect_packages(
-        &node_modules,
-        &disabled,
-        &declared,
-        &bundles,
-        &mut out,
-        true,
-    )
-    .await;
+    collect_packages(&node_modules, &declared, &bundles, &mut out, true).await;
     out.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
     out
 }
@@ -941,7 +931,6 @@ async fn profile_bundle_packages(profile: &Path) -> HashMap<String, bool> {
 /// into `@…` entries and no further.
 async fn collect_packages(
     dir: &Path,
-    disabled: &HashSet<String>,
     declared: &HashMap<String, bool>,
     bundles: &HashMap<String, bool>,
     out: &mut Vec<InstalledPluginInfo>,
@@ -950,6 +939,7 @@ async fn collect_packages(
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
         return;
     };
+    let is_disabled = |id: &str| declared.get(id).copied().unwrap_or(false);
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
         if !path.is_dir() {
@@ -961,10 +951,7 @@ async fn collect_packages(
             continue;
         }
         if allow_scopes && name.starts_with('@') {
-            Box::pin(collect_packages(
-                &path, disabled, declared, bundles, out, false,
-            ))
-            .await;
+            Box::pin(collect_packages(&path, declared, bundles, out, false)).await;
             continue;
         }
         // Use the full scoped name; a bare leaf could alias an unrelated package.
@@ -995,7 +982,7 @@ async fn collect_packages(
                 marker.registry_id
             };
             out.push(InstalledPluginInfo {
-                enabled: !disabled.contains(&registry_id),
+                enabled: !is_disabled(&registry_id),
                 registry_id,
                 plugin_id,
                 version: marker.version,
@@ -1043,11 +1030,11 @@ async fn collect_packages(
         }
         let mounts = bundle_mounts(&path, &manifest).await;
         let enabled = if mounts.is_empty() {
-            !disabled.contains(&name)
+            !is_disabled(&name)
         } else {
             mounts
                 .iter()
-                .any(|(id, disabled_in_bundle)| !disabled_in_bundle && !disabled.contains(id))
+                .any(|(id, disabled_in_bundle)| !disabled_in_bundle && !is_disabled(id))
         };
         out.push(InstalledPluginInfo {
             enabled,
@@ -1454,7 +1441,7 @@ mod tests {
         env.insert("MY_API_KEY".into(), "keep-me".into());
         env.insert("HTTP_PROXY".into(), "http://proxy:8080".into());
 
-        let (safe, credentials) = partition_imported_env(env, &HashSet::new());
+        let (safe, credentials) = partition_imported_env(env, &std::collections::HashSet::new());
         assert_eq!(credentials, vec!["MY_API_KEY".to_string()]);
         assert_eq!(
             safe.len(),
@@ -1768,7 +1755,13 @@ mod tests {
             !solo.enabled,
             "cordis.patch.yml is the enabled-state source"
         );
-        assert_eq!(solo.registry_id, "solo");
+        // The next scan must observe changes made outside PHL.
+        std::fs::write(profile.join("cordis.patch.yml"), "[]\n").unwrap();
+        let refreshed = list_instances_inner(root.as_path()).await.unwrap();
+        assert!(refreshed[0]
+            .plugins
+            .iter()
+            .any(|p| p.registry_id == "solo" && p.enabled));
 
         let _ = std::fs::remove_dir_all(&root);
     }

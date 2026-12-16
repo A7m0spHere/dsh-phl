@@ -3,7 +3,7 @@
 //! The trial pipeline proves a copy can be BUILT; the upgrade question is
 //! whether the copy can RUN and whether the plugins it carries still load.
 //! This module reads the copy's own artifacts — the trial marker, the
-//! persisted plan, the latest launch log, the profile's plugin tree — and
+//! persisted plan, the latest launch log, the registered process — and
 //! produces one honest page:
 //!
 //! * never conflates "启动成功" with "模型和插件全部可用": the WebUI verdict
@@ -13,8 +13,8 @@
 //!   "unverified" instead of passing;
 //! * the source instance is never touched — this module is read-only on the
 //!   source and only writes the report file into the COPY's own directory;
-//! * `engines.dsh` verdicts ride along from `plugins::engines` (#10), so
-//!   the report answers "这些插件对目标版本自述兼容吗".
+//! * skipped rows are DSH's own decisions for this boot, never a reason
+//!   to change the user's persistent plugin switches.
 
 use std::path::Path;
 
@@ -61,8 +61,8 @@ pub struct TrialUpgradeReport {
     /// capped). An indicator for a human, never an automated diagnosis.
     pub error_lines: Vec<String>,
     pub exit_note: String,
-    /// Per-plugin `engines.dsh` verdicts vs the copy's target version (#10).
-    pub plugins: Vec<crate::plugins::engines::PluginEngineCompat>,
+    /// Explicit DSH notices only. No inference from installed packages.
+    pub skipped_plugins: Vec<String>,
     /// Commit-time carry-overs, restated so one page tells the whole story.
     pub link_failures: Vec<String>,
     pub mismatched_packages: Vec<String>,
@@ -90,44 +90,128 @@ fn overall_of(webui: &str, error_lines: &[String]) -> &'static str {
     }
 }
 
-/// (webui verdict, error lines) from one launch log's text + a live port
-/// probe. Pure over its inputs so the table tests cover the matrix.
+/// Recognize DSH's own structured startup notices before applying the
+/// keyword heuristic. A skipped bundle may legitimately say "Error: ...".
+fn skipped_entry(line: &str) -> Option<(&str, &str)> {
+    let content = line.strip_prefix("dsh: ")?;
+    let (kind, entry) = if let Some(rest) = content.strip_prefix("skipping profile bundle ") {
+        ("bundle", rest)
+    } else {
+        ("plugin", content.strip_prefix("disabling profile plugin ")?)
+    };
+    let (label, reason) = entry.split_once(": ")?;
+    if label.is_empty() || reason.trim().is_empty() {
+        return None;
+    }
+    Some((kind, label))
+}
+
+#[derive(Default)]
+struct Notices {
+    errors: Vec<String>,
+    skipped: Vec<String>,
+}
+
+fn notices(text: &str) -> Notices {
+    let mut result = Notices::default();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(entry) = skipped_entry(line) {
+            if seen.insert(entry) {
+                result.skipped.push(
+                    crate::launch::redact_web_token(line)
+                        .chars()
+                        .take(512)
+                        .collect(),
+                );
+            }
+            continue;
+        }
+        let lower = line.to_lowercase();
+        if result.errors.len() < MAX_ERROR_LINES
+            && ERROR_LINE_KEYWORDS.iter().any(|k| lower.contains(k))
+        {
+            result.errors.push(
+                crate::launch::redact_web_token(line)
+                    .chars()
+                    .take(1024)
+                    .collect(),
+            );
+        }
+    }
+    result
+}
+
+/// Bound I/O even for noisy plugins. Discard partial lines at the cut
+/// so neither a suffix of a token nor a fabricated log prefix is surfaced.
+async fn read_evidence(path: &Path) -> Option<String> {
+    use crate::launch::process::LOG_TAIL_WINDOW;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut file = tokio::fs::File::open(path).await.ok()?;
+    let length = file.metadata().await.ok()?.len();
+    let mut text = Vec::new();
+    if length <= 2 * LOG_TAIL_WINDOW {
+        file.take(length).read_to_end(&mut text).await.ok()?;
+    } else {
+        (&mut file)
+            .take(LOG_TAIL_WINDOW)
+            .read_to_end(&mut text)
+            .await
+            .ok()?;
+        text.truncate(text.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
+        file.seek(std::io::SeekFrom::Start(length - LOG_TAIL_WINDOW - 1))
+            .await
+            .ok()?;
+        let mut tail = Vec::new();
+        file.take(LOG_TAIL_WINDOW + 1)
+            .read_to_end(&mut tail)
+            .await
+            .ok()?;
+        if let Some(i) = tail.iter().position(|b| *b == b'\n') {
+            text.extend_from_slice(&tail[i + 1..]);
+        }
+    }
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
+#[cfg(test)]
+pub(crate) async fn skipped_in_log(path: &Path) -> Vec<String> {
+    notices(&read_evidence(path).await.unwrap()).skipped
+}
+
 fn webui_evidence(
     log_text: Option<&str>,
     port_reachable: bool,
     port: u16,
-) -> (String, String, Vec<String>) {
-    let mut errors = Vec::new();
-    if let Some(text) = log_text {
-        for line in text.lines() {
-            let lower = line.to_lowercase();
-            if ERROR_LINE_KEYWORDS.iter().any(|k| lower.contains(k)) {
-                errors.push(crate::launch::redact_web_token(line.trim()));
-                if errors.len() >= MAX_ERROR_LINES {
-                    break;
-                }
-            }
-        }
-    }
-    let has_token_url = match log_text {
-        Some(text) => crate::launch::parse_web_url(text).is_some() || text.contains("token="),
-        None => false,
-    };
+) -> (String, String, Notices) {
+    let mut events = notices(log_text.unwrap_or_default());
+    let has_token_url = log_text
+        .and_then(crate::launch::parse_web_url)
+        .and_then(|raw| url::Url::parse(&raw).ok())
+        .is_some_and(|url| {
+            url.port_or_known_default() == Some(port)
+                && url
+                    .query_pairs()
+                    .any(|(key, value)| key == "token" && !value.is_empty())
+        });
     let (webui, detail) = match (port_reachable, has_token_url) {
         (true, true) => (
             "pass",
-            format!("端口 {port} 可达，且启动日志包含本次 boot 的 token URL"),
+            format!("端口 {port} 可达，且启动日志包含对应的 WebUI 登录地址"),
         ),
         (true, false) => (
             "partial",
-            format!("端口 {port} 可达，但日志中未找到 token URL（0.2.x 输出格式变化？）"),
+            format!("端口 {port} 可达，但日志中未找到 token URL或端口不匹配"),
         ),
         (false, _) => (
             "unverified",
             "副本当前未在运行，无法验证 WebUI；启动后重新生成报告即可补验".to_string(),
         ),
     };
-    (webui.to_string(), detail, errors)
+    if webui != "pass" {
+        events.skipped.clear();
+    }
+    (webui.to_string(), detail, events)
 }
 
 /// Live, best-effort reachability probe of the copy's WebUI port. A refused
@@ -149,14 +233,24 @@ async fn port_reachable(port: u16) -> bool {
 #[tauri::command]
 pub async fn trial_upgrade_report(
     phl: State<'_, crate::paths::PhlState>,
+    processes: State<'_, crate::launch::Processes>,
     instance_id: String,
+    boot_failed: Option<bool>,
 ) -> Result<TrialUpgradeReport, String> {
     let root = phl.root();
     let dest = crate::instances::instance_dir(&root, &instance_id)?;
     let marker = read_trial_marker(&dest)
         .await
         .ok_or_else(|| "该实例不是试用副本（没有 phl-trial.json），无法生成升级报告".to_string())?;
-    build_report(&root, &dest, &instance_id, &marker).await
+    build_report(
+        &root,
+        &dest,
+        &instance_id,
+        &marker,
+        &processes,
+        boot_failed.unwrap_or(false),
+    )
+    .await
 }
 
 pub(crate) async fn build_report(
@@ -164,45 +258,47 @@ pub(crate) async fn build_report(
     dest: &Path,
     instance_id: &str,
     marker: &super::marker::TrialMarker,
+    processes: &crate::launch::Processes,
+    boot_failed: bool,
 ) -> Result<TrialUpgradeReport, String> {
     let manifest = crate::instances::load_manifest(dest, instance_id).await?;
     let plan = super::plan::load_trial_plan(root, &marker.plan_id).await;
 
     // Launch evidence: the newest log under the copy's own logs/ dir.
+    let running = processes.entry_of(instance_id);
     let logs_dir = dest.join("logs");
     let latest_log = crate::launch::latest_launch_log(&logs_dir).await;
     let log_text = match &latest_log {
-        Some(path) => tokio::fs::read_to_string(path).await.ok(),
+        Some(path) if !path.to_string_lossy().ends_with("-safe.log") => read_evidence(path).await,
+        Some(_) => None,
         None => None,
     };
     let launched_ever = latest_log.is_some();
-    // Manifest stores the port as u32 but a real TCP port is u16; the
-    // fallback (0) can never be reachable, which degrades honestly.
-    let port = u16::try_from(manifest.port).unwrap_or(0);
-    let reachable = port_reachable(port).await;
-    let (webui, webui_detail, error_lines) = webui_evidence(log_text.as_deref(), reachable, port);
+    // Auto-allocated ports live in Processes. A stale log and an unrelated
+    // listener on the old manifest port must not certify a new boot.
+    let port = running.map_or(0, |entry| entry.port);
+    let reachable = port != 0
+        && port_reachable(port).await
+        && processes.entry_of(instance_id).map(|entry| entry.pid) == running.map(|entry| entry.pid);
+    let (mut webui, mut webui_detail, mut events) =
+        webui_evidence(log_text.as_deref(), reachable, port);
+    if boot_failed {
+        webui = "unverified".into();
+        webui_detail = "实例或 WebUI 启动异常，请在副本详情中排查".into();
+        events.errors.insert(0, webui_detail.clone());
+        events.errors.truncate(MAX_ERROR_LINES);
+    }
+    let Notices {
+        errors: error_lines,
+        skipped: skipped_plugins,
+    } = events;
     let exit_note = if reachable {
-        format!("当前正在运行（端口 {}）", manifest.port)
+        format!("当前正在运行（端口 {port}）")
     } else if launched_ever {
         "最近一次启动已结束；退出原因见日志摘录（PHL 不猜测原因）".to_string()
     } else {
         "尚未启动过；启动后重新生成报告即可补验".to_string()
     };
-
-    // Plugins as they are NOW on the copy, with their own engines.dsh claim
-    // evaluated against the TARGET version (#10).
-    let profile = crate::instances::profile_dir(root, instance_id).await?;
-    let scanned = crate::instances::scan_plugins(&profile).await;
-    let triples: Vec<(String, String, String)> = scanned
-        .into_iter()
-        .map(|p| (p.plugin_id, p.registry_id, p.version))
-        .collect();
-    let plugins = crate::plugins::engines::compat_for_installed(
-        &triples,
-        &profile,
-        crate::plugins::engines::bare_dsh_version(&marker.target_version),
-    )
-    .await;
 
     // Sessions only exist on `config+sessions` copies.
     let sessions = if marker.scope == "config+sessions" {
@@ -238,7 +334,7 @@ pub(crate) async fn build_report(
         webui_detail,
         error_lines,
         exit_note,
-        plugins,
+        skipped_plugins,
         link_failures: marker.link_failures.clone(),
         mismatched_packages: marker.mismatched_packages.clone(),
         sessions,
@@ -304,10 +400,10 @@ mod tests {
     #[test]
     fn webui_evidence_table() {
         let url_line = "dsh web: http://127.0.0.1:8021/?token=abc123";
-        let (webui, detail, errors) = webui_evidence(Some(url_line), true, 8021);
+        let (webui, detail, events) = webui_evidence(Some(url_line), true, 8021);
         assert_eq!(webui, "pass");
         assert!(detail.contains("8021"));
-        assert!(errors.is_empty());
+        assert!(events.errors.is_empty());
 
         // Reachable port but no URL anywhere in the log → partial, not pass.
         let (webui, _, _) = webui_evidence(Some("listening on 8021"), true, 8021);
@@ -330,13 +426,35 @@ mod tests {
         for i in 0..15 {
             text.push_str(&format!("error line {i}\n"));
         }
-        let (_, _, errors) = webui_evidence(Some(&text), true, 8021);
+        let (_, _, events) = webui_evidence(Some(&text), true, 8021);
+        let errors = events.errors;
         assert_eq!(errors.len(), MAX_ERROR_LINES);
         // The token must never leave the log excerpt…
         assert!(errors.iter().all(|l| !l.contains("SECRETVALUE")));
         // …and the known DSH plugin-load failure signature is caught.
         assert!(errors.iter().any(|l| l.contains("has no create()")));
         assert!(!errors.iter().any(|l| l.contains("dsh web:")));
+    }
+
+    #[test]
+    fn dsh_skips_are_deduplicated_and_do_not_hide_failures() {
+        let log = r#"dsh: skipping profile bundle "old": Error: incompatible token=PRIVATE
+dsh: disabling profile plugin row "one": Plugin foo is incompatible
+dsh: disabling profile plugin row "one": Plugin foo is incompatible
+dsh web: http://127.0.0.1:8021/?token=LOGIN"#;
+        let (web, _, events) = webui_evidence(Some(log), true, 8021);
+        assert_eq!(events.skipped.len(), 2);
+        assert!(!events.skipped.join("").contains("PRIVATE"));
+        assert_eq!(overall_of(&web, &events.errors), "pass");
+        for (running, port) in [(false, 8021), (true, 8123)] {
+            let (web, _, events) = webui_evidence(Some(log), running, port);
+            assert_ne!(web, "pass");
+            assert!(events.skipped.is_empty());
+        }
+        let noisy = format!("{log}\npanic: fatal\nERROR: dsh: skipping profile bundle fake: x");
+        let (web, _, events) = webui_evidence(Some(&noisy), true, 8021);
+        assert_eq!(events.errors.len(), 2);
+        assert_eq!(overall_of(&web, &events.errors), "fail");
     }
 
     #[test]
@@ -397,9 +515,16 @@ mod tests {
         .await
         .unwrap();
 
-        let report = build_report(&root, &dest, "t-rep1", &marker("plan-rep1", "config"))
-            .await
-            .unwrap();
+        let report = build_report(
+            &root,
+            &dest,
+            "t-rep1",
+            &marker("plan-rep1", "config"),
+            &Default::default(),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(report.source_id.as_deref(), Some("daily-1"));
         assert_eq!(report.target_version, "0.2.1-rc.5");
         assert!(report.launched_ever);
@@ -454,6 +579,8 @@ mod tests {
             &dest,
             "t-rep2",
             &marker("plan-rep2", "config+sessions"),
+            &Default::default(),
+            false,
         )
         .await
         .unwrap();
@@ -499,7 +626,20 @@ mod tests {
         .await
         .unwrap();
 
-        let report = build_report(&root, &dest, "t-live", &marker("plan-live", "config"))
+        let processes = crate::launch::Processes::default();
+        let marker = marker("plan-live", "config");
+        let old = build_report(&root, &dest, "t-live", &marker, &processes, false)
+            .await
+            .unwrap();
+        assert_eq!(old.webui, "unverified");
+        processes.set(
+            "t-live",
+            crate::launch::ProcessEntry {
+                pid: std::process::id(),
+                port,
+            },
+        );
+        let report = build_report(&root, &dest, "t-live", &marker, &processes, false)
             .await
             .unwrap();
         assert_eq!(report.webui, "pass", "{}", report.webui_detail);
@@ -510,6 +650,11 @@ mod tests {
             .await
             .unwrap();
         assert!(!persisted.contains("LIVETOKEN"));
+        let failed = build_report(&root, &dest, "t-live", &marker, &processes, true)
+            .await
+            .unwrap();
+        assert_eq!(failed.overall, "fail");
+        assert_eq!(failed.webui, "unverified");
         drop(listener);
         let _ = tokio::fs::remove_dir_all(&root).await;
     }

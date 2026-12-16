@@ -17,7 +17,7 @@
 //! PHL_REAL_DSH=1 cargo test --lib real_dsh -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Issue #7 adds the 0.2.x leg: `real_dsh_02x_compatibility_matrix` pins one
+//! The 0.2.x baseline and the 0.3.x lane share the same matrix: `real_dsh_02x_compatibility_matrix` pins one
 //! npm-confirmed 0.2.x release and walks the full per-platform step list
 //! (upstream catalog → install → 目录识别 → instance → launch → token URL
 //! 握手 → sessions read → plugin list & enable/disable → trial preview →
@@ -52,8 +52,9 @@ pub(super) const REGISTRY: &str = "https://registry.npmjs.org";
 /// AND carries the `latest` dist-tag — npm-installable, not GitHub-only.
 /// Bump it deliberately (with a fresh npm check), never to a floating tag.
 pub(super) const MATRIX_VERSION: &str = "0.2.1-rc.5";
+const MATRIX_03: &str = "0.3.0-rc.2";
 
-pub(super) fn opted_in() -> bool {
+pub(crate) fn opted_in() -> bool {
     std::env::var("PHL_REAL_DSH").ok().as_deref() == Some("1")
 }
 
@@ -70,7 +71,8 @@ pub(super) async fn install_real(
     let flag = session.transfers.take(&id);
     let root = session.root();
     let registry = REGISTRY.to_string();
-    let task = crate::resources::Tasks::default()
+    let task = session
+        .tasks
         .begin(
             crate::resources::TaskInfo::new(
                 id.clone(),
@@ -91,7 +93,7 @@ pub(super) async fn install_real(
         false,
         None,
         &task,
-        &crate::release_e2e::journeys::progress_channel(),
+        &crate::release_e2e::progress_channel(),
     )
     .await;
     session.transfers.release(&id);
@@ -151,6 +153,7 @@ struct WebAuth {
     handshake_status: u16,
     /// The cookie the token URL handed out (DSH's own, `dsh-auth-…`).
     cookie_name: String,
+    cookie_pair: String,
     /// The redirect chain the authenticated client walked, for the record.
     chain: Vec<u16>,
     status: u16,
@@ -184,7 +187,7 @@ async fn web_authenticated(url: &str) -> WebAuth {
         .get(url)
         .send()
         .await
-        .unwrap_or_else(|e| panic!("GET {url} failed: {e}"));
+        .unwrap_or_else(|e| panic!("WebUI login failed: {}", e.without_url()));
     let handshake_status = first.status().as_u16();
     let set_cookie = first
         .headers()
@@ -223,7 +226,7 @@ async fn web_authenticated(url: &str) -> WebAuth {
             .header(reqwest::header::COOKIE, cookie_pair.clone())
             .send()
             .await
-            .unwrap_or_else(|e| panic!("GET {target} (with cookie) failed: {e}"));
+            .unwrap_or_else(|e| panic!("GET with cookie failed: {}", e.without_url()));
         status = res.status().as_u16();
         chain.push(status);
         if (300..400).contains(&status) {
@@ -244,11 +247,12 @@ async fn web_authenticated(url: &str) -> WebAuth {
         .get(&target)
         .send()
         .await
-        .unwrap_or_else(|e| panic!("GET {target} (no cookie) failed: {e}"));
+        .unwrap_or_else(|e| panic!("GET without cookie failed: {}", e.without_url()));
 
     WebAuth {
         handshake_status,
         cookie_name,
+        cookie_pair,
         chain,
         status,
         without_cookie_status: without_cookie.status().as_u16(),
@@ -355,7 +359,7 @@ async fn real_dsh_upstream_install_launch_and_coexist() {
             HashMap::new(),
             Vec::new(),
             "web",
-            &crate::release_e2e::journeys::progress_channel(),
+            &crate::release_e2e::progress_channel(),
         )
         .await
         .expect("real DSH 0.1.7-rc.2 must launch");
@@ -365,7 +369,7 @@ async fn real_dsh_upstream_install_launch_and_coexist() {
             .web_url
             .clone()
             .expect("a real `dsh web` prints its authenticated URL");
-        assert!(url_a.contains("token="), "the URL carries this boot's token: {url_a}");
+        assert!(url_a.contains("token="), "the URL carries this boot's token");
         let auth_a = web_authenticated(&url_a).await;
         assert_eq!(
             auth_a.handshake_status, 303,
@@ -404,7 +408,7 @@ async fn real_dsh_upstream_install_launch_and_coexist() {
             HashMap::new(),
             Vec::new(),
             "web",
-            &crate::release_e2e::journeys::progress_channel(),
+            &crate::release_e2e::progress_channel(),
         )
         .await
         .expect("real DSH 0.1.5-rc.3 must launch beside the newer one");
@@ -415,13 +419,13 @@ async fn real_dsh_upstream_install_launch_and_coexist() {
             .clone()
             .expect("the old baseline prints its authenticated URL too");
         let auth_b = web_authenticated(&url_b).await;
-        assert_eq!(auth_b.status, 200, "the old baseline must serve at {url_b}");
+        assert_eq!(auth_b.status, 200, "the old baseline must serve");
         assert_eq!(
             auth_b.without_cookie_status, 401,
             "the old baseline authenticates the same way"
         );
         assert_ne!(port_a, port_b, "two instances, two ports");
-        assert_ne!(url_a, url_b);
+        assert!(url_a != url_b);
         assert!(
             crate::release_e2e::port_listening(port_a).await
                 && crate::release_e2e::port_listening(port_b).await,
@@ -467,11 +471,7 @@ async fn real_dsh_upstream_install_launch_and_coexist() {
     .await;
 }
 
-/// Diagnostic companion: install ONE real version, launch it, and print
-/// everything observable about the WebUI auth exchange (status, headers, body
-/// head, and the launch log's own words). This is how the 401 observed on
-/// 2026-09-26 was investigated — it stays because the fake-DSH lanes cannot
-/// show this shape at all.
+/// Check authentication without exposing login URLs, cookies or logs.
 #[tokio::test]
 #[ignore = "real-upstream diagnostic: needs network + npm; opt-in via PHL_REAL_DSH=1"]
 async fn real_dsh_webui_auth_probe() {
@@ -514,68 +514,17 @@ async fn real_dsh_webui_auth_probe() {
             HashMap::new(),
             Vec::new(),
             "web",
-            &crate::release_e2e::journeys::progress_channel(),
+            &crate::release_e2e::progress_channel(),
         )
         .await
         .expect("launch");
         let url = launched.outcome.web_url.clone().expect("url");
-        println!("PROBE web_url: {url}");
-
-        // Raw exchange: status, headers, body head — and the same request
-        // with the token as a header and as a Cookie, to see which the real
-        // server accepts.
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
-        let res = client.get(&url).send().await.unwrap();
-        println!("PROBE status(no-redirect): {}", res.status());
-        for (k, v) in res.headers() {
-            println!("PROBE header: {k}: {}", v.to_str().unwrap_or("<bin>"));
-        }
-        let body = res.text().await.unwrap_or_default();
+        let auth = web_authenticated(&url).await;
         println!(
-            "PROBE body head: {}",
-            body.chars().take(400).collect::<String>()
+            "PROBE handshake={} authenticated={}",
+            auth.handshake_status, auth.status
         );
-
-        let token = url.split("token=").nth(1).unwrap_or("").to_string();
-        let base = url.split("?token=").next().unwrap_or(&url).to_string();
-        let with_cookie = client
-            .get(&base)
-            .header("Cookie", format!("token={token}"))
-            .send()
-            .await
-            .unwrap();
-        println!("PROBE status(cookie): {}", with_cookie.status());
-        let with_auth = client
-            .get(&base)
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await
-            .unwrap();
-        println!("PROBE status(bearer): {}", with_auth.status());
-
-        // The DSH's own words about this boot.
-        let logs_dir = session
-            .root()
-            .join("instances")
-            .join("probe-a")
-            .join("logs");
-        if let Some(log) = crate::launch::latest_launch_log(&logs_dir).await {
-            if let Ok(text) = std::fs::read_to_string(&log) {
-                println!(
-                    "PROBE launch log tail:\n{}",
-                    text.chars()
-                        .rev()
-                        .take(1200)
-                        .collect::<String>()
-                        .chars()
-                        .rev()
-                        .collect::<String>()
-                );
-            }
-        }
+        assert_eq!(auth.status, 200);
         session.terminate("probe-a").await;
     })
     .await;
@@ -596,11 +545,18 @@ async fn real_dsh_webui_auth_probe() {
 #[tokio::test]
 #[ignore = "real-upstream acceptance: needs network + npm; opt-in via PHL_REAL_DSH=1"]
 async fn real_dsh_02x_compatibility_matrix() {
+    run_matrix(MATRIX_VERSION).await;
+}
+
+#[tokio::test]
+#[ignore = "real-upstream acceptance: needs Node ^24.22.3 || >=26.13.1 + network + npm"]
+async fn real_dsh_03x_compatibility_matrix() {
+    run_matrix(MATRIX_03).await;
+}
+
+async fn run_matrix(version: &str) {
     if !opted_in() {
-        println!(
-            "SKIP real_dsh_02x_compatibility_matrix: set PHL_REAL_DSH=1 to run \
-             (downloads {MATRIX_VERSION} from {REGISTRY} and starts a real DSH 0.2.x server)"
-        );
+        println!("SKIP real DSH {version}: set PHL_REAL_DSH=1 to install and launch it");
         return;
     }
     let Some(node) = NodeInfo::discover() else {
@@ -626,10 +582,10 @@ async fn real_dsh_02x_compatibility_matrix() {
         };
         let entry = catalog
             .iter()
-            .find(|v| v.name == MATRIX_VERSION)
+            .find(|v| v.name == version)
             .unwrap_or_else(|| {
                 panic!(
-                    "[matrix leg 1/9 上游目录] FAILED（分类: 上游包不可用 — {MATRIX_VERSION} \
+                    "[matrix leg 1/9 上游目录] FAILED（分类: 上游包不可用 — {version} \
                      不在已发布目录中；若它应已发布，属上游/镜像问题）"
                 )
             });
@@ -637,7 +593,7 @@ async fn real_dsh_02x_compatibility_matrix() {
             panic!("[matrix leg 1/9 上游目录] FAILED（分类: 上游包不可用 — 无 tarball）")
         });
         println!(
-            "[matrix leg 1/9] OK: {MATRIX_VERSION} in catalog -> {} (integrity {})",
+            "[matrix leg 1/9] OK: {version} in catalog -> {} (integrity {})",
             src.tarball,
             src.integrity.is_some()
         );
@@ -646,12 +602,12 @@ async fn real_dsh_02x_compatibility_matrix() {
         install_real(
             &session,
             &node.exe,
-            MATRIX_VERSION,
+            version,
             &src.tarball,
             src.integrity.as_deref(),
         )
         .await;
-        let version_dir = session.root().join("versions").join(MATRIX_VERSION);
+        let version_dir = session.root().join("versions").join(version);
         assert!(
             version_dir.join("phl-install.json").exists(),
             "[matrix leg 2/9 版本安装/目录识别] FAILED: phl-install.json 不存在（分类: PHL 兼容性失败）"
@@ -663,12 +619,12 @@ async fn real_dsh_02x_compatibility_matrix() {
         assert!(
             version_dir.join("lib").join("bin.js").exists(),
             "[matrix leg 2/9 版本安装/目录识别] FAILED: lib/bin.js 入口缺失（分类: PHL 兼容性失败 — \
-             0.2.x 的包布局可能已变化）"
+             {version} 的包布局可能已变化）"
         );
         println!("[matrix leg 2/9] OK: install + 目录识别 (marker/entry/deps)");
 
         // ---- leg 3/9: 实例创建 ------------------------------------------
-        create_real_instance(&session, "matrix-a", &format!("dsh-{MATRIX_VERSION}")).await;
+        create_real_instance(&session, "matrix-a", &format!("dsh-{version}")).await;
         let instance_dir = session.root().join("instances").join("matrix-a");
         let manifest =
             crate::instances::load_manifest(&instance_dir, "matrix-a").await.expect(
@@ -687,7 +643,7 @@ async fn real_dsh_02x_compatibility_matrix() {
             &held,
             "matrix-launch",
             "matrix-a",
-            MATRIX_VERSION,
+            version,
             "node-system",
             REGISTRY,
             0,
@@ -695,7 +651,7 @@ async fn real_dsh_02x_compatibility_matrix() {
             HashMap::new(),
             Vec::new(),
             "web",
-            &crate::release_e2e::journeys::progress_channel(),
+            &crate::release_e2e::progress_channel(),
         )
         .await
         .unwrap_or_else(|e| {
@@ -711,26 +667,26 @@ async fn real_dsh_02x_compatibility_matrix() {
             .web_url
             .clone()
             .expect("[matrix leg 4/9 启动/握手] FAILED: 未取得 token URL（分类: PHL 兼容性失败 — \
-             0.2.x 的 dsh web 输出格式可能变化）");
+             {version} 的 dsh web 输出格式可能变化）");
         let auth = web_authenticated(&url).await;
         assert_eq!(
             auth.handshake_status, 303,
-            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 0.2.x 认证行为变化）"
+            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 {version} 认证行为变化）"
         );
         assert!(
             auth.cookie_name.starts_with("dsh-auth-"),
-            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 0.2.x 认证行为变化）"
+            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 {version} 认证行为变化）"
         );
         assert_eq!(
             auth.status, 200,
-            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 0.2.x 认证行为变化）"
+            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 {version} 认证行为变化）"
         );
         assert_eq!(
             auth.without_cookie_status, 401,
-            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 0.2.x 认证行为变化）"
+            "[matrix leg 4/9 启动/握手] FAILED（分类: DSH 本体缺陷或 {version} 认证行为变化）"
         );
         println!(
-            "[matrix leg 4/9] OK: {MATRIX_VERSION} on :{port} -> handshake {} -> 200 ({} bytes), \
+            "[matrix leg 4/9] OK: {version} on :{port} -> handshake {} -> 200 ({} bytes), \
              no-cookie {}",
             auth.handshake_status, auth.body_bytes, auth.without_cookie_status
         );
@@ -752,7 +708,7 @@ async fn real_dsh_02x_compatibility_matrix() {
         let plugins = crate::instances::scan_plugins(&profile).await;
         assert!(
             plugins.iter().all(|p| !p.manageable),
-            "[matrix leg 6/9 插件列表] FAILED: 全新 0.2.x profile 出现受管插件（分类: PHL 兼容性失败）: {plugins:?}"
+            "[matrix leg 6/9 插件列表] FAILED: 全新 {version} profile 出现受管插件（分类: PHL 兼容性失败）: {plugins:?}"
         );
         let fixture = profile.join("node_modules").join("dsh-matrix-fixture");
         tokio::fs::create_dir_all(&fixture).await.unwrap();
@@ -762,7 +718,7 @@ async fn real_dsh_02x_compatibility_matrix() {
         )
         .await
         .unwrap();
-        let task = crate::resources::Tasks::default()
+        let task = session.tasks
             .begin(
                 crate::resources::TaskInfo::new(
                     "matrix-plugin".into(),
@@ -794,7 +750,7 @@ async fn real_dsh_02x_compatibility_matrix() {
         .unwrap_or_else(|e| {
             panic!(
                 "[matrix leg 6/9 插件启停] FAILED: 合成插件注册失败（分类: PHL 兼容性失败 — \
-                 0.2.x 的 cordis.patch.yml 格式可能变化）: {e}"
+                 {version} 的 cordis.patch.yml 格式可能变化）: {e}"
             )
         });
         let after = crate::instances::scan_plugins(&profile).await;
@@ -808,7 +764,7 @@ async fn real_dsh_02x_compatibility_matrix() {
             .await
             .unwrap_or_else(|e| panic!("[matrix leg 6/9 插件启停] FAILED（停用）: {e}"));
         assert!(
-            crate::plugins::disabled_plugin_ids(&profile)
+            crate::plugins::cordis::disabled_plugin_ids(&profile)
                 .await
                 .contains("dsh-matrix-fixture"),
             "[matrix leg 6/9 插件启停] FAILED: 停用未生效"
@@ -817,17 +773,17 @@ async fn real_dsh_02x_compatibility_matrix() {
             .await
             .unwrap_or_else(|e| panic!("[matrix leg 6/9 插件启停] FAILED（重新启用）: {e}"));
         assert!(
-            !crate::plugins::disabled_plugin_ids(&profile)
+            !crate::plugins::cordis::disabled_plugin_ids(&profile)
                 .await
                 .contains("dsh-matrix-fixture"),
             "[matrix leg 6/9 插件启停] FAILED: 重新启用未生效"
         );
         // #10 wiring rides along: the package's own engines.dsh claim evaluated
-        // against the real 0.2.x binding (undeclared → unknown, honestly).
+        // against the real runtime binding (undeclared → unknown, honestly).
         let compat_range = crate::plugins::engines::package_engine_range(&fixture).await;
         let (verdict, reason) = crate::plugins::engines::evaluate(
             compat_range.as_deref(),
-            crate::plugins::engines::bare_dsh_version(&format!("dsh-{MATRIX_VERSION}")).as_ref(),
+            crate::plugins::engines::bare_dsh_version(&format!("dsh-{version}")).as_ref(),
         );
         println!(
             "[matrix leg 6/9] OK: scan {}→{} entries, disable/enable round-trip, engines.dsh={} ({reason})",
@@ -877,19 +833,11 @@ async fn real_dsh_02x_compatibility_matrix() {
             "[matrix leg 8/9 重启接管] FAILED: probe 报告 {:?}（分类: 环境/PHL 兼容性失败）",
             probe.state
         );
-        let exe = node
-            .exe
-            .canonicalize()
-            .unwrap_or_else(|e| panic!("[matrix leg 8/9 重启接管] FAILED: node.exe 无法规范化: {e}"));
-        let record = crate::launch::registry::PersistedProcess {
-            instance_id: "matrix-a".into(),
-            pid,
-            port,
-            started_at_ms: crate::versions::now_millis() as i64,
-            exe_path: exe.to_string_lossy().into_owned(),
-            process_start_token: None,
-            safe_home: None,
-        };
+        // Use the record made at spawn, including macOS's kernel birth
+        // token. A synthetic post-start timestamp cannot prove adoption.
+        let record = session.registry.record_of("matrix-a").expect("launch registry entry");
+        assert_eq!(record.pid, pid);
+        assert_eq!(record.port, port);
         let adoption = crate::launch::registry::decide(&record, &probe);
         assert!(
             matches!(adoption, crate::launch::registry::Adoption::Adopt),
@@ -901,14 +849,46 @@ async fn real_dsh_02x_compatibility_matrix() {
         );
 
         // ---- leg 9/9: 停止 + 端口释放 -----------------------------------
-        session.terminate("matrix-a").await;
+        crate::release_e2e::driver::stop(&session, "matrix-a").await.expect("stop real DSH");
         assert!(
             crate::release_e2e::wait_until(10_000, || crate::launch::port_free(port)).await,
             "[matrix leg 9/9 端口释放] FAILED: :{port} 停止后未释放（分类: PHL 兼容性失败）"
         );
         println!("[matrix leg 9/9] OK: stopped, :{port} free");
+        if version == MATRIX_03 {
+            // A deliberately incompatible, enabled fixture must never execute.
+            tokio::fs::write(fixture.join("package.json"),
+                br#"{"name":"dsh-matrix-fixture","version":"0.0.1","engines":{"dsh":"^9.0.0"},"main":"index.js"}"#).await.unwrap();
+            tokio::fs::write(fixture.join("index.js"), "throw new Error('fixture must not load')").await.unwrap();
+            let mut config = crate::api_config::test_config();
+            config.providers.truncate(1);
+            config.providers[0].api_key_env = "PHL_MATRIX_UNUSED_KEY".into();
+            config.providers[0].models[0].id = "phl-matrix-v4".into();
+            config.default_model.as_mut().unwrap().model = "phl-matrix-v4".into();
+            crate::api_config::sync::sync_inner(&instance_dir, &Default::default(), &config)
+                .await.expect("sync model settings before restart");
+            let patch = crate::plugins::cordis::patch_path(&profile);
+            let before = tokio::fs::read(&patch).await.unwrap();
+            let restarted = launch(&session, &held, "matrix-restart", "matrix-a", version, "node-system",
+                REGISTRY, 0, true, HashMap::new(), Vec::new(), "web",
+                &crate::release_e2e::progress_channel()).await.expect("restart with incompatible plugin");
+            super::profile_settings::verify(restarted.outcome.port, &auth.cookie_pair).await;
+            let auth = web_authenticated(restarted.outcome.web_url.as_deref().unwrap()).await;
+            assert_eq!(auth.status, 200);
+            let logs = session.root().join("instances/matrix-a/logs");
+            let log = crate::launch::latest_launch_log(&logs).await.unwrap();
+            let skips = crate::instances::trial::report::skipped_in_log(&log).await;
+            assert_eq!(skips.iter().filter(|line| line.contains("dsh-matrix-fixture")).count(), 1);
+            assert!(tokio::fs::read(&patch).await.unwrap() == before, "plugin patch changed");
+            crate::release_e2e::driver::stop(&session, "matrix-a").await.expect("stop restart");
+            let imported = crate::api_config::sync::import_inner(&instance_dir).await.unwrap().unwrap();
+            assert_eq!(imported.default_model.unwrap().model, "phl-matrix-v4");
+            assert_eq!(imported.providers[0].api_key_env, "PHL_MATRIX_UNUSED_KEY");
+            println!("[matrix 0.3] OK: profile settings round trip after restart");
+            println!("[matrix 0.3] OK: DSH disabled incompatible plugin, PHL detected one skip, WebUI 200, patch unchanged");
+        }
         println!(
-            "[matrix] ALL LEGS PASSED on {MATRIX_VERSION} — record into \
+            "[matrix] ALL LEGS PASSED on {version} — record into \
              internal/acceptance/2026-10-31-issue-7-dsh-matrix/MATRIX.md with node {} / {}",
             node.version,
             std::env::consts::OS

@@ -1,3 +1,4 @@
+import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { instanceSeed, templateSeed } from '@/data/instances'
 import { pluginSeed } from '@/data/plugins'
 import { runtimeSeed } from '@/data/runtimes'
@@ -14,6 +15,7 @@ import type {
   OfficialDesktopInfo,
   Plugin,
   PluginEngineCompat,
+  PluginRequirements,
   PluginTargetCompat,
   PluginTrust,
   Runtime,
@@ -345,15 +347,12 @@ class MockRepository implements PhlRepository {
             '前往「运行时」页面安装后重试。',
           )
         }
-        // An empty `requiresNode` means the registry never declared
-        // `engines.node` — that is "unknown", not "nothing is compatible".
-        // Treating it as a constraint rejected every launch on desktop, with
-        // an empty Node list in the message to prove it.
-        if (ctx.version?.requiresNode.length && !ctx.version.requiresNode.includes(ctx.runtime.major)) {
+        const conflict = runtimeConflict(ctx.runtime, ctx.version)
+        if (conflict) {
           await sleep(300, signal)
           throw new LaunchError(
             'Runtime 与 DSH 版本不匹配',
-            `${ctx.version.name} 要求 Node ${ctx.version.requiresNode.join(' / ')}，当前实例绑定的是 ${ctx.runtime.name}。`,
+            conflict,
             '在实例设置里更换 Runtime，或安装匹配的 Node 版本。',
           )
         }
@@ -548,7 +547,6 @@ class MockRepository implements PhlRepository {
       mismatchedPackages: [],
       // No real package.json in browser mode — an empty list keeps the
       // preview honest instead of fabricating engines.dsh verdicts.
-      pluginCompat: [],
       // A mock preview issues no executable plan, and it cannot: createTrial
       // refuses in browser mode. The empty identity is what disables the
       // dialog's create button instead of pretending a plan exists.
@@ -722,8 +720,8 @@ class MockRepository implements PhlRepository {
     return []
   }
 
-  async pluginTargetCompat(_dshRange: string, versionIds: string[]): Promise<Record<string, PluginTargetCompat>> {
-    return Object.fromEntries(versionIds.map((id) => [id, {
+  async pluginTargetCompat(_target: PluginRequirements, instanceIds: string[]): Promise<Record<string, PluginTargetCompat>> {
+    return Object.fromEntries(instanceIds.map((id) => [id, {
       verdict: 'unknown', reason: '浏览器模式下无法核对目标版本兼容性',
     }]))
   }

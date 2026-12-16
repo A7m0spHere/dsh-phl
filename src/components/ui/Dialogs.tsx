@@ -152,7 +152,7 @@ export function DialogHost() {
                     </p>
                   )}
                   {dialog.kind === 'confirm' && dialog.spec.detail && (
-                    <p className="mt-2 whitespace-pre-line break-words rounded bg-surface-sunken px-2.5 py-2 font-mono text-sm leading-relaxed text-ink-faint ring-1 ring-inset ring-line">
+                    <p className="mt-2 max-h-[40vh] overflow-y-auto whitespace-pre-line break-words rounded bg-surface-sunken px-2.5 py-2 font-mono text-sm leading-relaxed text-ink-faint ring-1 ring-inset ring-line">
                       {dialog.spec.detail}
                     </p>
                   )}

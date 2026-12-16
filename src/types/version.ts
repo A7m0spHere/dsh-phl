@@ -45,6 +45,8 @@ export interface DshVersion {
    * with every runtime.
    */
   requiresNode: number[]
+  /** Raw npm engines.node. Takes precedence over approximate major hints. */
+  nodeRange?: string | null
   notes: string[]
   /**
    * Upstream's newest release in the merged catalog (npm + GitHub releases) —

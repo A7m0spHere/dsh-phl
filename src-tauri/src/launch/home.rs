@@ -1,6 +1,6 @@
 //! Prepare a managed/external home under the launcher's instance lock.
 //! Restore recovery must precede directory creation or plugin/API writes.
-use super::{import_launch_gate, map_launch_phase_progress, resolve_node, LaunchEvent};
+use super::{import_launch_gate, map_launch_phase_progress, LaunchEvent};
 use crate::api_config::ApiBinding;
 use crate::resources::{Resource, ResourceLocks};
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ pub(super) async fn ensure_version_deps(
     locks: &ResourceLocks,
     root: &Path,
     version_name: &str,
-    runtime_name: &str,
+    node: &Path,
     registry_base: &str,
     cancel: &AtomicBool,
     on_progress: &Channel<LaunchEvent>,
@@ -39,12 +39,11 @@ pub(super) async fn ensure_version_deps(
         progress: *emitted.lock().unwrap(),
         detail: Some(version_name.to_string()),
     });
-    let node = resolve_node(root, runtime_name)?;
     let cache_dir = root.join("cache");
     let floor = &emitted;
     let version_for_detail = version_name.to_string();
     crate::versions::install_version_deps_with_status(
-        &node,
+        node,
         &version_dir,
         registry_base,
         Some(&cache_dir),
@@ -227,7 +226,7 @@ mod tests {
             &locks,
             dir.path(),
             "0.2.0-test",
-            "node-system",
+            Path::new("unused-node"),
             "https://registry.npmjs.org",
             &cancel,
             &channel,

@@ -1,0 +1,4 @@
+[
+  { "id": "user-extra" },
+  { "id": "deepseek-model", "contextWindow": 65536, "maxTokens": 8192 }
+]

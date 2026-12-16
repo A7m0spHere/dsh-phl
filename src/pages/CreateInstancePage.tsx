@@ -8,7 +8,7 @@ import {
   Download,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
-import { pickDefaultVersion } from '@/lib/wizardDefaults'
+import { pickDefaultRuntime, pickDefaultVersion } from '@/lib/wizardDefaults'
 import { isVersionInstallable, isRuntimeInstallable } from '@/types'
 import {
   draftIssues,
@@ -44,7 +44,7 @@ export function CreateInstancePanel() {
 
   const version = versions.find((v) => v.id === draft.versionId)
   const runtime = runtimes.find((r) => r.id === draft.runtimeId)
-  const issues = draftIssues(draft, instances.map((i) => i.name), version)
+  const issues = draftIssues(draft, instances.map((i) => i.name), version, runtime)
 
   const checklist = [
     { id: 'name', label: '实例名称', ok: !issues.name, detail: draft.name.trim() || '未填写' },
@@ -137,6 +137,7 @@ export function CreateInstancePage({ cloneFrom }: { cloneFrom?: string }) {
   const runtimeControls = useAnimation()
 
   const selectedVersion = versions.find((v) => v.id === draft.versionId)
+  const selectedRuntime = runtimes.find((r) => r.id === draft.runtimeId)
 
   // Seed sensible defaults once the catalog is available: the newest installed
   // version, and a runtime it actually supports. `pickDefaultVersion` owns the
@@ -145,12 +146,7 @@ export function CreateInstancePage({ cloneFrom }: { cloneFrom?: string }) {
     if (draft.versionId || !versions.length) return
     const source = cloneFrom ? instances.find((i) => i.id === cloneFrom) : undefined
     const version = pickDefaultVersion(versions, source?.versionId)
-    const runtime =
-      (source && runtimes.find((r) => r.id === source.runtimeId)) ??
-      runtimes.find(
-        (r) => r.state.kind === 'installed' && !!version?.requiresNode.includes(r.major),
-      ) ??
-      runtimes.find((r) => r.state.kind === 'installed')
+    const runtime = version && pickDefaultRuntime(runtimes, version, source?.runtimeId)
     useWizardStore.getState().patch({
       versionId: version?.id ?? null,
       runtimeId: runtime?.id ?? null,
@@ -158,10 +154,17 @@ export function CreateInstancePage({ cloneFrom }: { cloneFrom?: string }) {
     })
   }, [versions, runtimes, draft.versionId, cloneFrom, instances])
 
+  // Runtime discovery can finish after the version catalog.
+  useEffect(() => {
+    if (!selectedVersion || draft.runtimeId) return
+    const runtime = pickDefaultRuntime(runtimes, selectedVersion)
+    if (runtime) useWizardStore.getState().patch({ runtimeId: runtime.id })
+  }, [selectedVersion, runtimes, draft.runtimeId])
+
   const names = useMemo(() => instances.map((i) => i.name), [instances])
   const issues = useMemo(
-    () => draftIssues(draft, names, selectedVersion),
-    [draft, names, selectedVersion],
+    () => draftIssues(draft, names, selectedVersion, selectedRuntime),
+    [draft, names, selectedVersion, selectedRuntime],
   )
   const issueKeys = ['name', 'version', 'runtime', 'port'] as const
   const hasIssues = issueKeys.some((k) => issues[k])
@@ -236,10 +239,13 @@ export function CreateInstancePage({ cloneFrom }: { cloneFrom?: string }) {
       title: '正在补齐缺失组件',
       message: `${labels.join('、')} 正在后台下载，完成后即可启动实例。`,
     })
-    // Chained, not parallel: two npm/nodejs downloads racing split bandwidth.
+    // npm needs a compatible Node when materialising the DSH dependencies.
     void (async () => {
+      if (runtimePending) {
+        await catalog.installRuntime(runtimePending.id)
+        if (useCatalogStore.getState().runtimeById(runtimePending.id)?.state.kind !== 'installed') return
+      }
       if (versionPending) await catalog.installVersion(versionPending.id)
-      if (runtimePending) await catalog.installRuntime(runtimePending.id)
     })()
   }
 

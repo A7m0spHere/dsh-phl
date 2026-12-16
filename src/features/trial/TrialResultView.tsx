@@ -1,7 +1,7 @@
 import { ArrowRight } from 'lucide-react'
 import { Badge, Notice } from '@/components/ui'
-import type { TrialOutcome, TrialPreview, TrialUpgradeReport } from '@/lib/desktop'
-import { classifyPluginCompat, type TrialChangeSummary } from './trialNarrative'
+import type { TrialOutcome, TrialUpgradeReport } from '@/lib/desktop'
+import { type TrialChangeSummary } from './trialNarrative'
 
 const READINESS_LABEL: Record<string, string> = {
   needsDependencies: '存在无法解析的依赖，副本标记为待补依赖',
@@ -11,7 +11,7 @@ const READINESS_LABEL: Record<string, string> = {
 
 /** Issue #8 — the report's overall verdict, stated without overclaiming. */
 const OVERALL_LABEL: Record<string, string> = {
-  pass: '通过（启动与 WebUI）',
+  pass: '启动端口与登录地址已确认',
   partial: '部分验证',
   fail: '发现疑似错误',
   unverified: '未验证',
@@ -19,7 +19,6 @@ const OVERALL_LABEL: Record<string, string> = {
 
 export interface TrialResultViewProps {
   outcome: TrialOutcome
-  preview: TrialPreview | null
   summary: TrialChangeSummary
   report: TrialUpgradeReport | null
   reportError: string | null
@@ -27,21 +26,15 @@ export interface TrialResultViewProps {
 
 /**
  * Step 3 of the trial-upgrade wizard (#23): summarizes what changed between
- * source and copy (DSH, Runtime, API/config source, scope), groups plugin
- * compatibility into explicit 已确认 / 未知 / 不兼容 buckets, and renders the
- * evidence-based upgrade report without overclaiming runtime verification.
+ * source and copy and reports only observed DSH startup events.
  */
 export function TrialResultView({
   outcome,
-  preview,
   summary,
   report,
   reportError,
 }: TrialResultViewProps) {
-  const compatItems = report?.plugins ?? preview?.pluginCompat ?? []
-  const buckets = classifyPluginCompat(compatItems)
-  const hasIncompatibleOrIssues =
-    buckets.incompatible.length > 0 ||
+  const hasIssues =
     (report?.linkFailures.length ?? 0) > 0 ||
     (report?.mismatchedPackages.length ?? 0) > 0 ||
     (report?.errorLines.length ?? 0) > 0
@@ -110,97 +103,45 @@ export function TrialResultView({
         </ul>
       </div>
 
-      {/* ---- 插件兼容性：已确认 / 未知 / 不兼容 ---- */}
-      <div className="space-y-2 rounded-lg bg-surface p-3 ring-1 ring-inset ring-line">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-medium text-ink">插件兼容性（对目标版本）</span>
-          <Badge tone="ok">已确认 {buckets.confirmed.length}</Badge>
-          <Badge tone="warn">未知 {buckets.unknown.length}</Badge>
-          <Badge tone={buckets.incompatible.length > 0 ? 'danger' : 'neutral'}>
-            不兼容 {buckets.incompatible.length}
-          </Badge>
+      {(outcome.linkFailures.length > 0 || outcome.mismatchedPackages?.length > 0) && (
+        <div className="space-y-2 rounded-lg bg-surface p-3 ring-1 ring-inset ring-line">
+          {outcome.linkFailures.length > 0 && (
+            <div className="text-xs text-warn">
+              {outcome.linkFailures.length} 个内部链接在新版本下无法解析（副本标记为待补依赖）：
+              <ul className="mt-1 list-disc pl-4">
+                {outcome.linkFailures.slice(0, 4).map((f) => (
+                  <li key={f} className="break-all">{f}</li>
+                ))}
+                {outcome.linkFailures.length > 4 && <li>……等 {outcome.linkFailures.length} 项</li>}
+              </ul>
+            </div>
+          )}
+
+          {outcome.mismatchedPackages?.length > 0 && (
+            <div className="text-xs text-warn">
+              {outcome.mismatchedPackages.length} 个 profile 内实体插件与目标版本不一致（已在副本内替换或保留，启动报错时按指引重装）：
+              <ul className="mt-1 list-disc pl-4">
+                {outcome.mismatchedPackages.slice(0, 4).map((m) => (
+                  <li key={m} className="break-all">{m}</li>
+                ))}
+                {outcome.mismatchedPackages.length > 4 && (
+                  <li>……等 {outcome.mismatchedPackages.length} 项</li>
+                )}
+              </ul>
+            </div>
+          )}
         </div>
+      )}
 
-        {compatItems.length === 0 ? (
-          <p className="text-xs text-ink-faint">源实例当前未检测到已安装插件。</p>
-        ) : (
-          <div className="space-y-1.5 text-xs text-ink-muted">
-            {buckets.incompatible.length > 0 && (
-              <div className="rounded-md bg-danger/5 p-2 text-danger ring-1 ring-inset ring-danger/20">
-                <div className="font-medium">不兼容（{buckets.incompatible.length}）：</div>
-                <ul className="mt-1 list-disc pl-4">
-                  {buckets.incompatible.slice(0, 5).map((p) => (
-                    <li key={p.registryId} className="break-all">
-                      {p.registryId} · {p.engineRange ?? '未声明'} — {p.reason}
-                    </li>
-                  ))}
-                  {buckets.incompatible.length > 5 && <li>……等 {buckets.incompatible.length} 项</li>}
-                </ul>
-              </div>
-            )}
-
-            {buckets.confirmed.length > 0 && (
-              <div>
-                <span className="font-medium text-ok">已确认兼容：</span>
-                {buckets.confirmed
-                  .slice(0, 4)
-                  .map((p) => `${p.registryId}${p.engineRange ? ` (${p.engineRange})` : ''}`)
-                  .join('、')}
-                {buckets.confirmed.length > 4 && ` 等 ${buckets.confirmed.length} 个`}
-              </div>
-            )}
-
-            {buckets.unknown.length > 0 && (
-              <div>
-                <span className="font-medium text-warn">未知（未声明或无法解析 engines.dsh）：</span>
-                {buckets.unknown
-                  .slice(0, 4)
-                  .map((p) => p.registryId)
-                  .join('、')}
-                {buckets.unknown.length > 4 && ` 等 ${buckets.unknown.length} 个`}
-                ；需启动副本实测。
-              </div>
-            )}
-          </div>
-        )}
-
-        {outcome.linkFailures.length > 0 && (
-          <div className="text-xs text-warn">
-            {outcome.linkFailures.length} 个内部链接在新版本下无法解析（副本标记为待补依赖）：
-            <ul className="mt-1 list-disc pl-4">
-              {outcome.linkFailures.slice(0, 4).map((f) => (
-                <li key={f} className="break-all">{f}</li>
-              ))}
-              {outcome.linkFailures.length > 4 && <li>……等 {outcome.linkFailures.length} 项</li>}
-            </ul>
-          </div>
-        )}
-
-        {outcome.mismatchedPackages?.length > 0 && (
-          <div className="text-xs text-warn">
-            {outcome.mismatchedPackages.length} 个 profile 内实体插件与目标版本不一致（已在副本内替换或保留，启动报错时按指引重装）：
-            <ul className="mt-1 list-disc pl-4">
-              {outcome.mismatchedPackages.slice(0, 4).map((m) => (
-                <li key={m} className="break-all">{m}</li>
-              ))}
-              {outcome.mismatchedPackages.length > 4 && (
-                <li>……等 {outcome.mismatchedPackages.length} 项</li>
-              )}
-            </ul>
-          </div>
-        )}
-      </div>
-
-      {/* ---- 升级验证报告（已确认 / 未知 / 不兼容） ---- */}
       {!report && !reportError && (
         <div className="rounded-lg bg-surface-sunken/40 px-3 py-2.5 text-xs text-ink-muted ring-1 ring-inset ring-line">
-          下一步：点击下方「启动副本」实测 WebUI 与插件加载，再点击「生成升级报告」汇总已确认 / 未知 / 不兼容证据；也可先点击「比较环境」逐项对照差异。
+          启动副本后可生成升级报告，查看 WebUI 就绪情况和启动记录。
         </div>
       )}
 
       {(report || reportError) && (
         <div className="space-y-2 rounded-lg bg-surface p-3 ring-1 ring-inset ring-line">
-          {reportError && <Notice tone="warn">报告生成失败：{reportError}</Notice>}
+          {reportError && <Notice tone="warn">{reportError}</Notice>}
           {report && (
             <>
               <div className="flex flex-wrap items-center gap-2">
@@ -239,17 +180,26 @@ export function TrialResultView({
                   </ul>
                 </div>
 
-                {/* 不兼容 / 疑似错误 */}
-                {hasIncompatibleOrIssues && (
+                {report.skippedPlugins.length > 0 && (
+                  <details className="rounded-md bg-surface-sunken px-3 py-2">
+                    <summary className="cursor-pointer text-ink">
+                      DSH 本次已跳过 {report.skippedPlugins.length} 个插件条目 · 查看详情
+                    </summary>
+                    <p className="mt-2">以下为 DSH 的启动记录。PHL 未修改插件开关。</p>
+                    <ul className="mt-1 max-h-40 list-disc space-y-1 overflow-auto pl-4">
+                      {report.skippedPlugins.map((line, i) => (
+                        <li className="break-all font-mono text-2xs" key={i}>{line}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {hasIssues && (
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-1.5">
-                      <Badge tone="danger">不兼容 / 疑似错误</Badge>
+                      <Badge tone="danger">需要检查</Badge>
                       <span className="text-ink-faint">需要排查或回退的风险信号</span>
                     </div>
                     <ul className="list-disc pl-5 text-warn">
-                      {buckets.incompatible.length > 0 && (
-                        <li>{buckets.incompatible.length} 个插件声明与目标版本不兼容（见上方插件兼容性列表）。</li>
-                      )}
                       {report.linkFailures.length > 0 && (
                         <li>提交时 {report.linkFailures.length} 个内部链接未能重定向（副本标记待补依赖）。</li>
                       )}
@@ -258,8 +208,8 @@ export function TrialResultView({
                       )}
                       {report.errorLines.length > 0 && (
                         <li>
-                          启动日志中 {report.errorLines.length}{' '}
-                          行疑似错误（启发式摘录，需人工判读，token 已脱敏）：
+                          启动时发现 {report.errorLines.length}{' '}
+                          条疑似错误（需人工判读，token 已脱敏）：
                           <ul className="mt-1 list-disc pl-4">
                             {report.errorLines.slice(0, 4).map((line, i) => (
                               <li key={i} className="break-all font-mono text-2xs">{line}</li>
@@ -285,9 +235,6 @@ export function TrialResultView({
                       <li>
                         WebUI：{report.webuiDetail}（{report.exitNote}）
                       </li>
-                    )}
-                    {buckets.unknown.length > 0 && (
-                      <li>{buckets.unknown.length} 个插件未声明或无法解析 engines.dsh 兼容范围。</li>
                     )}
                     {report.sessions && report.sessions.unreadable.length > 0 && (
                       <li>另有 {report.sessions.unreadable.length} 个会话不可读（未计入数量）。</li>

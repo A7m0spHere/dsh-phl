@@ -58,6 +58,7 @@ pub async fn list_dsh_versions(registry_base: String) -> Result<Vec<DshVersionMe
                 released_at,
                 size: entry.size,
                 requires_node: entry.requires_node,
+                node_range: entry.node_range,
                 notes,
                 latest: false, // decided by mark_upstream_latest over the merged list
                 legacy,
@@ -95,6 +96,7 @@ pub async fn list_dsh_versions(registry_base: String) -> Result<Vec<DshVersionMe
             released_at: rel.published_at.clone(),
             size: 0,
             requires_node: Vec::new(),
+            node_range: None,
             notes: rel.notes.clone(),
             latest: false, // decided by mark_upstream_latest over the merged list
             legacy: false,
@@ -125,6 +127,7 @@ pub(crate) struct NpmEntry {
     /// Node majors from the package's `engines.node`; empty means the
     /// registry did not declare one, which is "unknown", not "none".
     requires_node: Vec<u32>,
+    node_range: Option<String>,
     tarball: String,
     integrity: Option<String>,
     semver: Option<semver::Version>,
@@ -172,8 +175,8 @@ struct NpmDist {
     unpacked_size: Option<u64>,
 }
 
-/// `engines.node` is a semver *range* ("^20 || >=22"), but the UI and the
-/// launch check want concrete majors. Probing candidate majors is more
+/// `engines.node` is a semver *range* ("^20 || >=22"), but older clients
+/// use concrete majors for display. Probing candidate majors is more
 /// honest than trying to invert the range: `>=18.17` has to keep counting 18
 /// as supported, which a naive lower-bound read would get wrong.
 ///
@@ -244,6 +247,7 @@ pub(crate) async fn npm_catalog(
                 published_at,
                 size,
                 requires_node,
+                node_range: pv.engines.node,
                 tarball: pv.dist.tarball,
                 integrity: pv.dist.integrity,
                 semver: sem,
@@ -306,6 +310,7 @@ mod latest_badge_tests {
             released_at: "2026-09-10T00:00:00.000Z".into(),
             size: if pending_publish { 0 } else { 1 },
             requires_node: vec![],
+            node_range: None,
             notes: vec![],
             latest: false,
             legacy: false,
@@ -329,6 +334,7 @@ mod latest_badge_tests {
                 published_at: "2026-09-10T00:00:00.000Z".into(),
                 size: 1,
                 requires_node: vec![],
+                node_range: None,
                 tarball: format!("https://registry/{version}.tgz"),
                 integrity: None,
                 semver: parse_semver(version),

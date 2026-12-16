@@ -197,7 +197,7 @@ export function ProviderFields({
         />
       </Field>
       <Field
-        label="标识（写入 settings.yaml 的键名）"
+        label="标识（模型配置中的供应商名称）"
         hint={
           form.name.trim()
             ? undefined

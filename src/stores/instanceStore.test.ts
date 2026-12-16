@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   createSnapshot: vi.fn(), restoreSnapshot: vi.fn(), deleteSnapshot: vi.fn(),
   onExit: null as null | ((event: { instanceId: string; pid: number; code: number | null }) => void),
   onPageError: null as null | ((event: { instanceId: string; logPath: string; detail: string }) => void),
-  revealPath: vi.fn(),
+  push: vi.fn(),
 }))
 vi.mock('@/services', async () => ({
   ...await import('@/services/repository'),
@@ -19,7 +19,6 @@ vi.mock('@/lib/desktop', () => ({
   openDshWebUi: mocks.openDshWebUi,
   onInstanceExited: async (handler: typeof mocks.onExit) => { mocks.onExit = handler; return () => {} },
   onWebuiPageError: async (handler: typeof mocks.onPageError) => { mocks.onPageError = handler; return () => {} },
-  revealPath: mocks.revealPath,
 }))
 // The lifecycle/snapshot actions read catalog state through the storeRefs
 // seam (acyclic module graph); mocking that seam replaces the old
@@ -27,7 +26,7 @@ vi.mock('@/lib/desktop', () => ({
 vi.mock('./storeRefs', () => ({ registerInstanceStore: vi.fn(), registerCatalogStore: vi.fn(), catalogState: () => ({
   pluginTransfers: {}, versionById: vi.fn(), runtimeById: vi.fn(),
 }) }))
-vi.mock('./uiStore', () => ({ useUIStore: { getState: () => ({ toast: mocks.toast }) } }))
+vi.mock('./uiStore', () => ({ useUIStore: { getState: () => ({ toast: mocks.toast, push: mocks.push }) } }))
 
 import { useInstanceStore } from './instanceStore'
 
@@ -206,11 +205,11 @@ describe('instance lifecycle', () => {
     expect(state.lastWebuiError!.causes[0]).toContain('dsh-bonk-pet')
     expect(state.lastWebuiError!.causes[0]).toContain('settingsScope')
     expect(mocks.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'error', action: expect.objectContaining({ label: '查看报错日志' }) }),
+      expect.objectContaining({ kind: 'error', action: expect.objectContaining({ label: '故障排查' }) }),
     )
-    // The action button reveals the log the shell already wrote.
+    // The action opens the affected instance with recovery options.
     state.lastWebuiError && mocks.toast.mock.calls.at(-1)![0].action.run()
-    expect(mocks.revealPath).toHaveBeenCalledWith('E:/x/logs/webui-errors.log')
+    expect(mocks.push).toHaveBeenCalledWith({ name: 'instance', id: 'test' })
   })
 
   it('dedupes a re-reported identical boot failure inside the toast window', () => {

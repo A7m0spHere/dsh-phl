@@ -376,7 +376,7 @@ fn command_is_built_for_the_web_entry() {
     let (program, args, env) = build_command(
         &root,
         "0.1.0",
-        "node-22",
+        resolve_node(&root, "node-22").unwrap(),
         3081,
         &["--verbose".into()],
         &dsh_home,
@@ -426,14 +426,14 @@ fn missing_version_or_runtime_is_refused_up_front() {
     std::fs::write(root.join("versions/0.1.0/lib/bin.js"), "// bin").unwrap();
 
     let dsh_home = root.join("instances/i/dsh-home");
-    let err = build_command(&root, "0.1.0", "node-22", 3080, &[], &dsh_home).unwrap_err();
+    let err = resolve_node(&root, "node-22").unwrap_err();
     assert!(err.contains("Runtime node-22 未安装"), "{err}");
 
     let fake_node = process::runtime_bin_dir(&root, "node-22").join(node_binary());
     std::fs::create_dir_all(fake_node.parent().unwrap()).unwrap();
     std::fs::write(&fake_node, "bin").unwrap();
     std::fs::remove_dir_all(root.join("versions/0.1.0")).unwrap();
-    let err = build_command(&root, "0.1.0", "node-22", 3080, &[], &dsh_home).unwrap_err();
+    let err = build_command(&root, "0.1.0", fake_node, 3080, &[], &dsh_home).unwrap_err();
     assert!(err.contains("lib/bin.js"), "{err}");
 
     let _ = std::fs::remove_dir_all(&root);
@@ -451,7 +451,8 @@ fn system_runtime_runs_the_resolved_node() {
     std::fs::write(root.join("versions/0.1.0/lib/bin.js"), "// bin").unwrap();
 
     let resolved = crate::discovery::inspect::resolve_system_node();
-    let built = build_command(&root, "0.1.0", "node-system", 3080, &[], &root.join("h"));
+    let built = resolve_node(&root, "node-system")
+        .and_then(|node| build_command(&root, "0.1.0", node, 3080, &[], &root.join("h")));
     match resolved {
         // This host has a Node: launch runs that exact binary, absolutely.
         Some((node, _)) => {

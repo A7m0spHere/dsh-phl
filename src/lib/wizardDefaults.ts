@@ -1,4 +1,5 @@
 import type { DshVersion, Runtime } from '@/types'
+import { nodeVerdict } from './nodeCompatibility'
 import { isRuntimeInstallable, isVersionInstallable } from '@/types'
 
 /**
@@ -30,19 +31,23 @@ export function pickDefaultVersion(
 export function pickDefaultRuntime(
   runtimes: readonly Runtime[],
   version: DshVersion,
+  preferredId?: string | null,
 ): Runtime | undefined {
-  return runtimes
-    .filter((runtime) => !runtime.legacy && isRuntimeCompatible(runtime, version))
-    .filter((runtime) => runtime.state.kind === 'installed' || isRuntimeInstallable(runtime))
-    .sort((a, b) =>
-      Number(b.state.kind === 'installed') - Number(a.state.kind === 'installed') ||
-      Number(b.lts) - Number(a.lts) ||
-      b.version.localeCompare(a.version, undefined, { numeric: true }),
-    )[0]
+  const options = runtimes
+    .filter((runtime) => !runtime.legacy && (runtime.state.kind === 'installed' || isRuntimeInstallable(runtime)))
+    .map((runtime) => ({ runtime, verdict: nodeVerdict(runtime, version) }))
+    .filter(({ verdict }) => verdict !== 'mismatch')
+  return options.sort((a, b) =>
+    Number(b.verdict === 'match') - Number(a.verdict === 'match') ||
+    Number(b.runtime.id === preferredId) - Number(a.runtime.id === preferredId) ||
+    Number(b.runtime.state.kind === 'installed') - Number(a.runtime.state.kind === 'installed') ||
+    Number(b.runtime.lts) - Number(a.runtime.lts) ||
+    b.runtime.version.localeCompare(a.runtime.version, undefined, { numeric: true }),
+  )[0]?.runtime
 }
 
 export function isRuntimeCompatible(runtime: Runtime, version: DshVersion): boolean {
-  return version.requiresNode.length === 0 || version.requiresNode.includes(runtime.major)
+  return nodeVerdict(runtime, version) !== 'mismatch'
 }
 
 /** A first-run recommendation must have both a usable release and a Node. */

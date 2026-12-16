@@ -26,7 +26,7 @@ import {
   type PluginTransferState,
 } from '@/stores'
 import { useShallow } from 'zustand/react/shallow'
-import { latestRelease, type Plugin, type PluginEngineCompat } from '@/types'
+import { latestRelease, type Plugin } from '@/types'
 import type { PluginHealthReport } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
 import { isInstanceLiveForSnapshot } from '@/types/instance'
@@ -214,7 +214,7 @@ export function PluginsPage() {
    * keeps the input itself responsive: the field updates immediately, the
    * results catch up a frame or two later.
    */
-  const deferredQuery = useDeferredValue(query)
+  const deferredQuery = useDeferredValue(tab === 'registry' ? query : '')
   const states = useInstanceStore((s) => s.states)
 
   /**
@@ -265,41 +265,6 @@ export function PluginsPage() {
     if (tab === 'updates' && instance) void refreshLatest(instance.id)
   }, [tab, instance, refreshLatest])
 
-  const compatibility = (plugin: Plugin, version: string) => {
-    const release = plugin.releases.find((r) => r.version === version)
-    if (!release || !instance) return 'unknown' as const
-    if (release.compatible.includes(instance.versionId)) return 'ok' as const
-    if (release.incompatible?.includes(instance.versionId)) return 'bad' as const
-    return 'unknown' as const
-  }
-
-  // engines.dsh verdicts (issue #10): read-only backend evaluation of every
-  // installed package's own claim against this instance's DSH binding. The
-  // list is keyed by registry id — the id the marker and cordis.patch.yml
-  // agree on — so rows join without guessing from display names.
-  const [engineCompat, setEngineCompat] = useState<PluginEngineCompat[]>([])
-  useEffect(() => {
-    if (!instance) {
-      setEngineCompat([])
-      return
-    }
-    let alive = true
-    void repository.installedPluginCompat(instance.id).then((rows) => {
-      if (alive) setEngineCompat(rows)
-    })
-    return () => {
-      alive = false
-    }
-    // Depends on the instance OBJECT, not just its id: an install/uninstall
-    // swaps the store's instance record, and the verdicts must follow without
-    // a scope round-trip (review R6).
-  }, [instance])
-  const compatByRegistry = useMemo(() => {
-    const map = new Map<string, PluginEngineCompat>()
-    for (const row of engineCompat) map.set(row.registryId, row)
-    return map
-  }, [engineCompat])
-
   // 插件环境体检 (issue #9): read-only diagnosis on demand, refreshed after
   // each user-chosen repair with the fresh post-repair report.
   const [health, setHealth] = useState<PluginHealthReport | null>(null)
@@ -331,6 +296,7 @@ export function PluginsPage() {
   )
 
   const registry = useMemo(() => {
+    if (tab !== 'registry') return []
     const q = deferredQuery.trim().toLowerCase()
     const filtered = plugins.filter((p) => {
       if (category !== 'all' && p.category !== category) return false
@@ -349,7 +315,7 @@ export function PluginsPage() {
       if (sort === 'newest') return (b.addedAt ?? '').localeCompare(a.addedAt ?? '')
       return b.downloads - a.downloads
     })
-  }, [plugins, deferredQuery, category, source, sort])
+  }, [tab, plugins, deferredQuery, category, source, sort])
 
   const categories = useMemo(() => {
     const present = new Set(plugins.map((p) => p.category))
@@ -394,38 +360,38 @@ export function PluginsPage() {
     setDiscoverOpen(true)
   }, [plugins.length, reroll])
 
+  // Keep the catalog join and update checks independent of search input.
+  const installedRows = useMemo(() => {
+    if (!instance) return []
+    return instance.plugins.map((ip) => {
+      const meta = catalogPluginForInstall(plugins, ip)
+      const check = latestVersions[meta?.id ?? ip.pluginId]
+      // Single source of truth for the update interpretation (§M4/R5): the
+      // "not up to date" claim only fires when we KNOW a newer version, and
+      // checking / error / unresolvable render as an explicit state below.
+      const { newest, outdated } = resolveUpdate({
+        check,
+        seedLatest: meta ? latestRelease(meta)?.version : undefined,
+        installedVersion: ip.version,
+        linked: !!ip.linked || ip.manageable === false,
+      })
+      const name = ip.displayName ?? meta?.name ?? linkedPluginNames[ip.pluginId] ?? ip.pluginId
+      return {
+        ...ip,
+        meta,
+        name,
+        searchName: name.toLowerCase(),
+        newest,
+        outdated,
+        check,
+      }
+    })
+  }, [instance, plugins, latestVersions])
 
   const installed = useMemo(() => {
-    if (!instance) return []
     const q = query.trim().toLowerCase()
-    return instance.plugins
-      .map((ip) => {
-        const meta = catalogPluginForInstall(plugins, ip)
-        const check = latestVersions[meta?.id ?? ip.pluginId]
-        // Single source of truth for the update interpretation (§M4/R5): the
-        // "not up to date" claim only fires when we KNOW a newer version, and
-        // checking / error / unresolvable render as an explicit state below.
-        const { newest, outdated } = resolveUpdate({
-          check,
-          seedLatest: meta ? latestRelease(meta)?.version : undefined,
-          installedVersion: ip.version,
-          linked: !!ip.linked || ip.manageable === false,
-        })
-        return {
-          ...ip,
-          meta,
-          name: ip.displayName ?? meta?.name ?? linkedPluginNames[ip.pluginId] ?? ip.pluginId,
-          newest,
-          outdated,
-          check,
-          compat: meta ? compatibility(meta, ip.version) : ('unknown' as const),
-          engine: compatByRegistry.get(ip.registryId ?? ''),
-        }
-      })
-      .filter((p) => !q || p.name.toLowerCase().includes(q))
-    // `compatibility` closes over the scoped instance deliberately.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instance, plugins, latestVersions, query, compatByRegistry])
+    return q ? installedRows.filter((p) => p.searchName.includes(q)) : installedRows
+  }, [installedRows, query])
 
   // Update-check health across the instance's checkable plugins (§R5), driven
   // by the explicit state — used for the re-check affordance and to stop the
@@ -437,17 +403,15 @@ export function PluginsPage() {
   // switching 已安装 → 插件库 blanked the whole page.
   const checkCounts = useMemo(() => {
     const c = { checking: 0, failed: 0, unresolvable: 0 }
-    if (!instance) return c
-    for (const ip of instance.plugins) {
+    for (const ip of installedRows) {
       if (ip.linked || ip.manageable === false) continue
-      const meta = catalogPluginForInstall(plugins, ip)
-      const st = latestVersions[meta?.id ?? ip.pluginId]?.status
+      const st = ip.check?.status
       if (st === 'checking') c.checking++
       else if (st === 'error') c.failed++
       else if (st === 'unresolvable') c.unresolvable++
     }
     return c
-  }, [instance, latestVersions, plugins])
+  }, [installedRows])
 
   // Only the instance-scoped views (installed / updates) require an instance.
   // The market itself is always browsable — installs are where a target
@@ -503,7 +467,7 @@ export function PluginsPage() {
         instances={instances}
         scope={scope}
         repoShots={repoShots}
-        installedVersion={installedEntry(detail.id)?.version}
+        installed={installedEntry(detail.id)}
         installing={!!installState(detail.id)}
         setDetailId={setDetailId}
         setScope={setScope}
@@ -569,7 +533,6 @@ export function PluginsPage() {
       {tab === 'registry' ? (
         <PluginRegistryView
           instance={instance}
-          dshVersionName={dshVersion?.name}
           pluginsOffline={pluginsOffline}
           pluginsError={pluginsError ?? null}
           pluginsOrigin={pluginsOrigin}

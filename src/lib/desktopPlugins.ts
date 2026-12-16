@@ -1,6 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
-import type { PluginSource, PluginEngineCompat, PluginCatalogSource, PluginChannelVersion, PluginMatrixTarget } from '@/types'
+import type { PluginSource, PluginEngineCompat, PluginCatalogSource, PluginChannelVersion, PluginRequirements, PluginMatrixTarget } from '@/types'
 import type { RemoteInstanceRecord } from './desktopInstances'
 
 /**
@@ -129,8 +129,8 @@ export async function installedPluginCompat(instanceId: string): Promise<PluginE
   return invoke<PluginEngineCompat[]>('installed_plugin_compat', { instanceId })
 }
 
-export async function pluginTargetCompat(dshRange: string, versionIds: string[]) {
-  return invoke<Record<string, import('@/types').PluginTargetCompat>>('plugin:plugin-matrix|plugin_target_compat', { dshRange, versionIds })
+export async function pluginTargetCompat(target: PluginRequirements, instanceIds: string[]) {
+  return invoke<Record<string, import('@/types').PluginTargetCompat>>('plugin:plugin-matrix|plugin_target_compat', { target, instanceIds })
 }
 
 /** Mirrors the Rust `PluginHealthFinding` (issue #9). */

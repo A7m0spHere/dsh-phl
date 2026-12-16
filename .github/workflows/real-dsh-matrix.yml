@@ -9,7 +9,7 @@
 # date and the runner's exact DSH/PHL/Node/OS versions.
 #
 # Platform rows follow what the runners can exercise: windows-latest and
-# macos-latest. Any platform/step not executed stays 未验证 in the matrix —
+# macos-latest, plus a Linux process-adoption check. Any platform/step not executed stays 未验证 in the matrix —
 # a green CI elsewhere is never evidence for it.
 
 name: real-dsh-matrix
@@ -31,11 +31,15 @@ concurrency:
 
 jobs:
   matrix:
-    name: real-DSH matrix (${{ matrix.os }})
+    name: real-DSH matrix (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        node: ['22', '24.22.3', '26.13.1']
+        include:
+          - os: ubuntu-24.04
+            node: '24.22.3'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -47,7 +51,12 @@ jobs:
       # The lane drives real DSH with the host Node (see real_dsh.rs).
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
+
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -63,14 +72,29 @@ jobs:
       - run: npm run build
         working-directory: .
 
+      - if: runner.os == 'Linux'
+        run: cargo test --locked --lib launch::
+
       - name: Real-DSH compatibility lane (opt-in; not a gate)
         env:
           PHL_REAL_DSH: '1'
+          DSH_TELEMETRY_DISABLED: '1'
+          MATRIX_NODE: ${{ matrix.node }}
+          LEGACY_FILTER: ${{ inputs.with-runtime && 'real_' || 'real_dsh' }}
         shell: bash
-        run: >
-          cargo test --lib --locked
-          ${{ inputs.with-runtime && 'real_' || 'real_dsh' }}
-          -- --ignored --nocapture --test-threads=1
+        run: |
+          set -euo pipefail
+          if [[ "$MATRIX_NODE" == 22 ]]; then
+            args=("$LEGACY_FILTER" -- --ignored --skip real_dsh_03x)
+            expected=real_dsh_02x_compatibility_matrix
+          else
+            args=(real_dsh_03x -- --ignored)
+            expected=real_dsh_03x_compatibility_matrix
+          fi
+          # A target excluded by cfg would otherwise report success with zero tests.
+          cargo test --lib --locked "${args[@]}" --list > matrix-tests.txt
+          grep -F "$expected: test" matrix-tests.txt
+          cargo test --lib --locked "${args[@]}" --nocapture --test-threads=1
 
       # The launch logs live under the session's throwaway temp root and are
       # cleaned up on success; the job log IS the evidence. Persist it so a
@@ -87,6 +111,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-dsh-matrix-${{ matrix.os }}
+          name: real-dsh-matrix-${{ matrix.os }}-${{ matrix.node }}
           path: src-tauri/matrix-evidence
           if-no-files-found: warn

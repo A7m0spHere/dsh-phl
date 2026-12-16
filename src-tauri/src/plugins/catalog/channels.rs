@@ -2,6 +2,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use super::{http_client, Packument, PluginSourceWire, HTTP_TIMEOUT};
+use crate::plugins::engines::Requirements;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -20,6 +21,7 @@ pub struct ChannelVersion {
     version: String,
     label: String,
     dsh_range: Option<String>,
+    requirements: Option<Requirements>,
 }
 
 fn classify(version: &str) -> Option<(Version, Channel)> {
@@ -72,15 +74,13 @@ fn npm_versions(packument: &Packument) -> Vec<ChannelVersion> {
                         .max_by(|left, right| left.0.cmp(&right.0))
                         .map(|(_, version)| version)
                 })?;
+            let requirements = packument.versions[selected].requirements.clone();
             Some(ChannelVersion {
                 channel,
                 version: selected.clone(),
                 label: selected.clone(),
-                dsh_range: packument.versions[selected]
-                    .engines
-                    .get("dsh")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned),
+                dsh_range: requirements.engine_range(),
+                requirements: Some(requirements),
             })
         })
         .collect()
@@ -150,6 +150,7 @@ pub(crate) async fn load(
                         version: tag.clone(),
                         label: tag.clone(),
                         dsh_range: None,
+                        requirements: None,
                     });
                 } else if channel == Channel::Alpha {
                     if let Some(sha) = &head {
@@ -158,6 +159,7 @@ pub(crate) async fn load(
                             version: sha.clone(),
                             label: sha[..7].into(),
                             dsh_range: None,
+                            requirements: None,
                         });
                     }
                 }
@@ -166,7 +168,11 @@ pub(crate) async fn load(
                 .iter_mut()
                 .find(|item| item.channel == Channel::Stable)
             {
-                stable.dsh_range = github_engine_range(&repo, &stable.version).await;
+                stable.requirements = github_requirements(&repo, &stable.version).await;
+                stable.dsh_range = stable
+                    .requirements
+                    .as_ref()
+                    .and_then(Requirements::engine_range);
             }
             Ok(choices)
         }
@@ -174,9 +180,9 @@ pub(crate) async fn load(
     }
 }
 
-async fn github_engine_range(repo: &str, reference: &str) -> Option<String> {
+async fn github_requirements(repo: &str, reference: &str) -> Option<Requirements> {
     let sha = crate::plugins::security::resolve_commit_at_ref(repo, reference).await?;
-    let package: serde_json::Value = http_client()
+    http_client()
         .get(format!(
             "https://raw.githubusercontent.com/{repo}/{sha}/package.json"
         ))
@@ -187,8 +193,7 @@ async fn github_engine_range(repo: &str, reference: &str) -> Option<String> {
         .ok()?
         .json()
         .await
-        .ok()?;
-    crate::plugins::engines::engine_range_of(&package)
+        .ok()
 }
 
 async fn github_releases(repo: &str) -> Result<Vec<Release>, String> {

@@ -15,7 +15,7 @@ pub(crate) enum ProcessState {
 #[derive(Clone, Debug, Default)]
 pub struct Probe {
     pub state: ProcessState,
-    /// Executable identity. macOS is kernel-canonicalized; non-macOS Unix
+    /// Executable identity. macOS and Linux use kernel paths; other Unix
     /// retains its pre-existing ps command-text behavior; Windows reports the
     /// process image path.
     pub exe_path: Option<String>,
@@ -25,7 +25,7 @@ pub struct Probe {
     pub process_start_token: Option<String>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[derive(Debug)]
 struct OsIdentity {
     exe_path: String,
@@ -33,14 +33,14 @@ struct OsIdentity {
     created_at_ms: Option<i64>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn same_process_start_token(stored: &Option<String>, observed: &Option<String>) -> bool {
     matches!((stored.as_deref(), observed.as_deref()), (Some(a), Some(b)) if a == b)
 }
 
 /// Is this pid still the same process we recorded? Windows uses a manual
 /// advapi32-style FFI query (matching `credentials.rs`). Unix uses `ps` for
-/// liveness/zombie state; macOS replaces `comm` identity with a kernel path and
+/// liveness/zombie state; macOS and Linux replace `comm` identity with a kernel path and
 /// birth token. Other Unix targets retain the existing ps-based behavior.
 pub(crate) fn probe_process(pid: u32) -> Probe {
     #[cfg(windows)]
@@ -60,7 +60,7 @@ pub(crate) fn probe_process(pid: u32) -> Probe {
 /// parse on a Windows host too.
 ///
 /// The state column comes first. Trailing command text is retained only for
-/// legacy non-macOS Unix callers; macOS production probes omit it. A zombie
+/// legacy Unix callers; macOS and Linux production probes omit it. A zombie
 /// reports `Exited` — it has already terminated, and the row survives only
 /// until its parent reaps it. For a stop that distinction is the whole game:
 /// treating a zombie as running makes a successful termination wait out its
@@ -110,10 +110,9 @@ pub(crate) fn probe_from_ps_line(line: &str, expected_pid: u32, now_ms: i64) -> 
     };
     Probe {
         state: ProcessState::Alive,
-        // On macOS production probes omit comm and fill identity only from
-        // libproc. Other Unix targets retain the prior command-text behavior.
+        // On macOS and Linux, production probes omit comm. Other Unix targets retain the prior command-text behavior.
         exe_path: (!comm.is_empty()).then(|| comm.to_string()),
-        // On macOS the exact process_start_token, not rounded etime, gates
+        // On macOS and Linux the exact process_start_token, not rounded etime, gates
         // adoption; other Unix targets retain their existing policy.
         created_at_ms: Some(now_ms - elapsed_ms),
         process_start_token: None,
@@ -195,9 +194,9 @@ mod unix {
     pub fn probe(pid: u32) -> Probe {
         let mut command = std::process::Command::new("ps");
         command.args(["-p", &pid.to_string(), "-o"]);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         command.arg("state=,pid=,etime=");
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         command.arg("state=,pid=,etime=,comm=");
         let out = match command.output() {
             Ok(out) => out,
@@ -223,7 +222,7 @@ mod unix {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         let mut probe = probe_from_ps_line(line, pid, now_ms);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if probe.state == super::ProcessState::Alive {
             // A ps row only establishes that this PID is alive. Do not infer
             // executable identity from `comm`, argv[0], or elapsed seconds.
@@ -235,7 +234,7 @@ mod unix {
             if let Some(identity) = super::os_identity::read(pid) {
                 probe.exe_path = Some(identity.exe_path);
                 probe.process_start_token = Some(identity.start_token);
-                probe.created_at_ms = identity.created_at_ms;
+                probe.created_at_ms = identity.created_at_ms.or(probe.created_at_ms);
             } else {
                 probe.created_at_ms = None;
             }
@@ -243,6 +242,10 @@ mod unix {
         probe
     }
 }
+
+#[cfg(target_os = "linux")]
+#[path = "linux_identity.rs"]
+mod os_identity;
 
 #[cfg(target_os = "macos")]
 mod os_identity {

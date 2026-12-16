@@ -19,6 +19,7 @@ interface DshVersionShape {
   releasedAt: string
   size: number
   requiresNode: number[]
+  nodeRange?: string | null
   notes: string[]
   latest?: boolean
   legacy?: boolean
@@ -26,6 +27,7 @@ interface DshVersionShape {
 }
 
 export interface InstalledVersionInfo {
+  nodeRange?: string | null
   name: string
   installedAt: string
   /** `healthy` | `degraded` (dependency pruning happened at install). */

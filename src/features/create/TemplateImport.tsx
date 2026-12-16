@@ -13,12 +13,6 @@ import {
 } from '@/lib/desktop'
 import { installTemplatePlugins, templateToDraft } from '@/services/templates'
 
-const VERDICT_BADGE: Record<string, { tone: 'ok' | 'danger' | 'warn'; label: string }> = {
-  compatible: { tone: 'ok', label: '自述兼容' },
-  incompatible: { tone: 'danger', label: '自述不兼容' },
-  unknown: { tone: 'warn', label: '自述未知' },
-}
-
 /**
  * 「从模板文件创建」(issue #13): pick a .phl-template.json, preview it
  * offline (downloads needed, per-plugin engines.dsh verdicts, exclusions),
@@ -186,21 +180,25 @@ export function TemplateImportSection() {
           ))}
           {preview.plugins.length > 0 && (
             <ul className="space-y-1 rounded-md bg-surface-sunken/60 p-2.5">
-              {preview.plugins.map((p) => {
-                const badge = VERDICT_BADGE[p.engineVerdict]
-                return (
-                  <li key={p.registryId} className="flex flex-wrap items-center gap-2">
-                    <Badge tone={badge.tone}>{badge.label}</Badge>
-                    <span className="text-ink">{p.registryId}</span>
-                    <span className="font-mono text-xs text-ink-faint">{p.version}</span>
-                    {!p.enabled && <Badge tone="neutral">按模板停用</Badge>}
-                    {p.sourceStatus === 'missing' && (
-                      <span className="text-xs text-warn">缺来源记录，需手动安装</span>
-                    )}
-                  </li>
-                )
-              })}
+              {preview.plugins.map((p) => (
+                <li key={p.registryId} className="flex flex-wrap items-center gap-2">
+                  <span className="text-ink">{p.registryId}</span>
+                  <span className="font-mono text-xs text-ink-faint">{p.version}</span>
+                  {!p.enabled && <Badge tone="neutral">按模板停用</Badge>}
+                  {p.sourceStatus === 'missing' && (
+                    <span className="text-xs text-warn">缺来源记录，需手动安装</span>
+                  )}
+                </li>
+              ))}
             </ul>
+          )}
+          {file.plugins.some((p) => p.engineRange) && (
+            <details className="text-xs text-ink-faint">
+              <summary className="cursor-pointer">技术信息 · 模板记录的 engines.dsh 声明</summary>
+              {file.plugins.filter((p) => p.engineRange).map((p) => (
+                <div key={p.registryId} className="mt-1 break-words">{p.registryId} · {p.engineRange}</div>
+              ))}
+            </details>
           )}
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Input

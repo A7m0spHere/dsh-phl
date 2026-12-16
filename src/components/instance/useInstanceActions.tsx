@@ -243,7 +243,7 @@ export function useInstanceActions(instance: Instance | undefined) {
       const ok = await ui.confirm({
         title: `导出「${instance.name}」的实例模板`,
         message:
-          '模板记录 DSH 版本、Runtime、非敏感设置与受管插件清单（精确版本与启停），创建时可按插件自述的 engines.dsh 预检兼容性。不包含插件文件、会话、附件、工作区与凭据值——它是复现清单，不是备份。',
+          '模板记录 DSH 版本、Runtime、非敏感设置与受管插件清单（精确版本与启停），可在技术信息中查看导出时记录的 engines.dsh 声明。不包含插件文件、会话、附件、工作区与凭据值——它是复现清单，不是备份。',
         confirmLabel: '导出',
       })
       if (!ok) return
@@ -286,13 +286,6 @@ export function useInstanceActions(instance: Instance | undefined) {
         icon: running ? <Square size={13} /> : <Play size={13} />,
         onSelect: () => useInstanceStore.getState().toggle(id),
       },
-      ...(isDesktop ? [{
-        id: 'safe-start',
-        label: '以安全模式启动',
-        icon: <Shield size={13} />,
-        disabled: status !== 'stopped' && status !== 'error',
-        onSelect: startSafeMode,
-      }] : []),
       {
         id: 'open',
         label: '打开 WebUI',
@@ -372,6 +365,21 @@ export function useInstanceActions(instance: Instance | undefined) {
         separated: true,
         onSelect: revealFolder,
       },
+      ...(isDesktop ? [{
+        id: 'troubleshoot',
+        label: '故障排查',
+        icon: <Shield size={13} />,
+        disabled: status !== 'stopped' && status !== 'error',
+        onSelect: async () => {
+          const confirmed = await useUIStore.getState().confirm({
+            title: '故障排查 · ' + instance.name,
+            message: '以安全模式启动，使用 DSH 随包组件、临时设置和独立工作目录。原配置和插件开关保持不变。',
+            detail: '停止后会清理临时目录及本次会话。',
+            confirmLabel: '以安全模式启动',
+          })
+          if (confirmed) await startSafeMode()
+        },
+      }] : []),
       {
         id: 'delete',
         label: '删除实例',

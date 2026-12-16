@@ -1,41 +1,13 @@
-//! Global API provider library + per-instance materialization.
-//!
-//! The problem this solves: DSH keeps its model/provider config in
-//! `$DSH_HOME/settings.yaml`, and PHL isolates every instance behind its own
-//! `DSH_HOME` (see `launch.rs`), so a freshly created instance starts with no
-//! config at all and the user must redo it inside the DSH WebUI. This module
-//! keeps *one* library in PHL (`<root>/config/api.json`) and pushes it into
-//! each instance's `settings.yaml` at create time, on explicit sync, and as a
-//! drift check right before launch.
-//!
-//! Secrets live by reference, not by value: an entry names an environment
-//! variable (`apiKeyEnv`, DSH's own field), so the key is delivered from the
-//! user's environment or DSH's `.credentials.yaml`, and only the *variable name*
-//! is ever written into an instance's `settings.yaml` — so instance directories
-//! and shareable packs stay secret-free (§12 strips credentials on export). PHL's
-//! own library (`<root>/config/api.json`) may hold a user-entered key in
-//! plaintext to deliver at launch (the `api_key` field below), which is a
-//! deliberate product choice, not a leak into the shared/instance surfaces.
-//!
-//! Merge rules (cc-switch's approach, adapted to DSH's layout):
-//! - Only the two DSH sections are touched: `llm-pi-ai.providers.<name>` and
-//!   `agent-default-model`. Providers are keyed by name, so the merge is
-//!   per-provider; every other key in the document survives untouched, and
-//!   because we only ever insert, the DSH built-in (`deepseek-official`) can
-//!   never be dropped by a sync.
-//! - `inheritance: "none"` means PHL never writes the instance again.
-//! - `import` reads an instance's live file back so the first library can be
-//!   seeded from a config the user already made by hand in the DSH UI.
-//!
-//! The file is a `serde_yaml::Value` round-trip: unknown keys keep their
-//! values, but comments and key order in existing files are not preserved —
-//! `settings.yaml` is a machine-owned file that DSH rewrites itself, so that
-//! is the accepted trade-off.
+//! Global provider library and per-instance settings. DSH 0.1.7+ reads
+//! Cordis profile/home patches. Earlier builds use settings.yaml. Only
+//! environment variable names reach either file. Keys stay in the OS store.
+//! Automatic writes seed empty instances. All later changes are explicit.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod catalog;
+pub(crate) mod document;
 mod launch_keys;
 pub(crate) mod library;
 pub(crate) mod models;
@@ -50,9 +22,11 @@ pub use types::{
 };
 pub(crate) use validation::{valid_env_name, valid_provider_name};
 
-use sync::{merge_sections, read_settings, resolve_sections, sync_inner};
+#[cfg(test)]
+use sync::sync_inner;
+use sync::{merge_sections, read_settings, resolve_sections};
 
-/// Key in `settings.yaml` holding the model catalog / providers.
+/// Legacy section names double as the Cordis entry ids.
 const LLM_SECTION: &str = "llm-pi-ai";
 const AGENT_DEFAULT_MODEL: &str = "agent-default-model";
 
@@ -62,6 +36,7 @@ fn api_config_path(root: &Path) -> PathBuf {
     root.join("config").join("api.json")
 }
 
+#[cfg(test)]
 fn settings_path(dir: &Path) -> PathBuf {
     dir.join("dsh-home").join("settings.yaml")
 }
@@ -151,7 +126,9 @@ pub(crate) async fn apply_create_binding(
         return None;
     }
     let config = load_config_file(root).await?;
-    let applied = sync_inner(dir, &binding, &config).await.ok()?;
+    let applied = sync::materialize(dir, &binding, &config, true, None)
+        .await
+        .ok()?;
     let _ = crate::instances::set_instance_api(root, instance_id, &applied).await;
     Some(applied)
 }
@@ -160,3 +137,5 @@ pub(crate) async fn apply_create_binding(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::config as test_config;

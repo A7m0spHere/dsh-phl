@@ -1,3 +1,4 @@
+import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { parseThrownError } from '@/lib/errorCodes'
 import * as desktop from '@/lib/desktop'
 import { registryBase } from './tauriVersions'
@@ -42,9 +43,7 @@ async function launch(
   onProgress: (p: LaunchProgress) => void,
   signal: AbortSignal,
 ): Promise<LaunchOutcome> {
-  // Preconditions live here, not in Rust: the states and the compatibility
-  // matrix come from the catalog, and the failures read with the same titles
-  // as the mock flow did.
+  // Provide actionable errors before starting the backend's live checks.
   if (!ctx.version || ctx.version.state.kind !== 'installed') {
     // An unbound instance (empty binding) is a missing decision, not a
     // missing download — say which, so the hint points at the picker.
@@ -78,12 +77,12 @@ async function launch(
       '前往「运行时」页面安装后重试。',
     )
   }
-  // An empty `requiresNode` means the registry never declared `engines.node`
-  // — that is "unknown", not "nothing is compatible".
-  if (ctx.version.requiresNode.length && !ctx.version.requiresNode.includes(ctx.runtime.major)) {
+  // A system path may now resolve a different binary. Let Rust re-probe it.
+  const conflict = !ctx.runtime.system && runtimeConflict(ctx.runtime, ctx.version)
+  if (conflict) {
     throw new LaunchError(
       'Runtime 与 DSH 版本不匹配',
-      `${ctx.version.name} 要求 Node ${ctx.version.requiresNode.join(' / ')}，当前实例绑定的是 ${ctx.runtime.name}。`,
+      conflict,
       '在实例设置里更换 Runtime，或安装匹配的 Node 版本。',
     )
   }

@@ -1,23 +1,10 @@
-//! `engines.dsh` compatibility semantics (Issue #10).
-//!
-//! Official DSH (0.2.1-alpha.4 起) made a plugin package's own `engines.dsh`
-//! the PRIMARY compatibility claim: the community catalog's verified-version
-//! lists only apply when the field is absent. PHL follows that priority and
-//! refuses to guess — a range that cannot be parsed, a DSH binding that is
-//! not a clean semver, or a missing field all render as "unknown", never as
-//! "incompatible". Individual installs surface the claim as advice. Batch
-//! updates skip instances where the target is known to be incompatible.
-//!
-//! The range syntax is npm's, which is wider than what the `semver` crate
-//! parses directly: `||` alternatives, hyphen ranges, bare partial versions
-//! ("1.2"), `x` wildcards, and whitespace between AND comparators all need
-//! expanding into plain comparator sets first — that expander lives in ONE
-//! place (`versions::range`, shared with the version catalog's
-//! `majors_from_engines`)。Prerelease gating follows
-//! npm: a prerelease DSH version only satisfies a range that names a
-//! prerelease of the same major.minor.patch tuple — the `semver` crate
-//! implements that rule natively, so evaluation after normalization is
-//! exactly npm's `satisfies`.
+//! Static plugin requirements. The matrix checks the proposed package for
+//! each profile; the write guard rechecks the actual staged package under
+//! the instance lock. Neither path changes DSH's loading policy.
+
+mod requirements;
+use requirements::Grants;
+pub use requirements::Requirements;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -35,9 +22,7 @@ pub struct PluginEngineCompat {
     pub plugin_id: String,
     pub registry_id: String,
     pub installed_version: String,
-    /// The raw `engines.dsh` string; `None` when the package does not
-    /// declare one — the legacy catalog-list rule applies then (issue #10
-    /// keeps both sources, engines.dsh first).
+    /// Absent when the package relies on DSH peers or has no declaration.
     pub engine_range: Option<String>,
     /// `compatible` | `incompatible` | `unknown`.
     pub verdict: String,
@@ -50,25 +35,73 @@ pub struct TargetEngineCompat {
     reason: String,
 }
 
-/// Evaluate one release's metadata against the DSH bindings in the matrix.
+/// An exact-version exemption is local to one profile. Even two instances
+/// on the same runtime must receive independent results.
 #[tauri::command]
-pub fn plugin_target_compat(
-    dsh_range: String,
-    version_ids: Vec<String>,
-) -> HashMap<String, TargetEngineCompat> {
-    version_ids
-        .into_iter()
-        .map(|id| {
-            let (verdict, reason) = evaluate(Some(&dsh_range), bare_dsh_version(&id).as_ref());
-            (
-                id,
-                TargetEngineCompat {
-                    verdict: verdict.as_str(),
-                    reason,
-                },
-            )
-        })
-        .collect()
+pub async fn plugin_target_compat(
+    phl: State<'_, crate::paths::PhlState>,
+    target: Requirements,
+    instance_ids: Vec<String>,
+) -> Result<HashMap<String, TargetEngineCompat>, String> {
+    let root = phl.root();
+    let mut results = HashMap::new();
+    for id in instance_ids {
+        let (verdict, reason) = preview_target(&root, &id, &target)
+            .await
+            .unwrap_or_else(|error| (EngineVerdict::Unknown, format!("未验证。{error}")));
+        results.insert(
+            id,
+            TargetEngineCompat {
+                verdict: verdict.as_str(),
+                reason,
+            },
+        );
+    }
+    Ok(results)
+}
+
+async fn preview_target(
+    root: &Path,
+    id: &str,
+    target: &Requirements,
+) -> Result<(EngineVerdict, String), String> {
+    let dir = crate::instances::instance_dir(root, id)?;
+    let manifest = crate::instances::load_manifest(&dir, id).await?;
+    let profile = crate::instances::profile_root_of(&dir, &manifest);
+    let dsh = bare_dsh_version(&manifest.version_id);
+    Ok(target
+        .check(dsh.as_ref(), Some((&profile, &mut Grants::default())))
+        .await)
+}
+
+/// A matrix update re-reads the package in staging. A single install only
+/// reports the declaration already read in staging and never scans a profile.
+pub(super) async fn check_staged(
+    staging: &Path,
+    profile: &Path,
+    dsh: Option<&semver::Version>,
+    stable_update: bool,
+) -> Result<(Option<String>, EngineVerdict, String), String> {
+    let Some(package) = Requirements::read(staging).await else {
+        if stable_update {
+            return Err("目标插件的 package.json 缺失或格式错误，已保留原安装".into());
+        }
+        return Ok((
+            None,
+            EngineVerdict::Unknown,
+            "无法读取插件声明，未验证".into(),
+        ));
+    };
+    let mut grants = Grants::default();
+    let (verdict, reason) = package
+        .check(dsh, stable_update.then_some((profile, &mut grants)))
+        .await;
+    if stable_update && verdict == EngineVerdict::Incompatible {
+        return Err(format!(
+            "目标插件与实例的 DSH 不兼容，已保留原安装。{reason}"
+        ));
+    }
+    Ok((package.engine_range(), verdict, reason))
 }
 
 /// Internal verdict; the wire copy carries it as a plain string so the
@@ -130,10 +163,15 @@ pub(crate) async fn compat_for_installed(
     dsh: Option<semver::Version>,
 ) -> Vec<PluginEngineCompat> {
     let mut out = Vec::with_capacity(plugins.len());
+    let mut grants = Grants::default();
     for (plugin_id, registry_id, version) in plugins {
         let pkg_dir = profile.join("node_modules").join(registry_id);
-        let range = package_engine_range(&pkg_dir).await;
-        let (verdict, reason) = evaluate(range.as_deref(), dsh.as_ref());
+        let package = Requirements::read(&pkg_dir).await;
+        let range = package.as_ref().and_then(Requirements::engine_range);
+        let (verdict, reason) = match package {
+            Some(pkg) => pkg.check(dsh.as_ref(), Some((profile, &mut grants))).await,
+            None => (EngineVerdict::Unknown, "无法读取插件声明，未验证".into()),
+        };
         out.push(PluginEngineCompat {
             plugin_id: plugin_id.clone(),
             registry_id: registry_id.clone(),
@@ -161,34 +199,27 @@ pub(crate) fn evaluate(
     let Some(range) = range.map(str::trim).filter(|r| !r.is_empty()) else {
         return (
             EngineVerdict::Unknown,
-            "插件未声明 engines.dsh，按官方规则沿用兼容性记录判定".into(),
+            "未提供 engines.dsh，版本要求未验证".into(),
         );
     };
-    let Some(reqs) = crate::versions::parse_npm_range(range) else {
+    let Some(matches) = crate::versions::matches_plugin_range(range, dsh) else {
         return (
             EngineVerdict::Unknown,
             format!("engines.dsh 值「{range}」无法按 npm 语义解析，不做兼容性判断"),
         );
     };
-    if reqs.iter().any(|req| req.matches(dsh)) {
+    if matches {
         (
             EngineVerdict::Compatible,
             format!("engines.dsh 声明 {range}，当前 DSH {dsh} 在声明范围内"),
         )
     } else {
-        let mut reason = format!("engines.dsh 声明 {range}，当前 DSH {dsh} 不在声明范围内");
-        if !dsh.pre.is_empty() {
-            reason.push_str("（npm 语义：预发布版本只在范围显式包含同一版本的预发布时匹配）");
-        }
-        (EngineVerdict::Incompatible, reason)
+        (
+            EngineVerdict::Incompatible,
+            format!("engines.dsh 声明 {range}，当前 DSH {dsh} 不在声明范围内"),
+        )
     }
 }
-
-/* --------------------- npm range parsing (shared) --------------------- */
-
-// The npm syntax expander lives in ONE place: versions::range — the plugin
-// engines check and the version catalog (majors_from_engines) must never
-// drift apart on range semantics.
 
 /// Command: read-only per-plugin `engines.dsh` verdicts for one instance's
 /// installed plugins, evaluated against the instance's bound DSH version.
@@ -262,13 +293,12 @@ mod tests {
             ("<1.2", "1.1.9", Compatible),
             ("<1.2", "1.2.0", Incompatible),
             ("~>1.2", "1.2.9", Compatible),
-            // npm prerelease gating: a prerelease DSH only matches a range
-            // that names a prerelease of the same major.minor.patch
-            ("^0.1.0", "0.1.5-rc.3", Incompatible),
+            // app-boot opts into npm's includePrerelease semantics.
+            ("^0.1.0", "0.1.5-rc.3", Compatible),
             (">=0.1.5-rc.1", "0.1.5-rc.3", Compatible),
-            ("*", "0.2.1-rc.2", Incompatible),
+            ("*", "0.2.1-rc.2", Compatible),
             ("*", "0.2.1", Compatible),
-            ("0.1.x", "0.1.5-rc.3", Incompatible),
+            ("0.1.x", "0.1.5-rc.3", Compatible),
             // unparseable → unknown, never "incompatible"
             ("garbage", "1.0.0", Unknown),
             ("1.2.3.4", "1.0.0", Unknown),

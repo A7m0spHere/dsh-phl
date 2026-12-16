@@ -143,10 +143,6 @@ pub struct TrialPreview {
     /// copied into an 0.1.7-rc.2 trial and the new typert-loader rejected it
     /// at boot with "codec has no create() factory").
     pub mismatched_packages: Vec<String>,
-    /// Per-plugin `engines.dsh` verdicts (issue #10) of the source profile's
-    /// installed plugins evaluated against the TARGET version — the official
-    /// compatibility claim, shown before the user commits. Read-only.
-    pub plugin_compat: Vec<crate::plugins::engines::PluginEngineCompat>,
 }
 
 /// Stable fingerprint of the source environment a plan was built from, and
@@ -240,6 +236,9 @@ async fn preview_shell(
         .is_ok()
     };
 
+    if target_installed && target_runtime_installed {
+        crate::versions::node::check_binding(root, &target_version, &target_runtime_id).await?;
+    }
     let mut pending = Vec::new();
     if !target_installed {
         pending.push(format!("DSH {target_version} 未安装（先通过版本页安装）"));
@@ -274,23 +273,6 @@ async fn preview_shell(
     } else {
         Vec::new()
     };
-
-    // engines.dsh verdicts (issue #10) against the TARGET version. Unlike the
-    // tree comparison above this needs no installed target — the claim is
-    // evaluated from the version string alone, so the preview can warn even
-    // before the target is downloaded.
-    let source_profile = profile_root(&instance_dir(root, &req.source_id)?, &manifest.profile);
-    let source_plugins = crate::instances::scan_plugins(&source_profile).await;
-    let triples: Vec<(String, String, String)> = source_plugins
-        .into_iter()
-        .map(|p| (p.plugin_id, p.registry_id, p.version))
-        .collect();
-    let plugin_compat = crate::plugins::engines::compat_for_installed(
-        &triples,
-        &source_profile,
-        semver::Version::parse(target_version.trim()).ok(),
-    )
-    .await;
 
     let source_version = manifest.version_id.clone();
     // CR-07: the copy gets its own port at plan time, with the SAME
@@ -346,7 +328,6 @@ async fn preview_shell(
         auto_port,
         blocked: Vec::new(),
         mismatched_packages,
-        plugin_compat,
     })
 }
 
@@ -615,6 +596,7 @@ async fn run_trial(
         }
     }
 
+    crate::versions::node::check_binding(root, target_version, target_runtime_id).await?;
     let source_dir = instance_dir(root, &req.source_id)?;
     let source_manifest = load_manifest(&source_dir, &req.source_id).await?;
     // The authoritative stop check: inside the same lock the launcher takes,

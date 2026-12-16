@@ -8,8 +8,8 @@
 //! * `journeys` — the five acceptance journeys (J1–J5).
 //! * `faults` — the fault-injection cases (F1–F4), system level.
 //!
-//! The module compiles only under `#[cfg(all(test, windows))]` (declared in
-//! `lib.rs`), and its tests are `#[ignore]`-marked: the normal `cargo test`
+//! The real DSH matrix reuses the driver on every desktop platform.
+//! Windows-only journeys are `#[ignore]`-marked: the normal `cargo test`
 //! sweep stays fast and deterministic, while the gate runs them explicitly —
 //!
 //! ```text
@@ -31,18 +31,23 @@
 //! F4 old child exits *after* the new one launches.
 
 pub(crate) mod driver;
+#[cfg(windows)]
 pub(crate) mod faults;
 pub(crate) mod fixtures;
+#[cfg(windows)]
 pub(crate) mod journeys;
+#[cfg(windows)]
 pub(crate) mod trial_journey;
 
 /// The fake DSH release the gate installs. A reserved pre-release so it can
 /// never collide with a real published version.
+#[cfg(windows)]
 pub(crate) const FAKE_DSH_VERSION: &str = "9.9.9-e2e";
 
 /// The npm packument the mock registry serves: the single fake version, with
 /// the tarball's real digest as `dist.integrity` (the catalog → download →
 /// verify chain must exercise the genuine integrity check).
+#[cfg(windows)]
 pub(crate) fn packument_json(base: &str, version: &str, integrity: &str) -> String {
     serde_json::json!({
         "name": "@deepseek-ai/dsh",
@@ -63,6 +68,7 @@ pub(crate) fn packument_json(base: &str, version: &str, integrity: &str) -> Stri
 
 /// Same packument without `integrity` — verifies the pipeline still installs
 /// when the registry omits a digest (`verify_integrity` skips on None).
+#[cfg(windows)]
 pub(crate) fn packument_json_no_integrity(base: &str, version: &str) -> String {
     serde_json::json!({
         "name": "@deepseek-ai/dsh",
@@ -106,4 +112,12 @@ pub(crate) async fn wait_until(timeout_ms: u64, mut cond: impl FnMut() -> bool) 
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+}
+
+/// Every `run_runtime_install`/`run_install` call threads a `Task` and a
+/// `Channel`; headless they are stubs the installers write into without the
+/// GUI ever reading them back. (`Channel::new` itself has no trait bound on
+/// its message type — `LaunchEvent`/`ProgressEvent` are Serialize-only.)
+pub(crate) fn progress_channel<TSend>() -> tauri::ipc::Channel<TSend> {
+    tauri::ipc::Channel::new(|_| Ok(()))
 }

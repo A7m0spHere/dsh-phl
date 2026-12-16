@@ -46,6 +46,7 @@ async function listVersions(): Promise<DshVersion[]> {
   for (const meta of remote ?? []) {
     versions.push({
       ...meta,
+      nodeRange: installedInfo.get(meta.name)?.nodeRange ?? meta.nodeRange,
       channel: meta.channel as DshVersion['channel'],
       state: (() => {
         const info = installedInfo.get(meta.name)
@@ -72,7 +73,8 @@ async function listVersions(): Promise<DshVersion[]> {
       channel: 'stable',
       releasedAt: '',
       size: 0,
-      requiresNode: [], // no catalog entry to read `engines.node` from
+      requiresNode: [],
+      nodeRange: info.nodeRange,
       notes: [],
       state: {
         kind: 'installed',

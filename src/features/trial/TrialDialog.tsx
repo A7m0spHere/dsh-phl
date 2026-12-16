@@ -1,3 +1,5 @@
+import { nodeVerdict, runtimeConflict } from '@/lib/nodeCompatibility'
+import { pickDefaultRuntime } from '@/lib/wizardDefaults'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Copy, ExternalLink, Play, X } from 'lucide-react'
@@ -46,7 +48,6 @@ export function TrialDialog() {
   const launch = useInstanceStore((s) => s.launch)
   const openWebUi = useInstanceStore((s) => s.openWebUi)
   const reload = useInstanceStore((s) => s.reload)
-  const stateOf = useInstanceStore((s) => s.stateOf)
   const deleteInstance = useInstanceStore((s) => s.deleteInstance)
   const versions = useCatalogStore((s) => s.versions)
   const runtimes = useCatalogStore((s) => s.runtimes)
@@ -123,10 +124,18 @@ export function TrialDialog() {
     [instances],
   )
   const source = instances.find((i) => i.id === sourceId)
-  const runtimeStatus = sourceId ? stateOf(sourceId).status : 'stopped'
-  const copyStatus = outcome ? stateOf(outcome.record.id).status : 'stopped'
+  const runtimeStatus = useInstanceStore((s) => sourceId ? s.stateOf(sourceId).status : 'stopped')
+  const copy = useInstanceStore((s) => outcome ? s.states[outcome.record.id] : undefined)
+  const copyStatus = copy?.status ?? 'stopped'
+  const bootFailed = !!(copy?.lastWebuiError || copy?.lastExit || copy?.error)
+  useEffect(() => {
+    setReport(null)
+  }, [copyStatus, copy?.pid, bootFailed])
   /** Knobs the plan must cover; the source's own runtime is the default. */
   const resolvedRuntimeId = targetRuntimeId || source?.runtimeId || ''
+  const target = resolveBoundVersion(versions, targetVersion)
+  const selectedNode = runtimes.find((r) => r.id === resolvedRuntimeId && r.state.kind === 'installed')
+  const nodeConflict = runtimeConflict(selectedNode, target)
   const planKey = sourceId && targetVersion
     ? trialPlanKey({
         sourceId,
@@ -149,6 +158,16 @@ export function TrialDialog() {
     [versions],
   )
 
+  // Keep the current selection when possible. Only installed runtimes can
+  // participate in a trial, so never substitute a catalog-only Node.
+  const selectTarget = (name: string, preferred: string) => {
+    const version = resolveBoundVersion(versionOptions, name)
+    const installed = runtimes.filter((r) => r.state.kind === 'installed')
+    const runtime = version && pickDefaultRuntime(installed, version, preferred)
+    setTargetVersion(name)
+    setTargetRuntimeId(runtime?.id ?? preferred)
+  }
+
   // Default target: the newest installed version that differs from the
   // source's binding — that is what "试用新版" means. `defaultTargetVersion`
   // keeps this in bare-name space (see its doc: the id spelling broke the
@@ -163,8 +182,7 @@ export function TrialDialog() {
   useEffect(() => {
     if (!source) return
     const current = resolveBoundVersion(versions, source.versionId)
-    setTargetVersion(defaultTargetVersion(versionOptions, current?.id, presetVersion))
-    setTargetRuntimeId(source.runtimeId)
+    selectTarget(defaultTargetVersion(versionOptions, current?.id, presetVersion), source.runtimeId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceId, presetVersion])
 
@@ -293,11 +311,15 @@ export function TrialDialog() {
   /** Issue #8: the evidence-based one-pager, regenerated on demand. */
   const generateReport = async () => {
     if (!outcome) return
+    setReport(null)
     setReportBusy(true)
     setReportError(null)
     try {
-      const next = await repository.trialUpgradeReport(outcome.record.id)
-      if (next) setReport(next)
+      const next = await repository.trialUpgradeReport(outcome.record.id, bootFailed)
+      const live = useInstanceStore.getState().states[outcome.record.id]
+      if (live?.pid !== copy?.pid || live?.status !== copy?.status || live?.lastWebuiError !== copy?.lastWebuiError) {
+        setReportError('副本状态已变化，请重新生成报告。')
+      } else if (next) setReport(next)
       else setReportError('浏览器模式没有真实副本可生成报告')
     } catch (err) {
       setReportError(parseThrownError(err).message || '生成升级报告失败')
@@ -349,6 +371,8 @@ export function TrialDialog() {
     if (!useInstanceStore.getState().instances.some((i) => i.id === outcome.record.id)) {
       await reload().catch(() => undefined)
     }
+    setReport(null)
+    setReportError(null)
     await launch(outcome.record.id)
   }
 
@@ -440,7 +464,7 @@ export function TrialDialog() {
                   <span className="text-sm text-ink-muted">目标 DSH 版本</span>
                   <select
                     value={targetVersion}
-                    onChange={(e) => setTargetVersion(e.target.value)}
+                    onChange={(e) => selectTarget(e.target.value, resolvedRuntimeId)}
                     className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
                   >
                     {versionOptions.length === 0 && <option value="">（没有已安装的版本）</option>}
@@ -475,19 +499,25 @@ export function TrialDialog() {
                 <label className="block space-y-1">
                   <span className="text-sm text-ink-muted">目标 Runtime</span>
                   <select
-                    value={targetRuntimeId}
+                    value={selectedNode?.id ?? ''}
                     onChange={(e) => setTargetRuntimeId(e.target.value)}
                     className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
                   >
+                    {!selectedNode && <option value="">请选择已安装的 Node</option>}
                     {runtimes
                       .filter((r) => r.state.kind === 'installed')
                       .map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.name} · v{r.version}
+                          {target && nodeVerdict(r, target) === 'mismatch' ? '（版本不匹配）' : ''}
                         </option>
                       ))}
                   </select>
                 </label>
+                {nodeConflict && <p className="text-sm text-warn">{nodeConflict}请选择匹配的 Node，或先前往运行时页面安装。</p>}
+                {target && selectedNode && nodeVerdict(selectedNode, target) === 'unknown' && (
+                  <p className="text-xs text-ink-muted">Node 兼容性未验证，请在启动副本时确认。</p>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
@@ -554,39 +584,6 @@ export function TrialDialog() {
                             <li>……等 {preview.mismatchedPackages.length} 项</li>
                           )}
                         </ul>
-                      </Notice>
-                    )}
-                    {/* #10: the packages' own engines.dsh claims, evaluated
-                        against the TARGET version. Only declared claims are
-                        listed — undeclared ones stay on the legacy lists. */}
-                    {preview.pluginCompat.filter((c) => c.engineRange).length > 0 && (
-                      <Notice
-                        tone={
-                          preview.pluginCompat.some((c) => c.verdict === 'incompatible')
-                            ? 'warn'
-                            : 'info'
-                        }
-                      >
-                        <p className="font-medium">
-                          插件自述的 engines.dsh 兼容性（对目标 dsh-{preview.targetVersion}）：
-                        </p>
-                        <ul className="mt-1 list-disc pl-5">
-                          {preview.pluginCompat
-                            .filter((c) => c.engineRange)
-                            .slice(0, 4)
-                            .map((c) => (
-                              <li key={c.registryId} className="break-all">
-                                {c.verdict === 'compatible' ? '✓' : c.verdict === 'incompatible' ? '✕' : '?'}{' '}
-                                {c.registryId} · {c.engineRange} — {c.reason}
-                              </li>
-                            ))}
-                        </ul>
-                        {preview.pluginCompat.filter((c) => !c.engineRange).length > 0 && (
-                          <p className="mt-1 text-ink-faint">
-                            其余 {preview.pluginCompat.filter((c) => !c.engineRange).length}{' '}
-                            个插件未声明 engines.dsh，沿用兼容性记录判定。
-                          </p>
-                        )}
                       </Notice>
                     )}
                     {preview.sessionCount !== null && (
@@ -666,10 +663,9 @@ export function TrialDialog() {
             {step === 'result' && outcome && (
               <TrialResultView
                 outcome={outcome}
-                preview={preview}
                 summary={changeSummary}
                 report={report}
-                reportError={reportError}
+                reportError={reportError ?? (bootFailed ? '实例或 WebUI 启动异常，请打开副本排查。' : null)}
               />
             )}
           </div>
@@ -685,6 +681,8 @@ export function TrialDialog() {
                     disabled={
                       !preview ||
                       !planCurrent ||
+                      !selectedNode ||
+                      !!nodeConflict ||
                       preview.pendingDownloads.length > 0 ||
                       preview.blocked.length > 0 ||
                       runtimeStatus === 'running' ||
@@ -712,7 +710,7 @@ export function TrialDialog() {
                   >
                     比较环境
                   </Button>
-                  <Button variant="secondary" disabled={reportBusy} onClick={() => void generateReport()}>
+                  <Button variant="secondary" disabled={reportBusy || copyStatus === 'starting' || copyStatus === 'stopping'} onClick={() => void generateReport()}>
                     {reportBusy ? '生成中…' : report ? '刷新报告' : '生成升级报告'}
                   </Button>
                   {copyStatus === 'running' ? (
@@ -724,7 +722,7 @@ export function TrialDialog() {
                     <Button
                       variant="primary"
                       loading={copyStatus === 'starting'}
-                      disabled={copyStatus === 'starting' || copyStatus === 'stopping'}
+                      disabled={reportBusy || copyStatus === 'starting' || copyStatus === 'stopping'}
                       onClick={() => void onLaunchCopy()}
                     >
                       {copyStatus === 'starting' ? '启动中…' : (
@@ -742,7 +740,7 @@ export function TrialDialog() {
                       close()
                     }}
                   >
-                    打开副本
+                    {bootFailed ? '故障排查' : '打开副本'}
                   </Button>
                 </div>
               </>

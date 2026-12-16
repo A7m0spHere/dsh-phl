@@ -4,7 +4,7 @@ import { openExternal } from '@/lib/desktop'
 import { formatDate } from '@/lib/format'
 import { parseThrownError } from '@/lib/errorCodes'
 import { repository } from '@/services'
-import { latestRelease, PLUGIN_CATEGORY_LABELS, type Plugin, type PluginCategory, type PluginChannelVersion } from '@/types'
+import { latestRelease, PLUGIN_CATEGORY_LABELS, type InstalledPlugin, type Plugin, type PluginCategory, type PluginChannelVersion } from '@/types'
 import { Badge, Button, Dropdown, Field, Select } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
 import { InstanceTile } from '@/components/instance'
@@ -20,7 +20,7 @@ export interface PluginDetailProps {
   instances: { id: string; name: string }[]
   scope: string
   repoShots: string[]
-  installedVersion: string | undefined
+  installed?: InstalledPlugin
   installing: boolean
   setDetailId: (id: string | null) => void
   setScope: (id: string) => void
@@ -38,7 +38,7 @@ export function PluginDetailView(props: PluginDetailProps) {
     instances,
     scope,
     repoShots,
-    installedVersion,
+    installed,
     installing,
     setDetailId,
     setScope,
@@ -46,6 +46,7 @@ export function PluginDetailView(props: PluginDetailProps) {
     onRequireInstance,
     onCreateInstance,
   } = props
+  const installedVersion = installed?.version
   const detailNpmPkg = detail.source.kind === 'npm' ? detail.source.pkg : null
   const [channels, setChannels] = useState<PluginChannelVersion[] | null>(null)
   const [selection, setSelection] = useState('')
@@ -215,7 +216,7 @@ export function PluginDetailView(props: PluginDetailProps) {
                   {installedVersion && <Badge tone="neutral">当前版本 {installedVersion}</Badge>}
                   {canChooseChannel && (
                     <div className="mt-2 space-y-2">
-                      <Field label="版本通道" hint={choice ? (choice.dshRange ? '要求 DSH ' + choice.dshRange : 'DSH 兼容性未知') : undefined}>
+                      <Field label="版本通道">
                         <Select value={selection} onChange={(event) => setSelection(event.target.value)} disabled={installing || !channels?.length}>
                           <option value="">{channels ? '请选择可用版本' : channelError ? '查询失败' : '正在查询版本…'}</option>
                           {channels?.map((item) => (
@@ -226,6 +227,14 @@ export function PluginDetailView(props: PluginDetailProps) {
                       {channelError && <div className="text-xs text-warn">版本查询失败。<Button size="xs" variant="ghost" onClick={() => setRequest((n) => n + 1)}>重试</Button></div>}
                       {channels?.length === 0 && <p className="text-xs text-ink-faint">该来源暂无可选版本。</p>}
                     </div>
+                  )}
+                  {(installed || choice) && (
+                    <PluginTechnicalInfo
+                      key={JSON.stringify([instance.id, instance.versionId, detail.id, installed?.registryId, installedVersion])}
+                      instanceId={instance.id}
+                      installed={installed}
+                      choice={choice}
+                    />
                   )}
                   <Button className="mt-2" variant="primary" block
                     disabled={installing || alreadyInstalled || (canChooseChannel && !requestedVersion)}
@@ -249,5 +258,39 @@ export function PluginDetailView(props: PluginDetailProps) {
         </div>
       </div>
     </PageShell>
+  )
+}
+
+/** Only the explicit details disclosure asks for installed metadata. */
+function PluginTechnicalInfo({ instanceId, installed, choice }: {
+  instanceId: string
+  installed?: InstalledPlugin
+  choice?: PluginChannelVersion
+}) {
+  const [open, setOpen] = useState(false)
+  const [range, setRange] = useState<string | null>()
+  useEffect(() => {
+    if (!open || !installed) return
+    let active = true
+    setRange(undefined)
+    void repository.installedPluginCompat(instanceId).then((rows) => {
+      if (!active) return
+      const row = rows.find((r) => r.installedVersion === installed.version &&
+        (installed.registryId ? r.registryId === installed.registryId : r.pluginId === installed.pluginId))
+      setRange(row?.engineRange ?? null)
+    }, () => {
+      if (active) setRange(null)
+    })
+    return () => { active = false }
+  }, [open, instanceId, installed])
+
+  return (
+    <details className="mt-2 break-words text-xs leading-relaxed text-ink-faint"
+      onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer">技术信息</summary>
+      <p className="mt-1">插件声明的 engines.dsh 范围，实际加载结果以 DSH 为准。</p>
+      {installed && <p>已装 {installed.version} · {range === undefined ? '正在读取…' : range || '未获取到声明'}</p>}
+      {choice && <p>所选 {choice.label} · {choice.dshRange || '未获取到声明'}</p>}
+    </details>
   )
 }

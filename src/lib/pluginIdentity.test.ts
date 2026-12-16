@@ -23,4 +23,21 @@ describe('legacy market install identities', () => {
       ...oldRoute, registryId: 'dsh-vision',
     })).toBe(repoEntry)
   })
+
+  it('keeps first-match order and checks the source when ids collide', () => {
+    const alias = { ...repoEntry, id: route }
+    const duplicate = { ...routeEntry, name: 'Duplicate' }
+    const catalog = [alias, routeEntry, duplicate, repoEntry]
+    expect(catalogPluginForInstall(catalog, { ...oldRoute, registryId: route.toUpperCase() })).toBe(routeEntry)
+    expect(catalogPluginForInstall(catalog, { ...oldRoute, pluginId: route, registryId: undefined })).toBe(alias)
+    expect(catalogPluginForInstall(catalog, { ...oldRoute, registryId: 'another-repo' })).toBeUndefined()
+  })
+
+  it('sees catalog refreshes even with unchanged ids and length', () => {
+    const refreshed = { ...routeEntry, name: 'Updated' }
+    const oldCatalog = [routeEntry]
+    expect(catalogPluginForInstall(oldCatalog, oldRoute)).toBe(routeEntry)
+    expect(catalogPluginForInstall([refreshed], oldRoute)).toBe(refreshed)
+    expect(catalogPluginForInstall(oldCatalog, oldRoute)).toBe(routeEntry)
+  })
 })

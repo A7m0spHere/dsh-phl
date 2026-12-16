@@ -262,12 +262,11 @@ type CommandPlan = (PathBuf, Vec<String>, Vec<(String, String)>);
 pub(crate) fn build_command(
     root: &Path,
     version_name: &str,
-    runtime_name: &str,
+    node: PathBuf,
     port: u16,
     args: &[String],
     dsh_home: &Path,
 ) -> Result<CommandPlan, String> {
-    let node = resolve_node(root, runtime_name)?;
     let bin = root
         .join("versions")
         .join(version_name)
@@ -287,12 +286,8 @@ pub(crate) fn build_command(
     // DSH's own child processes resolve Node by name. Put the exact runtime
     // used above first in its PATH, including for a system Node found outside
     // launchd's narrow PATH. `join_paths` keeps this platform-correct.
-    let node_dir = if runtime_name == "node-system" {
-        node.parent().unwrap_or_else(|| Path::new("")).to_path_buf()
-    } else {
-        runtime_bin_dir(root, runtime_name)
-    };
-    let path = prepend_path_dir(&node_dir, std::env::var_os("PATH").as_deref())?;
+    let node_dir = node.parent().ok_or("无法定位运行时目录")?;
+    let path = prepend_path_dir(node_dir, std::env::var_os("PATH").as_deref())?;
     env_pairs.push(("PATH".into(), path.to_string_lossy().into_owned()));
     Ok((node, cmd_args, env_pairs))
 }

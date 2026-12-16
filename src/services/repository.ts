@@ -9,6 +9,7 @@ import type {
   Plugin,
   PluginCatalogSource,
   PluginChannelVersion,
+  PluginRequirements,
   PluginMatrixTarget,
   ProcessSample,
   Runtime,
@@ -336,7 +337,7 @@ export interface PhlRepository {
    * verdicts and commit-time carry-overs. Persists into the copy's own
    * directory. `null` = browser mode (no real copy to report on).
    */
-  trialUpgradeReport(instanceId: string): Promise<import('@/lib/desktop').TrialUpgradeReport | null>
+  trialUpgradeReport(instanceId: string, bootFailed?: boolean): Promise<import('@/lib/desktop').TrialUpgradeReport | null>
 
   /**
    * Downloads and installs a plugin into the instance's profile: resolve the
@@ -398,7 +399,7 @@ export interface PhlRepository {
    */
   installedPluginCompat(instanceId: string): Promise<import('@/types').PluginEngineCompat[]>
 
-  pluginTargetCompat(dshRange: string, versionIds: string[]): Promise<Record<string, import('@/types').PluginTargetCompat>>
+  pluginTargetCompat(target: PluginRequirements, instanceIds: string[]): Promise<Record<string, import('@/types').PluginTargetCompat>>
 
   /**
    * Read-only plugin-environment diagnosis (issue #9): what cordis declares

@@ -1,3 +1,5 @@
+import { nodeRequirement, nodeVerdict, type NodeVerdict } from '@/lib/nodeCompatibility'
+import { pickDefaultRuntime } from '@/lib/wizardDefaults'
 /** The wizard sections: version picker, runtime picker, settings, overlay. */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -181,7 +183,10 @@ export function VersionSection({ issue, attempted, controls }: SectionProps) {
                   key={v.id}
                   version={v}
                   active={draft.versionId === v.id}
-                  onSelect={() => patch({ versionId: v.id })}
+                  onSelect={() => {
+                    const selected = pickDefaultRuntime(useCatalogStore.getState().runtimes, v, draft.runtimeId)
+                    patch({ versionId: v.id, runtimeId: selected?.id ?? null })
+                  }}
                   onInstall={() => void installVersion(v.id)}
                 />
               ))}
@@ -265,8 +270,7 @@ function VersionRow({
             )}
           </span>
           <span className="mt-0.5 block text-sm text-ink-faint">
-            {formatDate(version.releasedAt)} · {formatBytes(version.size)} · 需要 Node{' '}
-            {version.requiresNode.join(' / ')}
+            {formatDate(version.releasedAt)} · {formatBytes(version.size)} · Node {nodeRequirement(version)}
           </span>
         </span>
         <AnimatePresence initial={false}>
@@ -311,20 +315,17 @@ export function RuntimeSection({ issue, attempted, controls }: SectionProps) {
         description="运行 DSH 的 Node 环境"
         extra={<SectionState issue={issue} doneLabel="已选择" />}
       >
-        {version && version.requiresNode.length > 0 && (
-          <p className="mb-2 text-sm text-ink-faint">
-            DSH {version.name} 在 Node {version.requiresNode.join(' / ')} 上验证过；其余大版本可以启动，但首次运行前
-            PHL 会提示风险。
-          </p>
+        {version && (
+          <p className="mb-2 text-sm text-ink-faint">DSH {version.name} · Node {nodeRequirement(version)}</p>
         )}
+        {issue && attempted && <p className="mb-2 text-sm text-warn">{issue}</p>}
         <div className="grid gap-1.5 sm:grid-cols-2">
           {runtimes.map((r) => (
             <RuntimeCard
               key={r.id}
               runtime={r}
               active={draft.runtimeId === r.id}
-              recommended={!!version?.requiresNode.includes(r.major)}
-              hasVersion={!!version}
+              verdict={version && nodeVerdict(r, version)}
               onSelect={() => useWizardStore.getState().patch({ runtimeId: r.id })}
               onInstall={() => void useCatalogStore.getState().installRuntime(r.id)}
             />
@@ -338,22 +339,19 @@ export function RuntimeSection({ issue, attempted, controls }: SectionProps) {
 function RuntimeCard({
   runtime,
   active,
-  recommended,
-  hasVersion,
+  verdict,
   onSelect,
   onInstall,
 }: {
   runtime: Runtime
   active: boolean
-  recommended: boolean
-  hasVersion: boolean
+  verdict?: NodeVerdict
   onSelect: () => void
   onInstall: () => void
 }) {
   const { t, scale } = useMotion()
   const installed = runtime.state.kind === 'installed'
   const busy = isRuntimeBusy(runtime)
-  const unverified = hasVersion && !recommended
 
   return (
     <div
@@ -399,8 +397,9 @@ function RuntimeCard({
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {runtime.lts && <Badge tone="neutral">LTS</Badge>}
         {runtime.system && <Badge tone="outline">系统</Badge>}
-        {recommended && <Badge tone="ok">推荐</Badge>}
-        {unverified && <Badge tone="warn">未验证</Badge>}
+        {verdict === 'match' && <Badge tone="ok">符合要求</Badge>}
+        {verdict === 'unknown' && <Badge tone="warn">未验证</Badge>}
+        {verdict === 'mismatch' && <Badge tone="warn">版本不匹配</Badge>}
         <span className="num ml-auto text-2xs text-ink-faint">
           {installed ? '已安装' : busy ? '安装中' : formatBytes(runtime.size)}
         </span>

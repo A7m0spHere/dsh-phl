@@ -49,7 +49,7 @@ async fn install_runtime(session: &Session, version_name: &str, version: &str) {
         &session.root(),
         false,
         &task,
-        &crate::release_e2e::journeys::progress_channel(),
+        &crate::release_e2e::progress_channel(),
     )
     .await;
     session.transfers.release(&id);
@@ -169,7 +169,7 @@ async fn real_runtimes_host_real_dsh_side_by_side() {
                 HashMap::new(),
                 Vec::new(),
                 "web",
-                &crate::release_e2e::journeys::progress_channel(),
+                &crate::release_e2e::progress_channel(),
             )
             .await
             .unwrap_or_else(|e| panic!("{id} on {runtime} must launch: {e}"));

@@ -1,5 +1,5 @@
 import { repository, Cancelled, KeptRunningError, LaunchError } from '@/services'
-import { isDesktop, openDshWebUi, onInstanceExited, onWebuiPageError, revealPath, type WebUiOpenResult } from '@/lib/desktop'
+import { isDesktop, openDshWebUi, onInstanceExited, onWebuiPageError, type WebUiOpenResult } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
 import { interpretBootFailure } from '@/lib/webuiBootFailure'
 import type { InstanceRuntimeState, LaunchPhase } from '@/types'
@@ -95,6 +95,7 @@ export function createLifecycleActions(
           kind: 'error',
           title: `${instance?.name ?? instanceId} 进程异常退出`,
           message: `退出码 ${code ?? '未知'}。日志在实例目录的 logs/ 下。`,
+          action: { label: '故障排查', run: () => useUIStore.getState().push({ name: 'instance', id: instanceId }) },
         })
       } else {
         useUIStore.getState().toast({ kind: 'info', title: `${instance?.name ?? instanceId} 已退出` })
@@ -138,7 +139,7 @@ export function createLifecycleActions(
         duration: 12_000,
         title: `「${instance?.name ?? instanceId}」${reading.headline}`,
         message: [...reading.causes.slice(0, 3), reading.hint].join('\n'),
-        action: { label: '查看报错日志', run: () => void revealPath(logPath) },
+        action: { label: '故障排查', run: () => useUIStore.getState().push({ name: 'instance', id: instanceId }) },
       })
     })
   }
@@ -245,7 +246,7 @@ export function createLifecycleActions(
           kind: 'error',
           title: `${instance.name} 启动失败`,
           message: err.title,
-          action: { label: '查看', run: () => ui.push({ name: 'instance', id }) },
+          action: { label: '故障排查', run: () => ui.push({ name: 'instance', id }) },
         })
       } else {
         const parsed = parseThrownError(err)
@@ -254,6 +255,11 @@ export function createLifecycleActions(
           status: 'error',
           phase: lastPhase,
           error: { title: '未知错误', detail: parsed.message, code: parsed.code ?? undefined },
+        })
+        ui.toast({
+          kind: 'error',
+          title: `${instance.name} 启动失败`,
+          action: { label: '故障排查', run: () => ui.push({ name: 'instance', id }) },
         })
       }
     } finally {

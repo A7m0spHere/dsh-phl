@@ -211,18 +211,13 @@ async fn run_plugin_install(
         if !staging.exists() {
             return Err("压缩包内没有预期的 package/ 前缀".into());
         }
-        let engine_range = super::engines::package_engine_range(&staging).await;
-        let (verdict, reason) = super::engines::evaluate(engine_range.as_deref(), dsh.as_ref());
+        let compat =
+            super::engines::check_staged(&staging, instance_root, dsh.as_ref(), stable_update)
+                .await?;
         if cancelled(flag) {
             return Err("cancelled".into());
         }
-        if stable_update && verdict == super::engines::EngineVerdict::Incompatible {
-            return Err(format!(
-                "目标版本 {} 与实例的 DSH 不兼容。{reason}",
-                resolved.version
-            ));
-        }
-        Ok((engine_range, verdict, reason))
+        Ok(compat)
     }
     .await;
     let (engine_range, engine_verdict, engine_reason) = match staged {

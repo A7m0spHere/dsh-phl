@@ -10,7 +10,8 @@
 //   PHL_REAL_DSH=1 cargo test --lib real_dsh -- --ignored --nocapture --test-threads=1
 //
 // Usage (from the repo root):
-//   node scripts/real-dsh-acceptance.mjs                 # 0.1.x baseline + 0.2.x matrix
+//   node scripts/real-dsh-acceptance.mjs                 # 0.1.x baseline + 0.2.x and 0.3.x matrices
+//   node scripts/real-dsh-acceptance.mjs --03x           # only DSH 0.3.0-rc.2
 //   node scripts/real-dsh-acceptance.mjs --with-runtime  # also the real Node runtime lane
 //   node scripts/real-dsh-acceptance.mjs --list          # show what would run, no execution
 //
@@ -26,18 +27,16 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const args = new Set(process.argv.slice(2))
 
-const plan = args.has('--with-runtime')
-  ? [
-      'acceptance::real_dsh::real_dsh_upstream_install_launch_and_coexist (0.1.x baseline: install → launch → handshake → coexist → stop)',
-      'acceptance::real_dsh::real_dsh_02x_compatibility_matrix (issue #7: one npm-confirmed 0.2.x through the 9-leg matrix)',
-      'acceptance::real_dsh::real_dsh_webui_auth_probe (diagnostic companion, harmless)',
-      'acceptance::real_runtime::real_runtimes_host_real_dsh_side_by_side (real Node runtimes from nodejs.org)',
-    ]
-  : [
-      'acceptance::real_dsh::real_dsh_upstream_install_launch_and_coexist (0.1.x baseline: install → launch → handshake → coexist → stop)',
-      'acceptance::real_dsh::real_dsh_02x_compatibility_matrix (issue #7: one npm-confirmed 0.2.x through the 9-leg matrix)',
-      'acceptance::real_dsh::real_dsh_webui_auth_probe (diagnostic companion, harmless)',
-    ]
+const only03 = args.has('--03x')
+const plan = only03 ? [] : [
+  'acceptance::real_dsh::real_dsh_upstream_install_launch_and_coexist (0.1.x baseline)',
+  'acceptance::real_dsh::real_dsh_02x_compatibility_matrix (0.2.1-rc.5)',
+  'acceptance::real_dsh::real_dsh_webui_auth_probe (diagnostic companion)',
+]
+plan.push('acceptance::real_dsh::real_dsh_03x_compatibility_matrix (0.3.0-rc.2, Node ^24.22.3 || >=26.13.1)')
+if (!only03 && args.has('--with-runtime')) {
+  plan.push('acceptance::real_runtime::real_runtimes_host_real_dsh_side_by_side')
+}
 
 if (args.has('--list') || args.has('-h') || args.has('--help')) {
   console.log('real-DSH acceptance lane — will run:')
@@ -51,13 +50,13 @@ console.log('[real-dsh] starting real DSH servers on this machine. Not a CI gate
 for (const item of plan) console.log(`[real-dsh] will run: ${item}`)
 
 // The test-name filter `real_` covers both `real_dsh_*` and `real_runtimes_*`.
-const cargoArgs = ['test', '--lib', '--locked', args.has('--with-runtime') ? 'real_' : 'real_dsh', '--', '--ignored', '--nocapture', '--test-threads=1']
+const cargoArgs = ['test', '--lib', '--locked', only03 ? 'real_dsh_03x' : args.has('--with-runtime') ? 'real_' : 'real_dsh', '--', '--ignored', '--nocapture', '--test-threads=1']
 
 const result = spawnSync('cargo', cargoArgs, {
   cwd: path.join(root, 'src-tauri'),
   stdio: 'inherit',
   shell: process.platform === 'win32',
-  env: { ...process.env, PHL_REAL_DSH: '1' },
+  env: { ...process.env, PHL_REAL_DSH: '1', DSH_TELEMETRY_DISABLED: '1' },
 })
 
 if (result.error) {

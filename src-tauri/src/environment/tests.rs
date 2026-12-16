@@ -359,9 +359,8 @@ async fn env_keys_are_compared_without_exposing_values() {
 #[tokio::test]
 async fn plugin_source_and_engine_verdicts_join_the_diff() {
     let root = scratch("pluginse");
-    // The SAME engines.dsh claim (`^0.1.0`) evaluated against two DIFFERENT
-    // DSH bindings: the prerelease `0.1.5-rc.3` fails npm's prerelease gate
-    // (exactly issue #10's rule), the stable `0.1.5` passes.
+    // Even with includePrerelease, 0.1.5-rc.3 precedes the stable lower
+    // bound 0.1.5. A wider ^0.1.0 would now admit both sides.
     seed_version(&root, "0.1.5-rc.3", "0.1.5-rc.3", "sha512-abc");
     seed_version(&root, "0.1.5", "0.1.5", "sha512-new");
     let left = base_manifest("left");
@@ -375,7 +374,7 @@ async fn plugin_source_and_engine_verdicts_join_the_diff() {
         std::fs::create_dir_all(&pkg).unwrap();
         std::fs::write(
             pkg.join("package.json"),
-            r#"{"name":"dsh-foo","version":"1.0.0","engines":{"dsh":"^0.1.0"}}"#,
+            r#"{"name":"dsh-foo","version":"1.0.0","engines":{"dsh":">=0.1.5"}}"#,
         )
         .unwrap();
         std::fs::write(
@@ -388,7 +387,7 @@ async fn plugin_source_and_engine_verdicts_join_the_diff() {
     let lf = facts_for(&root, "left", &left).await;
     let rf = facts_for(&root, "right", &right).await;
     assert_eq!(lf.plugins[0].source, "phl");
-    // 左 = 预发布绑定（npm 门控拒绝 ^0.1.0）；右 = 稳定绑定（通过）。
+    // 左侧的预发布版本低于声明的下限，右侧恰好符合。
     assert!(
         lf.plugins[0]
             .engine

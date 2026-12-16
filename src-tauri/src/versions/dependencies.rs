@@ -91,14 +91,16 @@ pub(crate) fn find_npm_cli(node_program: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-/// Pick a Node that can *run npm* at install time: the newest installed
-/// runtime that ships its bundled npm-cli, falling back to system node.
-/// The choice is irrelevant to what the instance executes — this node only
-/// materialises `versions/<name>/node_modules`.
+/// Community packs without a DSH requirement can use the newest managed Node.
 pub(crate) fn pick_npm_capable_node(root: &Path) -> Option<PathBuf> {
+    npm_candidates(root).next()
+}
+
+pub(super) fn npm_candidates(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     let dir = root.join("runtimes");
     let mut names: Vec<String> = std::fs::read_dir(&dir)
-        .ok()?
+        .into_iter()
+        .flatten()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| !n.starts_with('.'))
@@ -117,18 +119,10 @@ pub(crate) fn pick_npm_capable_node(root: &Path) -> Option<PathBuf> {
             .and_then(crate::discovery::inspect::version_of_dir_name);
         bv.cmp(&av).then_with(|| b.cmp(a))
     });
-    for name in names {
-        let base = dir.join(&name);
-        let node = if cfg!(windows) {
-            base.join(crate::launch::node_binary())
-        } else {
-            base.join("bin").join(crate::launch::node_binary())
-        };
-        if node.exists() && find_npm_cli(&node).is_some() {
-            return Some(node);
-        }
-    }
-    None
+    names.into_iter().filter_map(move |name| {
+        let node = crate::launch::runtime_bin_dir(root, &name).join(crate::launch::node_binary());
+        (node.is_file() && find_npm_cli(&node).is_some()).then_some(node)
+    })
 }
 
 /// Strip the version's declared devDependencies before running npm.

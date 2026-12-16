@@ -375,42 +375,22 @@ async fn check_config(
     dir: &Path,
     manifest: &crate::instances::InstanceManifest,
 ) -> Vec<VerifyCheck> {
-    let mut out = Vec::new();
-    let dsh_home = crate::instances::home_of(dir, manifest);
-    let settings = dsh_home.join("settings.yaml");
-    if settings.exists() {
-        match tokio::fs::read_to_string(&settings).await {
-            Ok(raw) => match serde_yaml::from_str::<serde_yaml::Value>(&raw) {
-                Ok(_) => out.push(VerifyCheck::pass(
-                    "config-settings",
-                    "config",
-                    "settings.yaml 可解析".into(),
-                )),
-                Err(e) => out.push(VerifyCheck::fail(
-                    "config-settings",
-                    "config",
-                    format!("settings.yaml 解析失败: {e}"),
-                    false,
-                    None,
-                )),
-            },
-            Err(e) => out.push(VerifyCheck::fail(
+    use crate::api_config::document::{uses_profile, Document};
+    let check = match Document::from_manifest(dir, manifest).await {
+        Ok(doc) => match doc.conflict {
+            Some(issue) => VerifyCheck::warn("config-settings", "config", issue, false, None),
+            None => VerifyCheck::pass(
                 "config-settings",
                 "config",
-                format!("settings.yaml 读取失败: {e}"),
-                false,
-                None,
-            )),
+                "模型配置文件检查通过，未验证实际模型调用".into(),
+            ),
+        },
+        Err(issue) if uses_profile(&manifest.version_id).unwrap_or(true) => {
+            VerifyCheck::warn("config-settings", "config", issue, false, None)
         }
-    } else {
-        // DSH writes it on first launch; absence is normal, not damage.
-        out.push(VerifyCheck::pass(
-            "config-settings",
-            "config",
-            "settings.yaml 尚未生成（首次启动时由 DSH 创建）".into(),
-        ));
-    }
-    out
+        Err(issue) => VerifyCheck::fail("config-settings", "config", issue, false, None),
+    };
+    vec![check]
 }
 
 /// Plugins that DSH boots with but that break it later — a class of failure

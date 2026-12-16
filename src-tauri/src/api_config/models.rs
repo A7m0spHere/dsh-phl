@@ -116,6 +116,11 @@ fn url_origin(url: &str) -> Option<(String, String, u16)> {
     Some((scheme, host, port))
 }
 
+/// Missing or unparseable origins never establish trust, even if both are absent.
+pub(super) fn same_http_origin(a: Option<&str>, b: Option<&str>) -> bool {
+    matches!((a.and_then(url_origin), b.and_then(url_origin)), (Some(left), Some(right)) if left == right)
+}
+
 /// The credential→destination trust test (2026-09-10 confused-proxy fix).
 ///
 /// A provider's saved *system* credential may only be spent on the host its
@@ -131,11 +136,10 @@ fn saved_credential_trusted(
     trusted_base_url: Option<&str>,
 ) -> bool {
     provider_id.is_some()
-        && trusted_base_url
-            .map(models_url)
-            .as_deref()
-            .and_then(url_origin)
-            == url_origin(target_url)
+        && same_http_origin(
+            trusted_base_url.map(models_url).as_deref(),
+            Some(target_url),
+        )
 }
 
 #[cfg(test)]
