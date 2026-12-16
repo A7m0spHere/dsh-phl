@@ -84,6 +84,7 @@ async fn write_patch_lines(instance_root: &Path, lines: &[String]) -> Result<(),
 /// file. The Instance Manager reads the enabled state from here rather than
 /// from any record of its own — the file DSH actually consults is the only
 /// answer that cannot drift.
+#[cfg(test)]
 pub(crate) async fn disabled_plugin_ids(instance_root: &Path) -> std::collections::HashSet<String> {
     declared_plugin_ids(instance_root)
         .await

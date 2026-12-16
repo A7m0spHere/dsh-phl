@@ -82,28 +82,28 @@ pub(crate) async fn read_import_state(
     dir: &Path,
     manifest: Option<&InstanceManifest>,
 ) -> ImportState {
-    import_state_of(read_import_marker(dir).await, manifest)
+    import_state_of(&read_import_marker(dir).await, manifest)
 }
 
-/// The dependency failures the import record holds for the last attempt
-/// (CR-06/R4-01): what the retry card shows after a reload, so a failure stays
-/// visible instead of living only in a toast.
-pub(crate) async fn read_import_failures(dir: &Path) -> Vec<String> {
-    let Ok(raw) = tokio::fs::read_to_string(dir.join("phl-import.json")).await else {
-        return Vec::new();
+/// The list and detail views need both fields from the same on-disk revision.
+/// Read anew on each scan so external changes remain visible on refresh.
+pub(super) async fn read_import_details(
+    dir: &Path,
+    manifest: &InstanceManifest,
+) -> (ImportState, Vec<String>) {
+    let marker = read_import_marker(dir).await;
+    let state = import_state_of(&marker, Some(manifest));
+    let MarkerRead::Parsed(value) = marker else {
+        return (state, Vec::new());
     };
-    let Ok(marker) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    marker
+    let failures = value
         .get("dependenciesFailed")
         .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    (state, failures)
 }
 
 /// Whether PHL's own records say this instance came from a community pack
@@ -120,17 +120,14 @@ pub(crate) fn has_import_provenance(manifest: &InstanceManifest) -> bool {
 /// instance's provenance can say whether a missing file is normal.
 enum MarkerRead {
     Absent,
-    Stage(String),
+    Parsed(serde_json::Value),
     Corrupt(String),
 }
 
 async fn read_import_marker(dir: &Path) -> MarkerRead {
     match tokio::fs::read_to_string(dir.join("phl-import.json")).await {
         Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
-            Ok(value) => match value.get("stage").and_then(|s| s.as_str()) {
-                Some(stage) => MarkerRead::Stage(stage.to_string()),
-                None => MarkerRead::Corrupt("记录缺少 stage 字段".into()),
-            },
+            Ok(value) => MarkerRead::Parsed(value),
             Err(e) => MarkerRead::Corrupt(format!("记录损坏: {e}")),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => MarkerRead::Absent,
@@ -138,14 +135,15 @@ async fn read_import_marker(dir: &Path) -> MarkerRead {
     }
 }
 
-fn import_state_of(marker: MarkerRead, manifest: Option<&InstanceManifest>) -> ImportState {
+fn import_state_of(marker: &MarkerRead, manifest: Option<&InstanceManifest>) -> ImportState {
     match marker {
-        MarkerRead::Stage(stage) => match stage.as_str() {
-            "ready" => ImportState::Ready,
-            "needsDependencies" => ImportState::Pending,
-            other => ImportState::Corrupt(format!("stage 无法识别: {other}")),
+        MarkerRead::Parsed(value) => match value.get("stage").and_then(|s| s.as_str()) {
+            Some("ready") => ImportState::Ready,
+            Some("needsDependencies") => ImportState::Pending,
+            Some(other) => ImportState::Corrupt(format!("stage 无法识别: {other}")),
+            None => ImportState::Corrupt("记录缺少 stage 字段".into()),
         },
-        MarkerRead::Corrupt(reason) => ImportState::Corrupt(reason),
+        MarkerRead::Corrupt(reason) => ImportState::Corrupt(reason.clone()),
         MarkerRead::Absent => match manifest {
             Some(m) if has_import_provenance(m) => ImportState::Corrupt("记录缺失".into()),
             _ => ImportState::NonCommunity,
