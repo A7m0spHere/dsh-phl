@@ -35,7 +35,7 @@ const STATE_TONE: Record<ProviderState, 'ok' | 'warn' | 'accent' | 'neutral'> = 
 /** Compact provider pill with its live-vs-library state. */
 function ProviderPill({ view }: { view: ProviderLiveView }) {
   const tone = STATE_TONE[view.state]
-  const hint =
+  const stateHint =
     view.state === 'modified'
       ? `实例内已修改：${view.diff.join('、')}。同步会按全局库覆盖。`
       : view.state === 'missing'
@@ -45,10 +45,14 @@ function ProviderPill({ view }: { view: ProviderLiveView }) {
           : view.state === 'unbound'
             ? '存在于全局库，但此实例当前未绑定。'
             : null
+  const localIds = view.localModelIds ?? []
+  const hint = [stateHint, localIds.length ? `仅本实例使用的模型为 ${localIds.join('、')}。同步时保留。` : null]
+    .filter(Boolean).join(' ')
   const badge = (
     <Badge tone={view.state === 'matched' ? undefined : tone}>
       {view.provider.name}
       {view.state !== 'matched' && ` · ${STATE_LABEL[view.state]}`}
+      {localIds.length > 0 && ` · 本地模型 ${localIds.length}`}
     </Badge>
   )
   // Only hintable states get the wrapper — an undefined-content Tooltip

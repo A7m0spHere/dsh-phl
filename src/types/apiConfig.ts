@@ -170,6 +170,8 @@ export type ProviderState =
   | 'unbound'
 
 export interface ProviderLiveView {
+  /** Models outside the global provider definition that sync preserves. */
+  localModelIds?: string[]
   provider: ApiProvider
   state: ProviderState
   /** Field labels (端点/密钥变量/模型) that differ, for the 修改 badge tooltip. */

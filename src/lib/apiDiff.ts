@@ -1,7 +1,7 @@
 import type { ApiBinding, ApiConfig, ApiModelRef, ApiProvider, ProviderLiveView } from '@/types'
 
 /**
- * Pure comparison helpers between an instance's live `settings.yaml` view
+ * Pure comparison helpers between an instance's live model configuration
  * (what the file actually says) and the global library (what 同步 would
  * write). Lives in lib/ rather than the store because the UI composes it in
  * several places (badges, sync confirmation, adoption plan) and the logic is
@@ -27,14 +27,26 @@ function modelsEqual(a: ApiModelRef[], b: ApiModelRef[]): boolean {
   return ka.every((k, i) => k === kb[i])
 }
 
-/** Human-readable labels for what differs; drives the 修改 badge tooltip. */
+/** Match the backend's merge by model ID. Instance-only models survive
+ * sync and must not enter a global patch when another field changes. */
+function compareProvider(live: ApiProvider, lib: ApiProvider) {
+  const managedIds = new Set(lib.models.map((model) => model.id))
+  const managedModels: ApiModelRef[] = []
+  const localModelIds: string[] = []
+  for (const model of live.models) {
+    if (managedIds.has(model.id)) managedModels.push(model)
+    else localModelIds.push(model.id)
+  }
+  const diff: string[] = []
+  if (norm(live.api) !== norm(lib.api)) diff.push('协议')
+  if (norm(live.baseURL) !== norm(lib.baseURL)) diff.push('端点')
+  if (live.apiKeyEnv !== lib.apiKeyEnv) diff.push('密钥变量')
+  if (!modelsEqual(managedModels, lib.models)) diff.push('模型清单')
+  return { diff, managedModels, localModelIds }
+}
+
 export function providerFieldDiff(live: ApiProvider, lib: ApiProvider): string[] {
-  const d: string[] = []
-  if (norm(live.api) !== norm(lib.api)) d.push('协议')
-  if (norm(live.baseURL) !== norm(lib.baseURL)) d.push('端点')
-  if (live.apiKeyEnv !== lib.apiKeyEnv) d.push('密钥变量')
-  if (!modelsEqual(live.models, lib.models)) d.push('模型清单')
-  return d
+  return compareProvider(live, lib).diff
 }
 
 /** Which library providers a binding currently pulls in. */
@@ -67,8 +79,8 @@ export function classifyInstance(
       out.push({ provider: lib, state: 'missing', diff: [] })
       continue
     }
-    const diff = providerFieldDiff(actual, lib)
-    out.push({ provider: actual, state: diff.length ? 'modified' : 'matched', diff })
+    const { diff, localModelIds } = compareProvider(actual, lib)
+    out.push({ provider: actual, state: diff.length ? 'modified' : 'matched', diff, localModelIds })
   }
   for (const [name, actual] of byName) {
     if (boundNames.has(name)) continue
@@ -107,7 +119,7 @@ export function planAdoption(
       plan.add.push(actual)
       continue
     }
-    const diff = providerFieldDiff(actual, lib)
+    const { diff, managedModels } = compareProvider(actual, lib)
     if (diff.includes('协议') || diff.includes('端点') || diff.includes('密钥变量')) {
       plan.update.push({
         id: lib.id,
@@ -117,8 +129,8 @@ export function planAdoption(
     }
     if (diff.includes('模型清单')) {
       const entry = plan.update.find((u) => u.id === lib.id)
-      if (entry) entry.patch.models = actual.models
-      else plan.update.push({ id: lib.id, name, patch: { models: actual.models } })
+      if (entry) entry.patch.models = managedModels
+      else plan.update.push({ id: lib.id, name, patch: { models: managedModels } })
     }
   }
 

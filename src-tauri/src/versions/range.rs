@@ -37,6 +37,41 @@ pub(crate) fn matches_plugin_range(range: &str, version: &semver::Version) -> Op
     }))
 }
 
+/// A parse failure can mean a valid npm expression outside our comparator
+/// subset. Check the syntax separately so malformed declarations cannot be
+/// treated like missing metadata. Normalized tokens never determine a match.
+pub(crate) fn unsupported_plugin_range(range: &str) -> bool {
+    if range.is_empty() {
+        return false;
+    }
+    range.split("||").all(|alt| {
+        // A valid set can exceed the comparator count limit of VersionReq.
+        let mut normalized = Vec::new();
+        for token in alt.split_whitespace() {
+            let operand = token.trim_start_matches(['<', '>', '=', '^', '~', 'v']);
+            let prefix = &token[..token.len() - operand.len()];
+            let core = operand.split(['-', '+']).next().unwrap_or_default();
+            let parts: Vec<_> = core.split('.').collect();
+            let wild = |s: &str| matches!(s, "x" | "X" | "*");
+            if parts.len() <= 3 && parts.iter().all(|p| wild(p)) && operand == core {
+                normalized.push(format!("{prefix}*"));
+            } else if parts.len() == 3 && (operand.contains('+') || wild(parts[2])) {
+                // Validate build metadata and wildcard suffixes using SemVer.
+                let suffix = &operand[core.len()..];
+                if semver::Version::parse(&format!("0.0.0{suffix}")).is_err() {
+                    return false;
+                }
+                let without_build = operand.split('+').next().unwrap_or_default();
+                let value = if wild(parts[2]) { core } else { without_build };
+                normalized.push(format!("{prefix}{value}"));
+            } else {
+                normalized.push(token.to_string());
+            }
+        }
+        expand_alternative(&normalized.join(" "), true).is_some()
+    })
+}
+
 fn parse_range(range: &str, prerelease: bool) -> Option<Vec<semver::VersionReq>> {
     let range = range.trim();
     if range.is_empty() {

@@ -185,15 +185,11 @@ impl Requirements {
 /// PHL's parser subset must stay unverified rather than block an update.
 fn requirement_matches(range: &str, dsh: &Version) -> Option<bool> {
     let range = range.trim();
-    if range.is_empty()
-        || range.contains(':')
-        || range
-            .chars()
-            .all(|c| c.is_ascii_alphabetic() && !matches!(c, 'x' | 'X'))
-    {
-        return Some(false);
+    match crate::versions::matches_plugin_range(range, dsh) {
+        Some(matches) => Some(matches),
+        None if crate::versions::range::unsupported_plugin_range(range) => None,
+        None => Some(false),
     }
-    crate::versions::matches_plugin_range(range, dsh)
 }
 
 #[cfg(test)]
@@ -228,6 +224,68 @@ mod tests {
                 expected,
                 "{manifest}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_ranges_are_deferred_in_preview_and_staging_unless_exempted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("instances/test");
+        let profile = dir.join("dsh-home/profiles/web");
+        let stage = root.join("stage");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::write(
+            dir.join("instance.json"),
+            json!({
+                "schemaVersion":2, "id":"test", "name":"test", "kind":"sandbox",
+                "hue":0, "versionId":"dsh-0.3.0-rc.2", "runtimeId":"node-system",
+                "port":3000, "autoPort":true, "profile":"web", "createdAt":""
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let rc = Version::parse("0.3.0-rc.2").unwrap();
+        for (range, expected) in [
+            ("not-a-range", Incompatible),
+            (">=0.2.0, <0.4.0", Incompatible),
+            (">=0.1 || broken-range", Incompatible),
+            ("0.3.0+", Incompatible),
+            ("0.3.0-rc.2+build.1", Unknown),
+            ("0.3.x-rc.2", Unknown),
+            ("*", Compatible),
+        ] {
+            let manifest = json!({"name":"fixture","version":"1.0.0","engines":{"dsh":range}});
+            std::fs::write(stage.join("package.json"), manifest.to_string()).unwrap();
+            let req: Requirements = serde_json::from_value(manifest).unwrap();
+            let preview = super::super::preview_target(root, "test", &req)
+                .await
+                .unwrap();
+            assert_eq!(preview.0, expected, "{range}");
+            let staged = super::super::check_staged(&stage, &profile, Some(&rc), true).await;
+            if expected == Incompatible {
+                assert!(staged.is_err(), "{range}");
+                let grant = profile.join("compatibility.json");
+                std::fs::write(&grant, r#"{"fixture@1.0.0":["0.3.0-rc.2"]}"#).unwrap();
+                assert_eq!(
+                    super::super::preview_target(root, "test", &req)
+                        .await
+                        .unwrap()
+                        .0,
+                    Unknown
+                );
+                assert_eq!(
+                    super::super::check_staged(&stage, &profile, Some(&rc), true)
+                        .await
+                        .unwrap()
+                        .1,
+                    Unknown
+                );
+                std::fs::remove_file(grant).unwrap();
+            } else {
+                assert_eq!(staged.unwrap().1, expected, "{range}");
+            }
         }
     }
 

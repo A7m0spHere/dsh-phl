@@ -33,6 +33,7 @@ export function InstanceBindingRow({
   const binding: ApiBinding = instance.api ?? { inheritance: 'none', providerIds: [] }
   const views = classifyInstance(binding, config, snapshot?.live ?? null)
   const readOnly = isDesktop && (!snapshot?.revision || !!snapshot.conflict)
+  const localModels = views.reduce((count, v) => count + (v.localModelIds?.length ?? 0), 0)
   const localChanges = !!snapshot?.localChanges
   const adoptable = views.some((v) => v.state === 'local-only' || v.state === 'modified')
 
@@ -113,6 +114,7 @@ export function InstanceBindingRow({
                     {v.state === 'modified' && ' 改'}
                   </Badge>
                 ))}
+              {localModels > 0 && <span>· 仅本地模型 {localModels} 个</span>}
               <span>· 同步于 {formatSynced(binding.syncedAt)}</span>
               {localChanges && <span className="text-warn">· 有本地改动</span>}
             </>

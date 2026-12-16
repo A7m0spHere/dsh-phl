@@ -205,6 +205,19 @@ fn merge_fields(target: &mut Value, incoming: &Value, owned: &[&str]) -> Result<
 }
 
 fn merge_provider(target: &mut Value, incoming: &Value) -> Result<(), String> {
+    // DSH sends profile headers to the configured endpoint. Never transfer
+    // them to a different origin, or discard user-owned values to force a sync.
+    let has_headers = target.get("headers").is_some_and(|headers| {
+        !headers.is_null() && !headers.as_mapping().is_some_and(Mapping::is_empty)
+    });
+    if has_headers
+        && !super::models::same_http_origin(
+            target.get("baseURL").and_then(Value::as_str),
+            incoming.get("baseURL").and_then(Value::as_str),
+        )
+    {
+        return Err("实例含自定义请求头，无法确认新旧端点同源。请在 DSH 中核对请求头和端点后再同步，原文件已保留。".into());
+    }
     merge_fields(target, incoming, &["api", "baseURL", "apiKeyEnv"])?;
     let Some(models) = incoming.get("models").and_then(Value::as_sequence) else {
         return Ok(());
@@ -503,6 +516,7 @@ pub(crate) async fn snapshot_inner(
     let revision = revision(&current.effective)?;
     let live = import_effective(&current.effective)?;
     let mut doc = current.effective;
+    let mut merge_conflict = None;
     let mut local_changes = false;
     let mut default_model_changed = false;
     // Existing model settings must be protected even before the first sync.
@@ -512,8 +526,8 @@ pub(crate) async fn snapshot_inner(
                 doc = Value::Mapping(Mapping::new());
             }
             let before = doc.clone();
-            local_changes =
-                merge_sections(&mut doc, &llm, &default_model).is_err() || doc != before;
+            merge_conflict = merge_sections(&mut doc, &llm, &default_model).err();
+            local_changes = merge_conflict.is_some() || doc != before;
             default_model_changed = before.get(AGENT_DEFAULT_MODEL) != doc.get(AGENT_DEFAULT_MODEL);
         } else {
             local_changes = true;
@@ -556,7 +570,7 @@ pub(crate) async fn snapshot_inner(
     Ok(InstanceLiveSnapshot {
         revision,
         inheritance: binding.inheritance.clone(),
-        conflict: current.conflict.or_else(|| {
+        conflict: current.conflict.or(merge_conflict).or_else(|| {
             current
                 .external
                 .then(|| "外部实例由 DSH 自行管理，PHL 仅读取配置。".into())
