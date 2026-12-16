@@ -11,7 +11,7 @@ import type {
 
 /**
  * The API-config half of the desktop bridge (§M2 domain split): the global
- * provider library, instance sync/import, the live settings.yaml snapshot,
+ * provider library, instance sync/import, the active model configuration snapshot,
  * provider model listing, and catalog enrichment. Re-exported from `desktop.ts`
  * so consumers are unchanged.
  */
@@ -38,24 +38,25 @@ export async function deleteProviderCredential(providerId: string): Promise<void
   return invoke('delete_provider_credential', { id: providerId })
 }
 
-/** Materialize a binding into the instance's dsh-home/settings.yaml. */
+/** Materialize a binding into the instance's active model configuration. */
 export async function syncInstanceApi(
   instanceId: string,
   binding: ApiBinding,
   config: ApiConfig,
+  expectedRevision: string,
 ): Promise<ApiBinding> {
   if (!isDesktop) throw new Error('API 配置同步仅在桌面端可用')
-  return invoke('sync_instance_api', { instanceId, binding, config })
+  return invoke('sync_instance_api', { instanceId, binding, config, expectedRevision })
 }
 
-/** Read an instance's live settings.yaml back as a library seed. */
+/** Read an instance's active model configuration back as a library seed. */
 export async function importInstanceApi(instanceId: string): Promise<ApiConfig | null> {
   if (!isDesktop) return null
   return invoke('import_instance_api', { instanceId })
 }
 
 /**
- * Read one instance's live settings.yaml + how it compares to the library.
+ * Read one instance's active model configuration + how it compares to the library.
  * The returned `live` view is the truth for display; `localChanges` gates
  * overwrite confirmations, and `planAdoption` (client-side) drives 采纳.
  */

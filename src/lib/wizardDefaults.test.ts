@@ -89,3 +89,20 @@ describe('first-run recommendations', () => {
     expect(pickSetupVersion([release('3', { requiresNode: [30] })], [runtime(24)])).toBeUndefined()
   })
 })
+
+describe('DSH 0.3 runtime selection', () => {
+  const rc = v('0.3.0-rc.2', { requiresNode: [24, 26], nodeRange: '^24.22.3 || >=26.13.1' })
+  it.each([
+    ['24.22.2', false], ['24.22.3', true], ['25.9.0', false],
+    ['26.13.0', false], ['26.13.1', true], ['27.0.0', true], ['26.14.0-rc.1', false],
+  ] as const)('checks the full installed version %s', (version, accepted) => {
+    const node = runtime(Number(version.split('.')[0]), { version })
+    expect(!!pickDefaultRuntime([node], rc)).toBe(accepted)
+  })
+
+  it('does not prefer a stale system patch over a compatible download', () => {
+    const old = runtime(24, { id: 'node-system', version: '24.22.2', state: { kind: 'installed', installedAt: '' } })
+    const next = runtime(24, { version: '24.22.3' })
+    expect(pickDefaultRuntime([old, next], rc, old.id)).toBe(next)
+  })
+})

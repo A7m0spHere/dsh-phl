@@ -732,6 +732,7 @@ pub(crate) async fn run_launch(
         home::recover_bindings_for_launch(&instance_dir, &version_name, &runtime_name).await?;
     }
 
+    let node = crate::versions::node::launch_node(root, &version_name, &runtime_name).await?;
     // A version extracted before dependency installs existed (or whose
     // node_modules went missing) can never boot; repair it under the version
     // lock with shared cache before preparing the home.
@@ -739,7 +740,7 @@ pub(crate) async fn run_launch(
         locks,
         root,
         &version_name,
-        &runtime_name,
+        &node,
         registry_base,
         cancel,
         on_progress,
@@ -787,7 +788,7 @@ pub(crate) async fn run_launch(
     let (program, cmd_args, env_pairs) = build_command(
         root,
         &version_name,
-        &runtime_name,
+        node,
         port,
         if safe_mode { &[] } else { &args },
         &dsh_home,

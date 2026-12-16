@@ -238,7 +238,7 @@ export function PluginDiscovery({
 /**
  * One market result row, PCL-download-page style: identity tile, title with
  * a faint source subtitle, category tag + one-line summary, then a meta line
- * (compat · downloads · added · source) and the install action on the right.
+ * (downloads · added · source) and the install action on the right.
  * Memoized, and — critically — owning its own transfer subscription: with
  * the live catalog (1800+ entries) a page-level progress subscription
  * re-renders the whole grid on every progress tick, which freezes the

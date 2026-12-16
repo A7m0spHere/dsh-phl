@@ -1,3 +1,4 @@
+import { nodeRequirement } from '@/lib/nodeCompatibility'
 import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -357,9 +358,7 @@ const VersionRow = memo(function VersionRow({
               {[
                 version.releasedAt ? <span key="date">{formatDate(version.releasedAt)}</span> : null,
                 version.size > 0 ? <span key="size">{formatBytes(version.size)}</span> : null,
-                version.requiresNode.length > 0 ? (
-                  <span key="node">Node {version.requiresNode.join(' / ')}</span>
-                ) : null,
+                <span key="node">Node {nodeRequirement(version)}</span>,
               ]
                 .filter(Boolean)
                 .map((item, i) => (

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { DshVersion, Instance, PluginEngineCompat, Runtime } from '@/types'
+import type { DshVersion, Instance, Runtime } from '@/types'
 import {
   apiSourceLabel,
-  classifyPluginCompat,
   compareSemver,
   pickDefaultTrialInstance,
   pickTrialUpgradeCandidate,
@@ -107,53 +106,6 @@ describe('trial source & upgrade candidate selection', () => {
     ]
     expect(pickDefaultTrialInstance(instances, 'a')?.id).toBe('a')
     expect(pickDefaultTrialInstance(instances, null)?.id).toBe('b')
-  })
-})
-
-describe('classifyPluginCompat', () => {
-  it('separates confirmed, incompatible, and unknown (including undeclared engineRange)', () => {
-    const items: PluginEngineCompat[] = [
-      {
-        pluginId: 'p1',
-        registryId: 'dsh-plugin-ok',
-        installedVersion: '1.0.0',
-        engineRange: '>=0.1.5',
-        verdict: 'compatible',
-        reason: '满足范围',
-      },
-      {
-        pluginId: 'p2',
-        registryId: 'dsh-plugin-bad',
-        installedVersion: '1.0.0',
-        engineRange: '<0.1.6',
-        verdict: 'incompatible',
-        reason: '超出范围',
-      },
-      {
-        pluginId: 'p3',
-        registryId: 'dsh-plugin-undeclared',
-        installedVersion: '1.0.0',
-        engineRange: null,
-        verdict: 'compatible', // even if legacy verdict says compatible, null engineRange stays unknown
-        reason: '未声明',
-      },
-      {
-        pluginId: 'p4',
-        registryId: 'dsh-plugin-unparsable',
-        installedVersion: '1.0.0',
-        engineRange: 'weird-range',
-        verdict: 'unknown',
-        reason: '无法解析',
-      },
-    ]
-
-    const buckets = classifyPluginCompat(items)
-    expect(buckets.confirmed.map((p) => p.registryId)).toEqual(['dsh-plugin-ok'])
-    expect(buckets.incompatible.map((p) => p.registryId)).toEqual(['dsh-plugin-bad'])
-    expect(buckets.unknown.map((p) => p.registryId)).toEqual([
-      'dsh-plugin-undeclared',
-      'dsh-plugin-unparsable',
-    ])
   })
 })
 

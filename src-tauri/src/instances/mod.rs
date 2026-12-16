@@ -298,6 +298,7 @@ pub(crate) async fn create_instance_inner(
     mut manifest: InstanceManifest,
 ) -> Result<InstanceRecord, String> {
     canonicalize_version_binding(&mut manifest);
+    crate::versions::node::check_binding(root, &manifest.version_id, &manifest.runtime_id).await?;
     let dir = build_instance_tree(root, &manifest).await?;
     let manifest = apply_api_at_create(root, &dir, manifest).await;
     Ok(build_record(&dir, manifest).await)

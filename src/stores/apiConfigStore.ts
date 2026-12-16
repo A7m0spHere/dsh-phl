@@ -326,14 +326,18 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
     try {
       let applied: ApiBinding
       if (desktop.isDesktop) {
-        applied = await desktop.syncInstanceApi(instanceId, binding, config)
+        const snapshot = get().snapshots[instanceId]
+        if (!snapshot?.revision || snapshot.conflict) {
+          throw new Error(snapshot?.conflict || '请先刷新并核对实例模型配置')
+        }
+        applied = await desktop.syncInstanceApi(instanceId, binding, config, snapshot.revision)
       } else {
         applied = { ...binding, syncedAt: new Date().toISOString(), syncedHash: 'browser' }
       }
       // Persisting the binding rides on the instance manifest update — the
       // same path every other instance field uses, so save conflicts stay
       // in one place.
-      useInstanceStore.getState().updateInstance(instanceId, { api: applied })
+      if (!await useInstanceStore.getState().updateInstance(instanceId, { api: applied })) return null
       return applied
     } catch (err) {
       useUIStore.getState().toast({
@@ -370,6 +374,7 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
     if (!desktop.isDesktop) return
     const { config } = get()
     if (!config) return
+    const root = useSettingsStore.getState().root
     const entries = await Promise.all(
       Object.entries(bindings).map(async ([id, binding]) => {
         try {
@@ -379,14 +384,13 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
         }
       }),
     )
-    set({
-      snapshots: {
-        ...get().snapshots,
-        ...Object.fromEntries(
-          entries.filter((e): e is readonly [string, InstanceLiveSnapshot] => !!e[1]),
-        ),
-      },
-    })
+    if (root !== useSettingsStore.getState().root || config !== get().config) return
+    const snapshots = { ...get().snapshots }
+    for (const [id, snapshot] of entries) {
+      if (snapshot) snapshots[id] = snapshot
+      else delete snapshots[id]
+    }
+    set({ snapshots })
   },
 
   async adoptFromInstance(instanceId, opts) {

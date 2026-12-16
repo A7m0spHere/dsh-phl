@@ -35,13 +35,13 @@ mod ipc_contract;
 /// (force-kill, mid-stream download abort, late-exiting processes). It runs
 /// on the `windows-e2e` CI job via `cargo test --workspace -- --ignored
 /// release_e2e`; the scenario map lives in maintainer-local gate docs.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod release_e2e;
 
 /// Opt-in acceptance against the real upstream (npm registry + real DSH
 /// servers). Outside the gate on purpose: see the module docs for the
 ///  switch.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod acceptance;
 
 /// Emitted when the OS (or the custom title bar) asks the window to close.

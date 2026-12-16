@@ -140,6 +140,8 @@ export const unmanagedApiBinding = (): ApiBinding => ({
  * operation (instance → library) and stays a human decision.
  */
 export interface InstanceLiveSnapshot {
+  revision?: string
+  conflict?: string | null
   inheritance: ApiInheritance
   /** Parsed providers + default model as the file currently has them. */
   live: ApiConfig | null

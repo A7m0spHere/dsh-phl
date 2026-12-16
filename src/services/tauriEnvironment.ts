@@ -65,8 +65,8 @@ async function preparePackDependencies(
 }
 
 /** Issue #8: the one-page upgrade report for a trial copy. */
-async function trialUpgradeReport(instanceId: string): Promise<TrialUpgradeReport | null> {
-  return desktop.trialUpgradeReport(instanceId)
+async function trialUpgradeReport(instanceId: string, bootFailed?: boolean): Promise<TrialUpgradeReport | null> {
+  return desktop.trialUpgradeReport(instanceId, bootFailed)
 }
 
 export const tauriEnvironmentOverrides: Pick<

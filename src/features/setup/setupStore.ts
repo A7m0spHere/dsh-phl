@@ -1,8 +1,9 @@
+import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { create } from 'zustand'
 import { repository, Cancelled } from '@/services'
 import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
-import { isRuntimeCompatible, pickDefaultRuntime, pickSetupVersion } from '@/lib/wizardDefaults'
+import { pickDefaultRuntime, pickSetupVersion } from '@/lib/wizardDefaults'
 import { isRuntimeBusy, isVersionBusy, type InstanceDraft } from '@/types'
 import { useCatalogStore } from '@/stores/catalogStore'
 import { useInstanceStore } from '@/stores/instanceStore'
@@ -82,12 +83,9 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
     if (patch.versionId !== undefined) {
       const catalog = useCatalogStore.getState()
       const version = catalog.versions.find((candidate) => candidate.id === patch.versionId)
-      const runtime = catalog.runtimes.find((candidate) => candidate.id === get().runtimeId)
       patch = {
         ...patch,
-        runtimeId: version && runtime && isRuntimeCompatible(runtime, version)
-          ? runtime.id
-          : version ? pickDefaultRuntime(catalog.runtimes, version)?.id ?? '' : '',
+        runtimeId: version ? pickDefaultRuntime(catalog.runtimes, version, get().runtimeId)?.id ?? '' : '',
       }
     }
     set({ ...patch, status: 'idle', error: null })
@@ -114,7 +112,8 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       const runtime = catalog.runtimes.find((candidate) => candidate.id === config.runtimeId)
       if (!version || !runtime) throw new Error('请选择可用的 DSH 版本和 Node，目录为空时可重新加载。')
       if (version.pendingPublish) throw new Error('所选 DSH 版本尚未上架 npm，请改选可下载的版本。')
-      if (!isRuntimeCompatible(runtime, version)) throw new Error('所选 Node 与 DSH 的版本要求不匹配，请重新选择。')
+      const conflict = runtimeConflict(runtime, version)
+      if (conflict) throw new Error(`版本不匹配。${conflict}`)
       if (isVersionBusy(version) || isRuntimeBusy(runtime)) {
         throw new Error('所选组件有其他任务正在执行，请等待任务结束后重试。')
       }
@@ -126,7 +125,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         copyFromId: null, apiInheritance: 'default',
       }
       if (!config.instanceId) {
-        const issues = draftIssues(draft, useInstanceStore.getState().instances.map((instance) => instance.name), version)
+        const issues = draftIssues(draft, useInstanceStore.getState().instances.map((instance) => instance.name), version, runtime)
         const issue = Object.values(issues)[0]
         if (issue) throw new Error(issue)
       }

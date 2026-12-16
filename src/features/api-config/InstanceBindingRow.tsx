@@ -1,5 +1,6 @@
 /** One instance row in the binding scope list. */
 import { RefreshCw, Unplug } from 'lucide-react'
+import { isDesktop } from '@/lib/desktopCore'
 import { cn } from '@/lib/cn'
 import { classifyInstance, planAdoption } from '@/lib/apiDiff'
 import { useApiConfigStore, useInstanceStore, useUIStore } from '@/stores'
@@ -31,6 +32,7 @@ export function InstanceBindingRow({
   if (!instance || !config) return null
   const binding: ApiBinding = instance.api ?? { inheritance: 'none', providerIds: [] }
   const views = classifyInstance(binding, config, snapshot?.live ?? null)
+  const readOnly = isDesktop && (!snapshot?.revision || !!snapshot.conflict)
   const localChanges = !!snapshot?.localChanges
   const adoptable = views.some((v) => v.state === 'local-only' || v.state === 'modified')
 
@@ -69,7 +71,12 @@ export function InstanceBindingRow({
   const onTakeover = async () => {
     if (binding.inheritance !== 'none') return
     const next: ApiBinding = { ...binding, inheritance: 'default' }
-    updateInstance(instanceId, { api: next })
+    if (snapshot?.live && !await confirm({
+      title: '接管实例并同步模型配置',
+      message: '实例已有模型配置。同步将按全局库改写对应的供应商与默认模型。',
+      confirmLabel: '接管并同步',
+    })) return
+    if (!await updateInstance(instanceId, { api: next })) return
     const applied = await syncInstance(instanceId, next)
     if (applied) void useApiConfigStore.getState().refreshSnapshots({ [instanceId]: applied })
   }
@@ -112,6 +119,8 @@ export function InstanceBindingRow({
           )}
         </span>
       </span>
+      {readOnly && !snapshot && <Badge tone="warn">配置未读取</Badge>}
+      {snapshot?.conflict && <Tooltip content={snapshot.conflict}><Badge tone="warn">配置冲突</Badge></Tooltip>}
       {snapshot && snapshot.missingKeys.length > 0 && (
         <Tooltip content={`以下密钥变量既无系统环境值、供应商也未在 PHL 内存密钥：${snapshot.missingKeys.join('、')}。请在对应供应商里填入密钥，或配置同名环境变量。`}>
           <Badge tone="warn">密钥待配置</Badge>
@@ -123,7 +132,7 @@ export function InstanceBindingRow({
         </Button>
       )}
       {binding.inheritance === 'none' ? (
-        <Button size="sm" variant="secondary" disabled={!config} onClick={() => void onTakeover()}>
+        <Button size="sm" variant="secondary" disabled={!config || running || syncing || readOnly} onClick={() => void onTakeover()}>
           接管本实例
         </Button>
       ) : (
@@ -136,7 +145,7 @@ export function InstanceBindingRow({
           <Button
             size="sm"
             variant={localChanges || !binding.syncedHash ? 'primary' : 'secondary'}
-            disabled={running || syncing || !config}
+            disabled={running || syncing || !config || readOnly}
             onClick={() => void onSync()}
           >
             <RefreshCw size={12} className={cn(syncing && 'animate-spin')} />

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, KeyRound, Pencil, Plus, RefreshCw, Unplug, X } from 'lucide-react'
+import { isDesktop } from '@/lib/desktopCore'
 import { cn } from '@/lib/cn'
 import { classifyInstance, planAdoption } from '@/lib/apiDiff'
 import { useApiConfigStore, useInstanceStore, useUIStore } from '@/stores'
@@ -63,7 +64,7 @@ function ProviderPill({ view }: { view: ProviderLiveView }) {
 
 /**
  * "模型与 API" card. The read view shows the instance's ACTUAL effective
- * config (from its settings.yaml), not what PHL last pushed — the file is
+ * model configuration, not what PHL last pushed — the file is
  * the truth. 同步 overwrites it from the library (with an explicit
  * confirmation when local changes exist); 采纳 folds it back into the
  * library. Both directions are human decisions.
@@ -103,14 +104,20 @@ export function ApiBindingCard({ instance }: { instance: Instance }) {
     () => (config ? classifyInstance(binding, config, snapshot?.live ?? null) : []),
     [config, binding, snapshot?.live],
   )
+  const readOnly = isDesktop && (!snapshot?.revision || !!snapshot.conflict)
   const localChanges = !!snapshot?.localChanges
   const hasLocalAdds = views.some((v) => v.state === 'local-only')
   const neverSynced = binding.inheritance !== 'none' && !binding.syncedHash
 
   const onApply = async () => {
+    const next = { ...draft, syncedAt: undefined, syncedHash: undefined }
+    if (next.inheritance !== 'none' && config && snapshot?.live && !await confirm({
+      title: '保存绑定并同步模型配置',
+      message: '实例已有模型配置。同步将按新绑定改写对应的供应商与默认模型。',
+      confirmLabel: '保存并同步',
+    })) return
     setEditing(false)
-    const next = draft
-    updateInstance(instance.id, { api: next })
+    if (!await updateInstance(instance.id, { api: next })) return
     if (next.inheritance !== 'none' && config) {
       const applied = await syncInstance(instance.id, next)
       if (applied) {
@@ -194,7 +201,7 @@ export function ApiBindingCard({ instance }: { instance: Instance }) {
       title="模型与 API"
       icon={<KeyRound size={14} />}
       description={
-        binding.inheritance === 'none'
+        snapshot?.conflict ? '当前配置只读，请先核对配置来源' : binding.inheritance === 'none'
           ? '未托管：配置完全由该实例的 DSH 管理'
           : neverSynced
             ? '已绑定全局配置，尚未同步'
@@ -219,6 +226,8 @@ export function ApiBindingCard({ instance }: { instance: Instance }) {
         </Notice>
       ) : !editing ? (
         <div className="space-y-2.5">
+          {readOnly && !snapshot && config && <Notice tone="warn">尚未读取模型配置，请刷新后再同步。</Notice>}
+          {snapshot?.conflict && <Notice tone="warn">{snapshot.conflict}</Notice>}
           {views.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {views.map((v) => (
@@ -251,7 +260,7 @@ export function ApiBindingCard({ instance }: { instance: Instance }) {
               <Button
                 size="sm"
                 variant={localChanges || neverSynced ? 'primary' : 'secondary'}
-                disabled={running || syncing}
+                disabled={running || syncing || readOnly}
                 onClick={() => void onSync()}
               >
                 <RefreshCw size={12} className={cn(syncing && 'animate-spin')} />
@@ -376,7 +385,7 @@ export function ApiBindingCard({ instance }: { instance: Instance }) {
               <X size={12} />
               取消
             </Button>
-            <Button size="sm" variant="primary" onClick={() => void onApply()}>
+            <Button size="sm" variant="primary" disabled={syncing || (draft.inheritance !== 'none' && (running || readOnly))} onClick={() => void onApply()}>
               <Check size={12} />
               应用
             </Button>

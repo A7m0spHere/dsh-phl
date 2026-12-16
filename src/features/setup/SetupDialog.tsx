@@ -1,3 +1,4 @@
+import { nodeRequirement, nodeVerdict } from '@/lib/nodeCompatibility'
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowRight, Check, Download, RefreshCw, X } from 'lucide-react'
@@ -160,7 +161,7 @@ function SetupDialogContent() {
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
               {!isDesktop && <Badge tone="warn">浏览器预览 · 下载与启动使用模拟数据</Badge>}
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="DSH 版本" hint={version?.requiresNode.length === 0 ? '此版本未声明 Node 要求，请在启动后确认兼容性。' : '优先复用已安装版本，支持改选。'}>
+                <Field label="DSH 版本" hint={version ? `Node ${nodeRequirement(version)}` : '优先复用已安装版本，支持改选。'}>
                   <Select value={setup.versionId} disabled={locked} onChange={(event) => setup.configure({ versionId: event.target.value })}>
                     <option value="">请选择 DSH 版本</option>
                     {versions.filter((item) => !item.pendingPublish && !item.legacy && item.state.kind !== 'removing').map((item) => (
@@ -168,7 +169,7 @@ function SetupDialogContent() {
                     ))}
                   </Select>
                 </Field>
-                <Field label="Node 运行时" hint={version && !runtimeOptions.length ? '此版本没有可用的匹配 Node，请改选 DSH 版本或手动配置。' : '自动匹配 DSH 要求，已安装的 Node 可直接复用。'}>
+                <Field label="Node 运行时" hint={version && !runtimeOptions.length ? '此版本没有可用的匹配 Node，请改选 DSH 版本或手动配置。' : version && runtime && nodeVerdict(runtime, version) === 'unknown' ? '兼容性未验证，请在启动时确认。' : '优先复用符合要求的已安装 Node。'}>
                   <Select value={setup.runtimeId} disabled={locked} onChange={(event) => setup.configure({ runtimeId: event.target.value })}>
                     <option value="">请选择 Node</option>
                     {runtimeOptions.map((item) => (

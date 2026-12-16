@@ -1,5 +1,6 @@
+import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { create } from 'zustand'
-import type { DshVersion, InstanceDraft } from '@/types'
+import type { DshVersion, InstanceDraft, Runtime } from '@/types'
 
 const emptyDraft = (): InstanceDraft => ({
   name: '',
@@ -54,6 +55,7 @@ export function draftIssues(
   draft: InstanceDraft,
   takenNames: string[],
   version?: DshVersion | null,
+  runtime?: Runtime | null,
 ): DraftIssues {
   const issues: DraftIssues = {}
   if (!draft.name.trim()) issues.name = '请填写实例名称'
@@ -61,7 +63,9 @@ export function draftIssues(
   if (!draft.versionId) issues.version = '请选择一个 DSH 版本'
   else if (version?.pendingPublish)
     issues.version = `${version.name} 仅在 GitHub 发布，安装包尚未上架 npm`
+  const conflict = runtimeConflict(runtime, version)
   if (!draft.runtimeId) issues.runtime = '请选择一个 Node Runtime'
+  else if (conflict) issues.runtime = conflict
   if (!draft.autoPort && (draft.port < 1024 || draft.port > 65535))
     issues.port = '端口需要在 1024 – 65535 之间'
   return issues

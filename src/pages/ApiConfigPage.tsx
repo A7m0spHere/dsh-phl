@@ -144,7 +144,8 @@ export function ApiConfigPage() {
     const b = i.api
     if (!b || b.inheritance === 'none') return false
     if (instanceStates[i.id]?.status === 'running') return false
-    return !snapshots[i.id]?.localChanges
+    const snapshot = snapshots[i.id]
+    return !isDesktopFlag || (!!snapshot?.revision && !snapshot.conflict && !snapshot.localChanges)
   })
 
   const onBulkSync = async () => {
@@ -227,7 +228,7 @@ export function ApiConfigPage() {
       if (!ok) return
     }
     if (patch.name && config?.providers.some((p) => p.id !== id && p.name === patch.name)) {
-      toast({ kind: 'error', title: '供应商标识重复', message: `settings.yaml 按名称键控，${patch.name} 已被占用。` })
+      toast({ kind: 'error', title: '供应商标识重复', message: `供应商标识 ${patch.name} 已被占用。` })
       return
     }
     await updateProvider(id, patch)
@@ -321,7 +322,7 @@ export function ApiConfigPage() {
             <EmptyState
               icon={<KeyRound size={20} />}
               title="还没有全局配置库"
-              description="新建一个供应商，或从已经配置好的实例导入——导入会读取该实例当前的 settings.yaml。"
+              description="新建一个供应商，或读取已有实例的模型配置并导入。"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Button variant="primary" onClick={() => setAdding(true)}>

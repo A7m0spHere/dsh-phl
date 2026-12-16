@@ -31,7 +31,25 @@ pub(crate) fn http_client() -> reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            let builder = reqwest::Client::builder();
+            // Let the opt-in real npm test trust the same additional CA as
+            // the Node subprocess. Production keeps its existing trust roots.
+            #[cfg(test)]
+            let builder = if crate::acceptance::real_dsh::opted_in() {
+                match std::env::var_os("NODE_EXTRA_CA_CERTS") {
+                    Some(path) => {
+                        let pem = std::fs::read(path).expect("read NODE_EXTRA_CA_CERTS");
+                        reqwest::Certificate::from_pem_bundle(&pem)
+                            .expect("parse NODE_EXTRA_CA_CERTS")
+                            .into_iter()
+                            .fold(builder, |client, cert| client.add_root_certificate(cert))
+                    }
+                    None => builder,
+                }
+            } else {
+                builder
+            };
+            builder
                 .user_agent("PHL/0.1 (dsh-phl)")
                 .connect_timeout(HTTP_TIMEOUT)
                 .build()
@@ -45,12 +63,12 @@ pub(crate) mod dependencies;
 pub(crate) mod download;
 pub(crate) mod extract;
 pub(crate) mod install;
+pub(crate) mod node;
 pub(crate) mod range;
 
 pub(crate) use catalog::parse_semver;
 pub(crate) use dependencies::{
-    install_version_deps_with_status, package_requires_deps, pick_npm_capable_node,
-    version_deps_missing,
+    install_version_deps_with_status, package_requires_deps, version_deps_missing,
 };
 pub(crate) use download::{download, sidecar_path_of, verify_integrity, Downloaded};
 pub(crate) use extract::{extract, safe_join, strip_first};
@@ -72,7 +90,7 @@ pub(crate) use dependencies::{
 };
 #[cfg(test)]
 pub(crate) use install::{check_version_health, InstallMarker};
-pub(crate) use range::parse_npm_range;
+pub(crate) use range::{matches_plugin_range, parse_npm_range};
 
 /* ----------------------------- wire types ----------------------------- */
 
@@ -87,6 +105,9 @@ pub struct DshVersionMeta {
     pub released_at: String,
     pub size: u64,
     pub requires_node: Vec<u32>,
+    /// Original engines.node. The major list is only a display hint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_range: Option<String>,
     pub notes: Vec<String>,
     pub latest: bool,
     pub legacy: bool,
@@ -107,6 +128,8 @@ pub struct VersionSourceMeta {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledVersionInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_range: Option<String>,
     pub name: String,
     pub installed_at: String,
     /// `healthy` | `degraded` — degraded means dependency pruning happened

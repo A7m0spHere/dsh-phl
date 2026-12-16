@@ -114,7 +114,7 @@ export function createPluginActions(
         patch({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
         patch({ stage: 'preparing', progress: 0, bytesDone: 0, bytesPerSec: 0 })
-        const { version, registryId, trust, engineCompat, enabled, cleanupWarning } = await repository.installPlugin(
+        const { version, registryId, trust, enabled, cleanupWarning } = await repository.installPlugin(
           plugin,
           instance,
           (progress) =>
@@ -148,23 +148,13 @@ export function createPluginActions(
             : [...plugins, { pluginId, version, registryId, enabled: enabled ?? true, ...(trust ? { trust } : {}) }],
         )
         const live = processLive(instanceId)
-        // Issue #10: the package's own engines.dsh claim, evaluated by Rust
-        // against this instance's DSH binding — surfaced at the moment the
-        // user just acted, not buried in the installed list. Advisory only:
-        // the install already happened and stays the user's decision.
-        const engineNote =
-          engineCompat?.verdict === 'incompatible'
-            ? ` · 注意：插件自述 engines.dsh「${engineCompat.engineRange}」与当前 DSH 不兼容`
-            : engineCompat?.verdict === 'unknown' && engineCompat.engineRange
-              ? ` · 注意：插件自述 engines.dsh「${engineCompat.engineRange}」无法解析，请自行确认`
-              : ''
         useUIStore.getState().toast({
           kind: cleanupWarning ? 'warn' : 'success',
           title: `已安装到「${instance.name}」${cleanupWarning ? '，待清理' : ''}`,
           message:
             (live
-              ? `${plugin.name} ${version} · 实例正在运行，重启后才会加载新插件`
-              : `${plugin.name} ${version}`) + engineNote + (cleanupWarning ? '\n' + cleanupWarning : ''),
+              ? `${plugin.name} ${version} · 实例正在运行，重启后由 DSH 决定是否加载`
+              : `${plugin.name} ${version}`) + (cleanupWarning ? '\n' + cleanupWarning : ''),
         })
         return cleanupWarning ? 'cleanup-pending' : 'installed'
       } catch (err) {

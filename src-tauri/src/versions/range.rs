@@ -12,13 +12,39 @@
 /// evaluate. `None` = unparseable (the caller must report "unknown" —
 /// exactly npm's own behaviour for a range it cannot read).
 pub(crate) fn parse_npm_range(range: &str) -> Option<Vec<semver::VersionReq>> {
+    parse_range(range, false)
+}
+
+/// DSH app-boot evaluates plugin requirements with npm's includePrerelease.
+/// Node engine selection keeps the default rule; only plugins opt in here.
+pub(crate) fn matches_plugin_range(range: &str, version: &semver::Version) -> Option<bool> {
+    let reqs = parse_range(range, true)?;
+    // Rust's VersionReq has an additional gate on prereleases. A comparator
+    // admitting this exact candidate opens that gate, without altering the
+    // outcome of ANY other bound (including a stable lower bound).
+    let witness = (!version.pre.is_empty()).then(|| semver::Comparator {
+        op: semver::Op::Exact,
+        major: version.major,
+        minor: Some(version.minor),
+        patch: Some(version.patch),
+        pre: version.pre.clone(),
+    });
+    Some(reqs.into_iter().any(|mut req| {
+        if let Some(cmp) = &witness {
+            req.comparators.push(cmp.clone());
+        }
+        req.matches(version)
+    }))
+}
+
+fn parse_range(range: &str, prerelease: bool) -> Option<Vec<semver::VersionReq>> {
     let range = range.trim();
     if range.is_empty() {
         return None;
     }
     let mut reqs = Vec::new();
     for alt in range.split("||") {
-        let comparators = expand_alternative(alt)?;
+        let comparators = expand_alternative(alt, prerelease)?;
         let text = if comparators.is_empty() {
             "*".to_string()
         } else {
@@ -29,7 +55,7 @@ pub(crate) fn parse_npm_range(range: &str) -> Option<Vec<semver::VersionReq>> {
     Some(reqs)
 }
 
-fn expand_alternative(alt: &str) -> Option<Vec<String>> {
+fn expand_alternative(alt: &str, prerelease: bool) -> Option<Vec<String>> {
     // npm allows whitespace between an operator and its operand (">= 1.0.0").
     let raw: Vec<&str> = alt.split_whitespace().filter(|t| !t.is_empty()).collect();
     let mut tokens: Vec<String> = Vec::new();
@@ -59,7 +85,7 @@ fn expand_alternative(alt: &str) -> Option<Vec<String>> {
             if !is_operand(&lo) || !is_operand(&hi) {
                 return None;
             }
-            resolved.extend(hyphen_range(&lo, &hi)?);
+            resolved.extend(hyphen_range(&lo, &hi, prerelease)?);
             idx += 2;
         } else {
             resolved.push(tokens[idx].clone());
@@ -68,7 +94,7 @@ fn expand_alternative(alt: &str) -> Option<Vec<String>> {
     }
     let mut out: Vec<String> = Vec::new();
     for token in &resolved {
-        out.extend(expand_token(token)?);
+        out.extend(expand_token(token, prerelease)?);
     }
     Some(out)
 }
@@ -79,18 +105,20 @@ fn is_operand(token: &str) -> bool {
         && !matches!(token, "-" | "*" | "x" | "X")
 }
 
-fn hyphen_range(lo: &str, hi: &str) -> Option<Vec<String>> {
+fn hyphen_range(lo: &str, hi: &str, prerelease: bool) -> Option<Vec<String>> {
+    let floor = if prerelease { "-0" } else { "" };
     let lower = match parse_operand(lo.trim().trim_start_matches('v'))? {
+        Operand::Full(v) if v.pre.is_empty() => format!(">={v}{floor}"),
         Operand::Full(v) => format!(">={v}"),
-        Operand::Partial { major, minor } => format!(">={major}.{}.0", minor.unwrap_or(0)),
+        Operand::Partial { major, minor } => format!(">={major}.{}.0{floor}", minor.unwrap_or(0)),
     };
     // npm's own desugar: a partial upper bound excludes the next segment,
     // with `-0` so prereleases of the boundary itself stay comparable.
     let upper = match parse_operand(hi.trim().trim_start_matches('v'))? {
         Operand::Full(v) => format!("<={v}"),
         Operand::Partial { major, minor } => match minor {
-            Some(m) => format!("<{major}.{}.0-0", m + 1),
-            None => format!("<{}.0.0-0", major + 1),
+            Some(m) => format!("<{major}.{}.0-0", m.checked_add(1)?),
+            None => format!("<{}.0.0-0", major.checked_add(1)?),
         },
     };
     Some(vec![lower, upper])
@@ -108,7 +136,7 @@ enum Op {
     Tilde,
 }
 
-fn expand_token(token: &str) -> Option<Vec<String>> {
+fn expand_token(token: &str, prerelease: bool) -> Option<Vec<String>> {
     let token = token.trim();
     if token.is_empty() {
         return None;
@@ -137,13 +165,15 @@ fn expand_token(token: &str) -> Option<Vec<String>> {
         return None;
     }
     if matches!(operand, "*" | "x" | "X") {
-        // npm: a wildcard operand matches everything, any operator included.
+        if prerelease && matches!(op, Op::Lt | Op::Gt) {
+            return Some(vec!["<0.0.0-0".into()]);
+        }
         return Some(Vec::new());
     }
     let spec = parse_operand(operand)?;
     match spec {
         Operand::Full(v) => Some(vec![full_comparator(op, &v)]),
-        Operand::Partial { major, minor } => partial_comparators(op, major, minor),
+        Operand::Partial { major, minor } => partial_comparators(op, major, minor, prerelease),
     }
 }
 
@@ -159,46 +189,57 @@ fn full_comparator(op: Op, v: &semver::Version) -> String {
     }
 }
 
-fn partial_comparators(op: Op, major: u64, minor: Option<u64>) -> Option<Vec<String>> {
+fn partial_comparators(
+    op: Op,
+    major: u64,
+    minor: Option<u64>,
+    prerelease: bool,
+) -> Option<Vec<String>> {
+    // Missing segments admit the first prerelease in the segment ("0.3.x"
+    // includes 0.3.0-rc.2). A full comparator like >=0.3.0 does not.
+    let floor = if prerelease { "-0" } else { "" };
     match op {
         Op::Bare | Op::Eq => {
             // npm: "1.2" := ">=1.2.0 <1.3.0-0"; "1" := ">=1.0.0 <2.0.0-0"
             Some(match minor {
                 Some(m) => vec![
-                    format!(">={major}.{m}.0"),
-                    format!("<{major}.{}.0-0", m + 1),
+                    format!(">={major}.{m}.0{floor}"),
+                    format!("<{major}.{}.0-0", m.checked_add(1)?),
                 ],
-                None => vec![format!(">={major}.0.0"), format!("<{}.0.0-0", major + 1)],
+                None => vec![
+                    format!(">={major}.0.0{floor}"),
+                    format!("<{}.0.0-0", major.checked_add(1)?),
+                ],
             })
         }
         Op::Caret => {
             // npm: ^1.2 := >=1.2.0 <2.0.0-0; ^0.2 := >=0.2.0 <0.3.0-0;
             // ^0.0 := >=0.0.0 <0.1.0-0
             let upper = match (major, minor) {
-                (0, Some(m)) => format!("0.{}.0-0", m + 1),
-                _ => format!("{}.0.0-0", major + 1),
+                (0, Some(m)) => format!("0.{}.0-0", m.checked_add(1)?),
+                _ => format!("{}.0.0-0", major.checked_add(1)?),
             };
-            let lower = format!(">={major}.{}.0", minor.unwrap_or(0));
+            let lower = format!(">={major}.{}.0{floor}", minor.unwrap_or(0));
             Some(vec![lower, format!("<{upper}")])
         }
         Op::Tilde => {
             // npm: ~1.2 := >=1.2.0 <1.3.0-0; ~1 := >=1.0.0 <2.0.0-0
             match minor {
                 Some(m) => Some(vec![
-                    format!(">={major}.{m}.0"),
-                    format!("<{major}.{}.0-0", m + 1),
+                    format!(">={major}.{m}.0{floor}"),
+                    format!("<{major}.{}.0-0", m.checked_add(1)?),
                 ]),
                 None => Some(vec![
-                    format!(">={major}.0.0"),
-                    format!("<{}.0.0-0", major + 1),
+                    format!(">={major}.0.0{floor}"),
+                    format!("<{}.0.0-0", major.checked_add(1)?),
                 ]),
             }
         }
-        Op::Ge => Some(vec![format!(">={major}.{}.0", minor.unwrap_or(0))]),
+        Op::Ge => Some(vec![format!(">={major}.{}.0{floor}", minor.unwrap_or(0))]),
         // npm: >1.2 := >=1.3.0; >1 := >=2.0.0
         Op::Gt => Some(vec![match minor {
-            Some(m) => format!(">={major}.{}.0", m + 1),
-            None => format!(">={}.0.0", major + 1),
+            Some(m) => format!(">={major}.{}.0{floor}", m.checked_add(1)?),
+            None => format!(">={}.0.0{floor}", major.checked_add(1)?),
         }]),
         Op::Lt => Some(vec![match minor {
             // npm: <1.2 := <1.2.0-0; <1 := <1.0.0-0
@@ -207,8 +248,8 @@ fn partial_comparators(op: Op, major: u64, minor: Option<u64>) -> Option<Vec<Str
         }]),
         Op::Le => Some(vec![match minor {
             // npm: <=1.2 := <1.3.0-0; <=1 := <2.0.0-0
-            Some(m) => format!("<{major}.{}.0-0", m + 1),
-            None => format!("<{}.0.0-0", major + 1),
+            Some(m) => format!("<{major}.{}.0-0", m.checked_add(1)?),
+            None => format!("<{}.0.0-0", major.checked_add(1)?),
         }]),
     }
 }
@@ -238,7 +279,12 @@ fn parse_operand(s: &str) -> Option<Operand> {
         if matches!(*part, "x" | "X" | "*") {
             numeric.push(None);
         } else if !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()) {
-            numeric.push(part.parse().ok());
+            let n = part.parse::<u64>().ok()?;
+            // node-semver rejects unsafe integers and non-canonical numbers.
+            if n > 9_007_199_254_740_991 || (part.len() > 1 && part.starts_with('0')) {
+                return None;
+            }
+            numeric.push(Some(n));
         } else {
             return None;
         }
@@ -281,7 +327,47 @@ fn parse_operand(s: &str) -> Option<Operand> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_npm_range;
+    use super::{matches_plugin_range, parse_npm_range};
+
+    #[test]
+    fn plugin_rc_matches_node_semver_7_include_prerelease_only() {
+        let rc = semver::Version::parse("0.3.0-rc.2").unwrap();
+        for range in [
+            "*",
+            "0.3",
+            "0.3.x",
+            "<0.3.0",
+            "^0.3",
+            "~0.3",
+            ">=0.3",
+            "0.3.0 - 0.4.0",
+            ">=0.2.2-rc.1 <0.4.0-0",
+            "^0.3.0-rc.1",
+            ">0.2",
+            ">=1.0.0 || >=0.2.0",
+        ] {
+            assert_eq!(matches_plugin_range(range, &rc), Some(true), "{range}");
+        }
+        for range in [
+            "0.3.0",
+            ">=0.3.0",
+            "^0.3.0",
+            "<0.3",
+            "0.2.x",
+            "^0.2.0",
+            "~0.2.3",
+            ">=0.3.0-rc.3",
+            "<*",
+            ">*",
+        ] {
+            assert_eq!(matches_plugin_range(range, &rc), Some(false), "{range}");
+        }
+        assert!(!matches("*", "0.3.0-rc.2"));
+        assert!(!matches("0.3.x", "0.3.0-rc.2"));
+        for range in ["18446744073709551615.x", "1.18446744073709551616", "01.2"] {
+            assert_eq!(matches_plugin_range(range, &rc), None, "{range}");
+        }
+    }
 
     fn reqs(range: &str) -> Vec<semver::VersionReq> {
         parse_npm_range(range).unwrap_or_else(|| panic!("{range} must parse"))

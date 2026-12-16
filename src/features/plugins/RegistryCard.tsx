@@ -6,7 +6,6 @@ import { useCatalogStore, useUIStore, pluginKey } from '@/stores'
 import { PLUGIN_CATEGORY_LABELS, type Plugin, type PluginCategory } from '@/types'
 import { Badge, Button, Card } from '@/components/ui'
 import {
-  CompatBadge,
   SourceBadge,
   PluginAvatar,
   AuthorBadge,
@@ -17,16 +16,12 @@ import {
 export const RegistryCard = memo(function RegistryCard({
   plugin,
   instanceId,
-  instanceVersionId,
-  dshVersionName,
   installedVersion,
   onSelect,
 }: {
   plugin: Plugin
   /** Undefined while no instance exists — the row stays browsable. */
   instanceId?: string
-  instanceVersionId?: string
-  dshVersionName?: string
   installedVersion?: string
   onSelect: (id: string) => void
 }) {
@@ -34,13 +29,6 @@ export const RegistryCard = memo(function RegistryCard({
   const transfer = useCatalogStore((s) =>
     instanceId ? s.pluginTransfers[pluginKey(instanceId, plugin.id)] : undefined,
   )
-
-  const newest = plugin.releases[0]
-  let compat: 'ok' | 'bad' | 'unknown' = 'unknown'
-  if (newest && instanceVersionId) {
-    if (newest.compatible.includes(instanceVersionId)) compat = 'ok'
-    else if (newest.incompatible?.includes(instanceVersionId)) compat = 'bad'
-  }
 
   const subtitle =
     plugin.source.kind === 'npm'
@@ -92,11 +80,7 @@ export const RegistryCard = memo(function RegistryCard({
                   plain metrics after them read as one `·`-separated run,
                   matching the version and installed rows. */}
               <AuthorBadge plugin={plugin} />
-              {!instanceId ? (
-                <Badge tone="neutral">创建实例后可安装</Badge>
-              ) : (
-                <CompatBadge state={compat} versionName={dshVersionName} />
-              )}
+              {!instanceId && <Badge tone="neutral">创建实例后可安装</Badge>}
               <SourceBadge plugin={plugin} />
               {[
                 plugin.downloads > 0 ? (
@@ -142,7 +126,7 @@ export const RegistryCard = memo(function RegistryCard({
           ) : (
             <Button
               size="sm"
-              variant={compat === 'bad' ? 'secondary' : 'primary'}
+              variant="primary"
               onClick={onInstall}
             >
               安装

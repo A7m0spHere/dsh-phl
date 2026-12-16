@@ -39,8 +39,7 @@ function CatalogOriginHint({ origin }: { origin: PluginCatalogOrigin }) {
 }
 
 export interface PluginRegistryViewProps {
-  instance: { id: string; versionId: string } | undefined
-  dshVersionName: string | undefined
+  instance: { id: string } | undefined
   pluginsOffline: boolean
   pluginsError: string | null
   pluginsOrigin: PluginCatalogOrigin | null
@@ -228,8 +227,6 @@ export function PluginRegistryView(p: PluginRegistryViewProps) {
                 key={plugin.id}
                 plugin={plugin}
                 instanceId={p.instance?.id}
-                instanceVersionId={p.instance?.versionId}
-                dshVersionName={p.dshVersionName}
                 installedVersion={p.installedVersionFor(plugin.id)}
                 onSelect={p.onSelect}
               />

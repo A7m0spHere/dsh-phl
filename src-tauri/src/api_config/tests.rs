@@ -34,7 +34,7 @@ fn provider(name: &str, env: &str) -> Provider {
     }
 }
 
-fn config() -> ApiConfig {
+pub(crate) fn config() -> ApiConfig {
     ApiConfig {
         version: 1,
         updated_at: String::new(),
@@ -55,7 +55,11 @@ fn temp_instance(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("phl-api-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("dsh-home")).unwrap();
-    std::fs::write(dir.join("instance.json"), "{}").unwrap();
+    std::fs::write(
+        dir.join("instance.json"),
+        serde_json::to_vec(&launch_manifest(tag, None)).unwrap(),
+    )
+    .unwrap();
     dir
 }
 
@@ -66,7 +70,11 @@ fn temp_root_with_instance(tag: &str) -> (PathBuf, PathBuf) {
     let _ = std::fs::remove_dir_all(&root);
     let dir = root.join("instances").join(tag);
     std::fs::create_dir_all(dir.join("dsh-home")).unwrap();
-    std::fs::write(dir.join("instance.json"), "{}").unwrap();
+    std::fs::write(
+        dir.join("instance.json"),
+        serde_json::to_vec(&launch_manifest(tag, None)).unwrap(),
+    )
+    .unwrap();
     (root, dir)
 }
 
@@ -846,7 +854,7 @@ fn launch_manifest(id: &str, api: Option<ApiBinding>) -> crate::instances::Insta
         runtime_id: "node-22".into(),
         port: 8080,
         auto_port: true,
-        profile: "default".into(),
+        profile: "web".into(),
         created_at: String::new(),
         last_run_at: None,
         total_runtime: 0,
@@ -920,3 +928,6 @@ async fn launch_observes_managed_drift_without_touching_settings() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[path = "profile_tests.rs"]
+mod profile_tests;

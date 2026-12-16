@@ -1,7 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type { RemoteInstanceRecord } from './desktopInstances'
-import type { PluginEngineCompat } from '@/types'
 
 /**
  * Copy & trial upgrade bridge (R1 · M3). The preview is a backend-computed,
@@ -62,12 +61,6 @@ export interface TrialPreview {
    * refuse it at boot. Surfaced before the user commits.
    */
   mismatchedPackages: string[]
-  /**
-   * Per-plugin `engines.dsh` verdicts (issue #10) of the source profile's
-   * installed plugins evaluated against the TARGET version — the official
-   * compatibility claim, shown before the user commits.
-   */
-  pluginCompat: PluginEngineCompat[]
   /** Plan identity the create must send back verbatim. */
   planId: string
   targetId: string
@@ -126,7 +119,7 @@ export interface TrialUpgradeReport {
   /** Token-redacted heuristic lines — an indicator for a human, not a diagnosis. */
   errorLines: string[]
   exitNote: string
-  plugins: PluginEngineCompat[]
+  skippedPlugins: string[]
   linkFailures: string[]
   mismatchedPackages: string[]
   sessions: TrialSessionSummary | null
@@ -134,9 +127,9 @@ export interface TrialUpgradeReport {
   reportPath: string | null
 }
 
-export async function trialUpgradeReport(instanceId: string): Promise<TrialUpgradeReport> {
+export async function trialUpgradeReport(instanceId: string, bootFailed?: boolean): Promise<TrialUpgradeReport> {
   if (!isDesktop) {
     throw new Error('升级报告仅在桌面应用内可用（浏览器模式没有真实副本）')
   }
-  return invoke<TrialUpgradeReport>('trial_upgrade_report', { instanceId })
+  return invoke<TrialUpgradeReport>('trial_upgrade_report', { instanceId, bootFailed })
 }

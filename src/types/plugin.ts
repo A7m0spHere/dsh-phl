@@ -115,9 +115,8 @@ export interface PluginRelease {
 /**
  * The package's own `engines.dsh` claim evaluated against ONE concrete DSH
  * version (issue #10). Mirrors the Rust `PluginEngineCompat`. When
- * `engineRange` is null the field is undeclared and the legacy
- * `PluginRelease.compatible` lists apply; an unparsable range or an unbound
- * DSH version is `unknown` — never silently "incompatible".
+ * `engineRange` is null the field is undeclared. This is a static
+ * declaration only. Actual plugin loading is decided by DSH.
  */
 export interface PluginEngineCompat {
   pluginId: string
@@ -136,11 +135,20 @@ export interface PluginCatalogSource {
   count: number
 }
 
+/** Raw release metadata for the backend's per-instance update guard. */
+export interface PluginRequirements {
+  name?: string | null
+  version?: string | null
+  engines?: unknown
+  peerDependencies?: unknown
+}
+
 export interface PluginChannelVersion {
   channel: 'stable' | 'beta' | 'alpha'
   version: string
   label: string
   dshRange?: string | null
+  requirements?: PluginRequirements | null
 }
 
 export interface PluginMatrixTarget {

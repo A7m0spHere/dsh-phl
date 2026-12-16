@@ -42,13 +42,7 @@ pub(crate) fn cancel_when_checkpoint_appears(
     });
 }
 
-/// Every `run_runtime_install`/`run_install` call threads a `Task` and a
-/// `Channel`; headless they are stubs the installers write into without the
-/// GUI ever reading them back. (`Channel::new` itself has no trait bound on
-/// its message type — `LaunchEvent`/`ProgressEvent` are Serialize-only.)
-pub(crate) fn progress_channel<TSend>() -> tauri::ipc::Channel<TSend> {
-    tauri::ipc::Channel::new(|_| Ok(()))
-}
+pub(crate) use super::progress_channel;
 
 /// Bring up a mock server wired with the two fake artifacts the cold path
 /// needs: a Node `win-x64` dist zip (real `node.exe`) and a dependency-free

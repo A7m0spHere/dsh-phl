@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { ApiConfig } from '@/types'
 
 const mocks = vi.hoisted(() => ({
+  instanceLiveSnapshot: vi.fn(), syncInstanceApi: vi.fn(),
   root: 'old-root', loadApiConfig: vi.fn(), saveApiConfig: vi.fn(), deleteProviderCredential: vi.fn(), importInstanceApi: vi.fn(), toast: vi.fn(), enrichModelMetadata: vi.fn(),
 }))
 vi.mock('@/lib/desktop', () => ({ isDesktop: true, ...mocks }))
@@ -118,4 +119,17 @@ it('failed enrichment never writes a partial library', async () => {
   expect(mocks.saveApiConfig).not.toHaveBeenCalled()
   expect(useApiConfigStore.getState().config).toBe(library)
   expect(useApiConfigStore.getState().enriching).toBe(false)
+})
+
+it('invalidates a previously clean snapshot on read failure before bulk sync', async () => {
+  const binding = { inheritance: 'default' as const, providerIds: [] }
+  mocks.instanceLiveSnapshot.mockResolvedValueOnce({ revision: 'old', localChanges: false })
+  const store = useApiConfigStore.getState()
+  await store.refreshSnapshots({ a: binding })
+  expect(useApiConfigStore.getState().snapshots.a.revision).toBe('old')
+  mocks.instanceLiveSnapshot.mockRejectedValueOnce(new Error('unreadable'))
+  await store.refreshSnapshots({ a: binding })
+  expect(useApiConfigStore.getState().snapshots.a).toBeUndefined()
+  expect(await store.syncInstance('a', binding)).toBeNull()
+  expect(mocks.syncInstanceApi).not.toHaveBeenCalled()
 })

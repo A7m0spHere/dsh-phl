@@ -117,8 +117,6 @@ async function installPlugin(
     // `trust` arrives on the outcome and was previously dropped here — the
     // row's badge then showed the PREVIOUS install's trust level (or none)
     // until a full disk reload.
-    // `engineCompat` (issue #10) rides along so the success toast can warn
-    // about the package's own engines.dsh claim right at install time.
     return {
       version: outcome.version,
       registryId: outcome.registryId,
@@ -145,8 +143,7 @@ async function installedPluginCompat(instanceId: string) {
   try {
     return await desktop.installedPluginCompat(instanceId)
   } catch (err) {
-    // A read-only diagnostic must never take the plugin page down with it:
-    // an empty list falls the rows back to the legacy catalog-list badge.
+    // A missing diagnostic keeps the static declaration unverified.
     console.warn('[phl] installed_plugin_compat unavailable:', parseThrownError(err).message)
     return []
   }
@@ -184,7 +181,7 @@ export const tauriPluginOverrides: Pick<
   listPluginChannels: (plugin) => desktop.pluginChannels(plugin.source, npmRegistryBase()),
   togglePluginMatrix: (targets, enabled) => desktop.togglePluginMatrix(targets, enabled),
   installedPluginCompat,
-  pluginTargetCompat: (dshRange, versionIds) => desktop.pluginTargetCompat(dshRange, versionIds),
+  pluginTargetCompat: (target, instanceIds) => desktop.pluginTargetCompat(target, instanceIds),
   pluginHealthCheck,
   pluginHealthRepair,
   setPluginEnabled: async (instance, installed, enabled) => {

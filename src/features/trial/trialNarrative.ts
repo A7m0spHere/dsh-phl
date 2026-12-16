@@ -1,4 +1,4 @@
-import type { ApiBinding, DshVersion, Instance, PluginEngineCompat, Runtime } from '@/types'
+import type { ApiBinding, DshVersion, Instance, Runtime } from '@/types'
 import { isVersionInstalled } from '@/types/version'
 import { resolveBoundVersion } from '@/lib/instanceVersion'
 import type { TrialScope, TrialWorkspace } from '@/lib/desktop'
@@ -6,8 +6,7 @@ import type { TrialScope, TrialWorkspace } from '@/lib/desktop'
 /**
  * Pure narrative & selection logic for the #23 "试升级 + 环境对比 + 回滚"
  * workflow. Kept free of React/store dependencies so every decision (which
- * instance/version to suggest, how to group plugin compatibility into
- * 已确认 / 未知 / 不兼容, and how to summarize environment changes) is
+ * instance/version to suggest and how to summarize environment changes) is
  * deterministic and unit-tested.
  */
 
@@ -15,15 +14,6 @@ export interface TrialUpgradeCandidate {
   instance: Instance
   currentVersion: DshVersion
   targetVersion: DshVersion
-}
-
-export interface PluginCompatBuckets {
-  /** Declared `engines.dsh` matches the target version. */
-  confirmed: PluginEngineCompat[]
-  /** Declared `engines.dsh` rejects the target version. */
-  incompatible: PluginEngineCompat[]
-  /** Undeclared `engines.dsh`, unparsable range, or unknown verdict. */
-  unknown: PluginEngineCompat[]
 }
 
 export interface TrialChangeSummary {
@@ -175,32 +165,6 @@ export function apiSourceLabel(api: ApiBinding | null | undefined): string {
   }
   const count = api.providerIds.length
   return count > 0 ? `自选供应商（${count} 个）` : '自选供应商（未绑定）'
-}
-
-/**
- * Group plugin compatibility checks into the three explicit buckets required
- * by #23: 已确认 (confirmed), 未知 (unknown), 不兼容 (incompatible).
- *
- * Plugins without a declared `engines.dsh` range are never treated as
- * compatible — they land in `unknown` so the report stays honest.
- */
-export function classifyPluginCompat(items: readonly PluginEngineCompat[]): PluginCompatBuckets {
-  const confirmed: PluginEngineCompat[] = []
-  const incompatible: PluginEngineCompat[] = []
-  const unknown: PluginEngineCompat[] = []
-
-  for (const item of items) {
-    if (!item.engineRange) {
-      unknown.push(item)
-    } else if (item.verdict === 'compatible') {
-      confirmed.push(item)
-    } else if (item.verdict === 'incompatible') {
-      incompatible.push(item)
-    } else {
-      unknown.push(item)
-    }
-  }
-  return { confirmed, incompatible, unknown }
 }
 
 function runtimeDisplay(runtimes: readonly Runtime[], id: string): string {

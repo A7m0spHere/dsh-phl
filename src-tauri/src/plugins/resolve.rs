@@ -22,8 +22,8 @@ pub(crate) struct Packument {
 pub(crate) struct PackumentVersion {
     #[serde(default)]
     pub(crate) dist: NpmDist,
-    #[serde(default)]
-    pub(crate) engines: std::collections::HashMap<String, serde_json::Value>,
+    #[serde(flatten)]
+    pub(crate) requirements: super::engines::Requirements,
 }
 
 #[derive(Deserialize, Default)]

@@ -1,3 +1,4 @@
+import { nodeVerdict, runtimeConflict } from '@/lib/nodeCompatibility'
 import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -201,6 +202,11 @@ export function InstanceDetailPage({ id }: { id: string }) {
     setEditing(true)
   }
 
+  const editConflict = editing ? runtimeConflict(
+    runtimes.find((r) => r.id === edit.runtimeId),
+    resolveBoundVersion(versions, edit.versionId),
+  ) : undefined
+
   const saveEdit = async () => {
     if (!instance || saving || snapshotOp) return
     // The number input's min/max only style the spinner: a cleared field is
@@ -215,9 +221,13 @@ export function InstanceDetailPage({ id }: { id: string }) {
       })
       return
     }
-    setSaving(true)
     const bindingChanged = (resolveBoundVersion(versions, instance.versionId)?.id ?? instance.versionId) !== edit.versionId ||
       instance.runtimeId !== edit.runtimeId
+    if (bindingChanged && editConflict) {
+      toast({ kind: 'error', title: 'Runtime 与 DSH 版本不匹配', message: editConflict })
+      return
+    }
+    setSaving(true)
     const canBackUpBinding = isDesktopFlag && instance.managementMode !== 'external' &&
       resolveBoundVersion(versions, instance.versionId)?.state.kind === 'installed' &&
       runtimes.some((item) => item.id === instance.runtimeId && item.state.kind === 'installed')
@@ -248,6 +258,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
 
   const version = resolveBoundVersion(versions, instance?.versionId)
   const runtime = runtimes.find((r) => r.id === instance?.runtimeId)
+  const nodeStatus = version && runtime && nodeVerdict(runtime, version)
 
   const pluginRows = useMemo(() => {
     if (!instance) return []
@@ -259,20 +270,12 @@ export function InstanceDetailPage({ id }: { id: string }) {
         !!newest &&
         !installed.linked &&
         newest.version !== installed.version
-      const incompatible =
-        !!newest &&
-        !!meta &&
-        !!instance &&
-        !meta.releases
-          .find((r) => r.version === installed.version)
-          ?.compatible.includes(instance.versionId)
       return {
         ...installed,
         name: installed.displayName ?? meta?.name ?? linkedPluginNames[installed.pluginId] ?? installed.pluginId,
         official: meta?.official,
         newestVersion: newest?.version,
         outdated,
-        incompatible,
       }
     })
   }, [instance, plugins])
@@ -528,15 +531,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
 
                   <Field
                     label="Runtime"
-                    error={
-                      (() => {
-                        const nv = versions.find((v) => v.id === edit.versionId)
-                        const nr = runtimes.find((r) => r.id === edit.runtimeId)
-                        return nv && nr && nv.requiresNode.length > 0 && !nv.requiresNode.includes(nr.major)
-                          ? `${nv.name} 未在 ${nr.name} 上验证过`
-                          : null
-                      })()
-                    }
+                    error={editConflict}
                   >
                     <Select
                       value={edit.runtimeId}
@@ -617,9 +612,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
                     <span className="flex items-center gap-2">
                       {runtime?.name ?? instance.runtimeId}
                       <span className="font-mono text-sm text-ink-faint">v{runtime?.version}</span>
-                      {version && runtime && version.requiresNode.length > 0 && !version.requiresNode.includes(runtime.major) && (
-                        <Badge tone="warn">版本不匹配</Badge>
-                      )}
+                      {nodeStatus === 'mismatch' && <Badge tone="warn">版本不匹配</Badge>}
+                      {nodeStatus === 'unknown' && <Badge tone="neutral">未验证</Badge>}
                     </span>
                   }
                 />
@@ -875,7 +869,6 @@ export function InstanceDetailPage({ id }: { id: string }) {
                       {p.name}
                     </span>
                     {p.linked && <Badge tone="accent">本地链接</Badge>}
-                    {p.incompatible && <Badge tone="warn">兼容性未知</Badge>}
                     {p.outdated && <Badge tone="accent">→ {p.newestVersion}</Badge>}
                     <span className="num w-14 shrink-0 text-right font-mono text-sm text-ink-faint">
                       {p.version}
