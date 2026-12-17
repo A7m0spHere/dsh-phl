@@ -241,3 +241,21 @@ fn exact_npm_semver_respects_javascript_integer_bounds() {
     assert!(!super::valid_npm_version_pin("9007199254740992.0.0"));
     assert!(!super::valid_npm_version_pin("1.0.0-9007199254740992"));
 }
+
+#[test]
+fn chosen_npm_runtime_is_locked_alongside_the_instance_binding() {
+    use crate::resources::{Resource, ResourceLocks};
+    let locks = ResourceLocks::default();
+    let selected = Resource::Runtime("node-26".into());
+    let expected = super::install::pack_resources("demo", "0.1.7-rc.2", "node-24", Some("node-26"));
+    let busy = locks.acquire(&[selected]).unwrap();
+    assert!(locks.acquire(&expected).is_err());
+    drop(busy);
+
+    let binding = Resource::Runtime("node-24".into());
+    let busy = locks.acquire(&[binding]).unwrap();
+    assert!(locks.acquire(&expected).is_err());
+    let no_runner = super::install::pack_resources("demo", "0.1.7-rc.2", "node-24", None);
+    assert!(locks.acquire(&no_runner).is_err());
+    drop(busy);
+}

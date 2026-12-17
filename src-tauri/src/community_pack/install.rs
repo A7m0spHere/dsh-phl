@@ -141,13 +141,24 @@ pub async fn preview_community_pack(
         .map_err(|e| e.to_string())?
 }
 
-#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) async fn install_inner(
     root: &Path,
     task: &crate::resources::Task,
     flag: &Arc<AtomicBool>,
     req: CommunityInstallRequest,
     on_progress: &(dyn Fn(f64) + Send + Sync),
+) -> Result<CommunityInstallOutcome, String> {
+    install_inner_with_node(root, task, flag, req, on_progress, None).await
+}
+
+async fn install_inner_with_node(
+    root: &Path,
+    task: &crate::resources::Task,
+    flag: &Arc<AtomicBool>,
+    req: CommunityInstallRequest,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+    npm_node: Option<&Path>,
 ) -> Result<CommunityInstallOutcome, String> {
     let pack_path = PathBuf::from(&req.path);
     // Re-validate against the previewed bytes first: anything else would be
@@ -342,7 +353,8 @@ pub(crate) async fn install_inner(
     };
 
     if req.install_dependencies {
-        match prepare_dependencies(root, task, flag, &dest, on_progress).await {
+        match prepare_dependencies_for_selected_node(task, flag, &dest, on_progress, npm_node).await
+        {
             Ok(count) => {
                 outcome.dependencies_installed = count;
                 outcome.readiness = "readyToLaunch".into();
@@ -389,31 +401,7 @@ fn planned_dependencies_map(
 /// recorded in `phl-import.json` — a file that drifted from the approved
 /// dependency set fails here instead of executing an unplanned install
 /// (CR-02/D15).
-async fn prepare_dependencies(
-    root: &Path,
-    task: &crate::resources::Task,
-    flag: &Arc<AtomicBool>,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-) -> Result<usize, Vec<String>> {
-    prepare_dependencies_full(root, task, flag, instance_dir, on_progress, None).await
-}
-
-/// Variant used by the retry command with a PRE-RESOLVED npm node — the
-/// runtime that node belongs to is what the command locked (R2-06).
-async fn prepare_dependencies_with_node(
-    root: &Path,
-    task: &crate::resources::Task,
-    flag: &Arc<AtomicBool>,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-    node: Option<&Path>,
-) -> Result<usize, Vec<String>> {
-    prepare_dependencies_full(root, task, flag, instance_dir, on_progress, node).await
-}
-
-async fn prepare_dependencies_full(
-    root: &Path,
+async fn prepare_dependencies_for_selected_node(
     task: &crate::resources::Task,
     flag: &Arc<AtomicBool>,
     instance_dir: &Path,
@@ -510,15 +498,12 @@ async fn prepare_dependencies_full(
     }
 
     task.set_phase("installingDeps");
-    let node = match pre_resolved_node {
-        Some(node) => node.to_path_buf(),
-        None => crate::versions::dependencies::pick_npm_capable_node(root).ok_or_else(|| {
-            vec!["未找到可用的 npm（需要 PHL 安装的 Runtime 或系统 Node）".to_string()]
-        })?,
-    };
+    let node = pre_resolved_node.ok_or_else(|| {
+        vec![crate::versions::dependencies::COMMUNITY_NPM_RUNTIME_HINT.to_string()]
+    })?;
     let registry_base = "https://registry.npmjs.org";
     let failures: Vec<String> = match crate::versions::dependencies::run_profile_npm_install(
-        &node,
+        node,
         &profile,
         registry_base,
         flag,
@@ -551,13 +536,13 @@ fn write_json_atomic(path: &Path, bytes: &[u8]) -> Result<(), Vec<String>> {
 /// command wrapper (the command path is covered by the E2E gate).
 #[cfg(test)]
 pub(crate) async fn prepare_dependencies_for_test(
-    root: &Path,
+    _root: &Path,
     instance_dir: &Path,
     on_progress: &(dyn Fn(f64) + Send + Sync),
 ) -> Result<usize, Vec<String>> {
     let task = crate::instances::trial::tests::task();
     let flag = Arc::new(AtomicBool::new(false));
-    prepare_dependencies(root, &task, &flag, instance_dir, on_progress).await
+    prepare_dependencies_for_selected_node(&task, &flag, instance_dir, on_progress, None).await
 }
 
 /// Atomically rewrites the import marker's stage/failure fields.
@@ -630,15 +615,21 @@ pub async fn install_community_pack(
             retry_of: None,
         },
     );
+    let runner = req
+        .install_dependencies
+        .then(|| crate::versions::dependencies::pick_community_npm(&root, &req.instance.runtime_id))
+        .flatten();
+    let resources = pack_resources(
+        &id,
+        &req.dsh_version,
+        &req.instance.runtime_id,
+        runner.as_ref().map(|r| r.runtime_id.as_str()),
+    );
     let result = crate::resources::guarded(
         transfer_id.clone(),
         "community-pack-install",
         format!("安装社区整合包 → 实例 {id}"),
-        vec![
-            crate::resources::Resource::Instance(id.clone()),
-            crate::resources::Resource::Version(req.dsh_version.clone()),
-            crate::resources::Resource::Runtime(req.instance.runtime_id.clone()),
-        ],
+        resources,
         Some(flag.clone()),
         &locks,
         &tasks,
@@ -648,7 +639,17 @@ pub async fn install_community_pack(
                 let _ = on_progress
                     .send(crate::versions::ProgressEvent::Extracting { progress: fraction });
             };
-            async move { install_inner(&root, &task, &flag, req, &on_progress).await }
+            async move {
+                install_inner_with_node(
+                    &root,
+                    &task,
+                    &flag,
+                    req,
+                    &on_progress,
+                    runner.as_ref().map(|r| r.node.as_path()),
+                )
+                .await
+            }
         },
     )
     .await;
@@ -680,6 +681,25 @@ pub async fn install_community_pack(
         }
     }
     result
+}
+
+/// Both branches lock the instance, its binding, and the actual separate runner.
+pub(super) fn pack_resources(
+    instance: &str,
+    version: &str,
+    bound: &str,
+    runner: Option<&str>,
+) -> Vec<crate::resources::Resource> {
+    use crate::resources::Resource;
+    let mut resources = vec![
+        Resource::Instance(instance.into()),
+        Resource::Version(version.into()),
+        Resource::Runtime(bound.into()),
+    ];
+    if let Some(runner) = runner.filter(|chosen| *chosen != bound) {
+        resources.push(Resource::Runtime(runner.into()));
+    }
+    resources
 }
 
 /// Retriable phase B for an instance that already exists as
@@ -740,39 +760,30 @@ pub(crate) async fn prepare_pack_dependencies_inner(
     {
         return Err("该实例不是社区整合包导入目标（无导入记录），不能执行依赖安装".into());
     }
-    // The runtime the npm phase will actually use: the instance's own when
-    // it can run npm, otherwise the general pick — locked either way so a
-    // concurrent runtime removal cannot interleave (R2-06).
-    let npm_node = npm_node_for(&root, &manifest.runtime_id);
-    let npm_runtime = npm_node
-        .as_deref()
-        .and_then(|node| runtime_name_of_node(&root, node))
-        .unwrap_or_else(|| manifest.runtime_id.clone());
+    // Protect the exact receiver under the same operation as instance and
+    // bound runtime. No selector runs after this resource list is assembled.
+    let runner = crate::versions::dependencies::pick_community_npm(&root, &manifest.runtime_id);
+    let resources = pack_resources(
+        &instance_id,
+        manifest
+            .version_id
+            .strip_prefix("dsh-")
+            .unwrap_or(&manifest.version_id),
+        &manifest.runtime_id,
+        runner.as_ref().map(|r| r.runtime_id.as_str()),
+    );
 
     let flag = transfers.take(&transfer_id);
     let result = crate::resources::guarded(
         transfer_id.clone(),
         "pack-dependencies",
         format!("安装整合包依赖 {instance_id}"),
-        vec![
-            crate::resources::Resource::Instance(instance_id.clone()),
-            crate::resources::Resource::Version(
-                manifest
-                    .version_id
-                    .strip_prefix("dsh-")
-                    .unwrap_or(&manifest.version_id)
-                    .to_string(),
-            ),
-            crate::resources::Resource::Runtime(manifest.runtime_id.clone()),
-            crate::resources::Resource::Runtime(npm_runtime.clone()),
-        ],
+        resources,
         Some(flag.clone()),
         locks,
         tasks,
         |task| {
-            let root = root.clone();
             let instance_id_owned = instance_id.clone();
-            let npm_node = npm_node.clone();
             let on_progress = move |fraction: f64| {
                 let _ = on_progress
                     .send(crate::versions::ProgressEvent::Extracting { progress: fraction });
@@ -795,13 +806,12 @@ pub(crate) async fn prepare_pack_dependencies_inner(
                     return Err("该实例不是社区整合包导入目标，不能执行依赖安装".into());
                 }
                 Ok(
-                    match prepare_dependencies_with_node(
-                        &root,
+                    match prepare_dependencies_for_selected_node(
                         &task,
                         &flag,
                         &dir,
                         &on_progress,
-                        npm_node.as_deref(),
+                        runner.as_ref().map(|r| r.node.as_path()),
                     )
                     .await
                     {
@@ -827,26 +837,4 @@ pub(crate) async fn prepare_pack_dependencies_inner(
     .await;
     transfers.release(&transfer_id);
     result
-}
-
-/// The node program the npm phase should use: the instance's bound runtime
-/// when it ships npm, the general pick otherwise (R2-06).
-fn npm_node_for(root: &Path, runtime_id: &str) -> Option<PathBuf> {
-    if runtime_id != "node-system" {
-        let bin =
-            crate::launch::runtime_bin_dir(root, runtime_id).join(crate::launch::node_binary());
-        if bin.exists() && crate::versions::dependencies::find_npm_cli(&bin).is_some() {
-            return Some(bin);
-        }
-    }
-    crate::versions::dependencies::pick_npm_capable_node(root)
-}
-
-/// The runtime directory name a node program lives under, when it is one.
-fn runtime_name_of_node(root: &Path, node: &Path) -> Option<String> {
-    let runtimes = root.join("runtimes");
-    let rel = node.strip_prefix(&runtimes).ok()?;
-    rel.components()
-        .next()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
 }

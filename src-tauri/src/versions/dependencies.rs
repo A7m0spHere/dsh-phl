@@ -91,11 +91,6 @@ pub(crate) fn find_npm_cli(node_program: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-/// Community packs without a DSH requirement can use the newest managed Node.
-pub(crate) fn pick_npm_capable_node(root: &Path) -> Option<PathBuf> {
-    npm_candidates(root).next()
-}
-
 pub(super) fn npm_candidates(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     let dir = root.join("runtimes");
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -706,7 +701,7 @@ fn cancelled_flag(flag: &AtomicBool) -> bool {
 }
 
 mod profile;
-pub(crate) use profile::run_profile_npm_install;
+pub(crate) use profile::{pick_community_npm, run_profile_npm_install, COMMUNITY_NPM_RUNTIME_HINT};
 
 #[cfg(test)]
 mod tests {
