@@ -15,9 +15,8 @@ import { PageShell } from '@/components/layout/Page'
 
 /**
  * "导出整合包" (P1-3): the confirmation screen for `.phlpack` export. It shows
- * exactly what will travel and what will be kept back — local plugins the user
- * chooses to embed, optional history behind a privacy gate, and the credential
- * names that will *not* be included.
+ * the chosen payload and the limits of the automatic filters. Embedded plugin
+ * files and conversation history each require a separate explicit opt-in.
  */
 export function PackExportPage({ id }: { id: string }) {
   const push = useUIStore((s) => s.push)
@@ -32,16 +31,21 @@ export function PackExportPage({ id }: { id: string }) {
   const [working, setWorking] = useState(false)
   const [progress, setProgress] = useState(0)
   const exportController = useRef<AbortController | null>(null)
+  const exportStarting = useRef(false)
+
+  const missingEmbeds = plan?.plugins.filter((p) => !p.registryAvailable && (!p.registryId.trim() || !embed.has(p.registryId))) ?? []
 
   useEffect(() => {
     let alive = true
+    setPlan(null)
+    setError(null)
+    setEmbed(new Set())
+    setIncludeSessions(false)
     if (isDesktop) {
       previewInstancePackExport(id)
         .then((p) => {
           if (!alive) return
           setPlan(p)
-          // Default the embed set to the plugins we can't re-download.
-          setEmbed(new Set(p.plugins.filter((pl) => pl.embedRecommended).map((pl) => pl.registryId)))
         })
         .catch((e) => alive && setError(parseThrownError(e).message))
     }
@@ -52,30 +56,42 @@ export function PackExportPage({ id }: { id: string }) {
   }, [id])
 
   const startExport = async () => {
-    if (!plan) return
-    let sessionsPrivacyAck = false
-    if (includeSessions && plan.sessionCount > 0) {
-      const ok = await confirm({
-        title: '包含历史对话？',
-        message: '历史对话可能包含：用户输入、文件内容、项目路径、工具调用结果、私有代码，以及 Token 等敏感信息。',
-        detail: '分享整合包前请确认你了解相关隐私风险。',
-        tone: 'danger',
-        confirmLabel: '我已了解，包含对话',
-      })
-      if (!ok) return
-      sessionsPrivacyAck = true
-    }
-    const dest = await choosePackSavePath(plan.name)
-    if (!dest) return
-    const options: PackExportOptions = {
-      embedRegistryIds: [...embed],
-      includeSessions,
-      sessionsPrivacyAck,
-    }
-    setWorking(true)
-    setProgress(0.4)
-    exportController.current = new AbortController()
+    if (!plan || plan.instanceId !== id || missingEmbeds.length || exportStarting.current) return
+    exportStarting.current = true
     try {
+      const embedded = plan.plugins.filter((p) => p.registryId.trim() && embed.has(p.registryId))
+      if (embedded.length > 0) {
+        const ok = await confirm({
+          title: '把插件文件放进整合包？',
+          message: `已选插件：${embedded.map((p) => p.pluginId).join('、')}。`,
+          detail: '请确认你有权分发这些插件，并检查文件内容是否包含私有代码、配置或密钥。PHL 只排除已识别的凭据变量值和符合规则的文件名，不扫描文件正文。',
+          tone: 'danger',
+          confirmLabel: '确认内置所选插件',
+        })
+        if (!ok) return
+      }
+      let sessionsPrivacyAck = false
+      if (includeSessions && plan.sessionCount > 0) {
+        const ok = await confirm({
+          title: '包含历史对话？',
+          message: '历史对话可能包含：用户输入、文件内容、项目路径、工具调用结果、私有代码，以及 Token 等敏感信息。',
+          detail: '分享整合包前请确认你了解相关隐私风险。',
+          tone: 'danger',
+          confirmLabel: '我已了解，包含对话',
+        })
+        if (!ok) return
+        sessionsPrivacyAck = true
+      }
+      const dest = await choosePackSavePath(plan.name)
+      if (!dest) return
+      const options: PackExportOptions = {
+        embedRegistryIds: embedded.map((p) => p.registryId),
+        includeSessions,
+        sessionsPrivacyAck,
+      }
+      setWorking(true)
+      setProgress(0.4)
+      exportController.current = new AbortController()
       const report = await exportInstancePack(id, dest, options, exportController.current.signal)
       setProgress(1)
       // §12: if the core tree-walker withheld secret-named files from any
@@ -104,7 +120,8 @@ export function PackExportPage({ id }: { id: string }) {
         message:
           `${report.pluginCount} 个插件（内置 ${report.embeddedCount}）` +
           (report.sessionsIncluded ? ' · 含历史对话' : '') +
-          (report.credentialNames.length ? ` · 未含凭据 ${report.credentialNames.length} 项` : ''),
+          (report.credentialNames.length ? ` · 已排除 ${report.credentialNames.length} 项已识别的凭据变量` : '') +
+          (report.embeddedCount || report.sessionsIncluded ? ' · 分享前请自行核对包内内容' : ''),
       })
       navigate({ name: 'instance', id })
     } catch (e) {
@@ -116,6 +133,7 @@ export function PackExportPage({ id }: { id: string }) {
         toast({ kind: 'error', title: '导出失败', message: msg })
       }
     } finally {
+      exportStarting.current = false
       exportController.current = null
       setWorking(false)
     }
@@ -132,7 +150,7 @@ export function PackExportPage({ id }: { id: string }) {
   return (
     <PageShell
       title="导出整合包"
-      subtitle="把该实例变成一个可分享的 .phlpack：插件、配置与可选历史对话；凭据永不随包携带。"
+      subtitle="生成 .phlpack，包含环境配置和插件清单。内置插件文件与历史对话均默认不包含。"
       actions={
         <Button variant="ghost" onClick={() => push({ name: 'instance', id })}>
           <ArrowLeft size={13} />
@@ -165,16 +183,20 @@ export function PackExportPage({ id }: { id: string }) {
             )}
             <div className="flex items-center gap-2 text-xs text-ink-muted">
               <ShieldCheck size={13} className="text-ok" />
-              凭据将被排除：{plan.credentialNames.length ? plan.credentialNames.join('、') : '无'}
+              自动排除已识别的凭据变量值和符合规则的文件名；不检查插件、对话或配置正文。
             </div>
           </SectionCard>
 
-          <SectionCard title="插件" description="勾选要内置进整合包的插件；未勾选的远程插件在安装时从注册表重新下载。">
+          <SectionCard title="插件" description="勾选才会内置插件文件；可重新下载的插件不勾选时只记录来源。">
             <div className="flex flex-col gap-1.5">
               {plan.plugins.length === 0 && <p className="text-sm text-ink-faint">该实例还没有插件。</p>}
               {plan.plugins.map((p) => (
                 <label key={p.registryId || p.pluginId} className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={embed.has(p.registryId)} onChange={() => toggleEmbed(p.registryId)} />
+                  <Checkbox
+                    checked={embed.has(p.registryId)}
+                    disabled={working || !p.registryId.trim()}
+                    onChange={() => toggleEmbed(p.registryId)}
+                  />
                   <span className="min-w-0 flex-1 truncate">
                     <span className="text-ink">{p.pluginId}</span>
                     <span className="ml-2 text-xs text-ink-faint">v{p.version}</span>
@@ -188,13 +210,20 @@ export function PackExportPage({ id }: { id: string }) {
                 </label>
               ))}
             </div>
+            {missingEmbeds.length > 0 && (
+              <p className="mt-2 text-xs text-warn" role="status">
+                无法重新下载的插件必须明确选择内置才能导出此实例：
+                {missingEmbeds.map((p) => p.pluginId).join('、')}。
+                如不宜分享文件，或插件没有可用标识，请返回，勿导出此实例。
+              </p>
+            )}
           </SectionCard>
 
           <SectionCard title="历史对话" description={`该实例有 ${plan.sessionCount} 条历史对话。默认不包含。`}>
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
                 checked={includeSessions}
-                disabled={plan.sessionCount === 0}
+                disabled={working || plan.sessionCount === 0}
                 onChange={() => setIncludeSessions((v) => !v)}
               />
               包含历史对话（勾选后将二次确认隐私风险）
@@ -214,7 +243,7 @@ export function PackExportPage({ id }: { id: string }) {
                 取消导出
               </Button>
             )}
-            <Button variant="primary" disabled={working} onClick={() => void startExport()}>
+            <Button variant="primary" disabled={working || missingEmbeds.length > 0} onClick={() => void startExport()}>
               {working ? <Spinner size={13} /> : <Check size={13} />}
               导出为 .phlpack
             </Button>

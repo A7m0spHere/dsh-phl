@@ -227,6 +227,20 @@ pub(crate) fn build_preview(path: &Path) -> Result<CommunityPackPreview, String>
         }
     }
 
+    if manifest.launchers.as_ref().is_some_and(|v| {
+        !matches!(v, serde_json::Value::Array(a) if a.is_empty())
+            && !matches!(v, serde_json::Value::Object(m) if m.is_empty())
+    }) {
+        blocked.push("整合包限定了可用启动器，本版未验证这些限制，不能安装".into());
+    }
+    if manifest.skills.as_ref().is_some_and(|skills| {
+        skills.iter().any(|v| {
+            v.get("urls").is_some() || v.get("sha256").is_some() || v.get("size").is_some()
+        })
+    }) {
+        blocked.push("整合包含外部技能下载，本版不支持".into());
+    }
+
     // Dependency identity first: bundle membership, git package names.
     let mut dependencies: Vec<PackDependency> = Vec::new();
     for (coordinate, pin) in &manifest.dependencies {
@@ -388,7 +402,7 @@ pub(crate) fn build_preview(path: &Path) -> Result<CommunityPackPreview, String>
         pack_type,
         name: manifest.name.clone(),
         version: manifest.version.clone(),
-        display_name: manifest.display_name.clone(),
+        display_name: description_text(&manifest.display_name),
         author: author_text(&manifest.author),
         description: description_text(&manifest.description),
         profile_name: manifest

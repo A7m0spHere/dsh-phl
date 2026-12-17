@@ -37,8 +37,7 @@ pub struct CommunityInstallRequest {
     /// instance needsDependencies and `prepare` finishes it later.
     #[serde(default = "default_true")]
     pub install_dependencies: bool,
-    /// Ignore missing/blocking diagnostics after they were shown? Never:
-    /// community packs install only through a clean plan.
+    /// Legacy IPC input. Cannot override blocked community-pack previews.
     #[serde(default)]
     pub allow_missing: bool,
 }
@@ -162,11 +161,13 @@ pub(crate) async fn install_inner(
     if preview.pack_sha256 != req.pack_sha256 {
         return Err("包内容与预览时不一致（哈希不同）：请重新预览后再安装".into());
     }
-    if !preview.blocked.is_empty() && !req.allow_missing {
-        return Err(format!(
-            "该包存在无法支持的项，拒绝导入：{}",
-            preview.blocked.join("；")
-        ));
+    if !preview.blocked.is_empty() {
+        let reason = if req.allow_missing {
+            "社区整合包的阻断项不能跳过"
+        } else {
+            "该包存在无法支持的项，拒绝导入"
+        };
+        return Err(format!("{reason}：{}", preview.blocked.join("；")));
     }
     if req.dsh_version.trim().is_empty() {
         return Err("未指定目标 DSH 版本（包未固定版本时必须显式选择）".into());
@@ -198,7 +199,10 @@ pub(crate) async fn install_inner(
         let preview = preview.clone();
         let flag = Arc::clone(flag);
         move || -> Result<(usize, usize), String> {
-            let (mut archive, manifest, _cv, _hash, _sz) = super::plan::open_pack(&pack_path)?;
+            let (mut archive, manifest, _cv, hash, _sz) = super::plan::open_pack(&pack_path)?;
+            if hash != preview.pack_sha256 {
+                return Err("包内容在提取前发生变化：请重新预览后再安装".into());
+            }
             let home = staging.join("dsh-home");
             let profile = home.join("profiles").join("web");
             let mut running = 0u64;

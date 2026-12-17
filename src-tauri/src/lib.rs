@@ -309,6 +309,8 @@ macro_rules! phl_command_handler {
             community_pack::install::preview_community_pack,
             community_pack::install::install_community_pack,
             community_pack::install::prepare_pack_dependencies,
+            community_pack::market::list_pack_market,
+            community_pack::market::stage_pack_market,
             instances::trial::preview_trial,
             instances::trial::create_trial,
             instances::trial::report::trial_upgrade_report,

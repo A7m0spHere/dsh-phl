@@ -294,3 +294,77 @@ async fn sessions_require_the_privacy_ack_and_are_packed_when_given() {
     assert!(pack.manifest.content.sessions_included);
     let _ = std::fs::remove_dir_all(&r);
 }
+
+#[tokio::test]
+async fn export_refuses_a_marker_that_names_another_package() {
+    let r = tempfile::tempdir().unwrap();
+    seed_instance(r.path(), "ex-mismatch").await;
+    let marker = r
+        .path()
+        .join("instances/ex-mismatch/dsh-home/profiles/web/node_modules/mine/phl-plugin.json");
+    std::fs::write(
+        &marker,
+        br#"{"pluginId":"who/mine","version":"0.1.0","registryId":"remote-a"}"#,
+    )
+    .unwrap();
+    let err = build_plan(r.path(), "ex-mismatch").await.unwrap_err();
+    assert!(err.contains("实际目录不一致"));
+    let dest = r.path().join("unchanged.phlpack");
+    let result = export_pack_inner(
+        r.path(),
+        "ex-mismatch".into(),
+        dest.to_string_lossy().into_owned(),
+        opts(vec!["mine".into()], false, false),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(!dest.exists());
+}
+
+#[test]
+fn pack_registry_id_must_be_a_plain_or_scoped_package_name() {
+    assert!(registry_name("pack-a"));
+    assert!(registry_name("@my-scope/pack-a"));
+    assert!(!registry_name(""));
+    assert!(!registry_name("my-scope/pack-a"));
+    assert!(!registry_name("@my-scope/"));
+    assert!(!registry_name("@my-scope/aux"));
+    assert!(!registry_name("@my-scope/pack-a/extra"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn export_refuses_linked_plugin_and_session_roots() {
+    use std::os::unix::fs::symlink;
+
+    let r = tempfile::tempdir().unwrap();
+    seed_instance(r.path(), "ex-link").await;
+    let home = r.path().join("instances/ex-link/dsh-home");
+    let pkg = home.join("profiles/web/node_modules/mine");
+    let ordinary = home.join("ordinary-local-dir");
+    std::fs::rename(&pkg, &ordinary).unwrap();
+    symlink(&ordinary, &pkg).unwrap();
+    assert!(build_plan(r.path(), "ex-link")
+        .await
+        .unwrap_err()
+        .contains("链接"));
+
+    std::fs::remove_file(&pkg).unwrap();
+    std::fs::rename(&ordinary, &pkg).unwrap();
+    std::fs::create_dir(&ordinary).unwrap();
+    symlink(&ordinary, home.join("sessions")).unwrap();
+    assert!(build_plan(r.path(), "ex-link")
+        .await
+        .unwrap_err()
+        .contains("链接"));
+    let dest = r.path().join("unchanged.phlpack");
+    let result = export_pack_inner(
+        r.path(),
+        "ex-link".into(),
+        dest.to_string_lossy().into_owned(),
+        opts(vec!["mine".into()], true, true),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(!dest.exists());
+}

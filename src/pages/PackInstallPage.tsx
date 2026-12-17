@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { PackMarketPicker } from '@/features/packMarket/PackMarketPicker'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -57,7 +58,7 @@ export function PackInstallPanel() {
         </div>
       </PanelGroup>
       <div className="p-3 text-sm text-ink-faint">
-        整合包是一台机器给另一台机器的完整环境包：插件、配置、可选历史对话。凭据不会随包携带。
+        整合包是一台机器给另一台机器的完整环境包：插件、配置、可选历史对话。分享前请检查包中是否含有敏感信息。
       </div>
     </PanelShell>
   )
@@ -71,7 +72,7 @@ export function PackInstallPage() {
   return (
     <PageShell
       title="安装整合包"
-      subtitle="选择一个 .phlpack 文件，PHL 会校验它、检查依赖，然后把它装成一个可启动的实例。"
+      subtitle="选择本地整合包，或从社区目录下载。校验通过后先预览，再决定是否安装。"
       actions={
         <Button variant="ghost" onClick={() => push({ name: 'instances' })}>
           <ArrowLeft size={13} />
@@ -105,16 +106,19 @@ function PickStep() {
   const pickPack = usePackStore((s) => s.pickPack)
   const previewState = usePackStore((s) => s.previewState)
   return (
-    <EmptyState
-      icon={<FolderSearch size={20} />}
-      title="选择一个整合包"
-      description="点击右侧按钮，选择本地的 .phlpack 或 .dspack 文件（按文件内容自动识别格式）。PHL 会先完整校验它，再展示要安装的依赖与支持范围。"
-      action={
-        <Button variant="primary" onClick={() => void pickPack()} disabled={previewState === 'loading'}>
-          {previewState === 'loading' ? '校验中…' : '选择整合包文件'}
-        </Button>
-      }
-    />
+    <div>
+      <EmptyState
+        icon={<FolderSearch size={20} />}
+        title="选择一个整合包"
+        description="点击右侧按钮，选择本地的 .phlpack 或 .dspack 文件（按文件内容自动识别格式）。PHL 会先完整校验它，再展示要安装的依赖与支持范围。"
+        action={
+          <Button variant="primary" onClick={() => void pickPack()} disabled={previewState === 'loading'}>
+            {previewState === 'loading' ? '校验中…' : '选择整合包文件'}
+          </Button>
+        }
+      />
+      <PackMarketPicker />
+    </div>
   )
 }
 
@@ -139,7 +143,12 @@ function CommunityPreviewStep() {
   const back = usePackStore((s) => s.back)
   const installCommunity = usePackStore((s) => s.installCommunity)
 
-  if (previewState === 'loading') return <Skeleton className="h-[220px]" />
+  if (previewState === 'loading') return (
+    <div>
+      <p className="mb-2 text-sm text-ink-muted" role="status">正在准备并校验整合包…</p>
+      <Skeleton className="h-[220px]" />
+    </div>
+  )
   if (previewState === 'error') {
     return (
       <Card tone="danger" className="p-4">
@@ -204,6 +213,10 @@ function CommunityPreviewStep() {
           </select>
         )}
       </SectionCard>
+
+      <p className="text-xs text-ink-muted">
+        文件核对不代表插件可信。安装会按下方清单获取第三方依赖；启动实例前，请确认来源。
+      </p>
 
       {preview.dependencies.length > 0 && (
         <SectionCard title="插件与依赖" description="依赖按 manifest 精确钉版重建；模板 bundle 回落 DSH 版本自带目录。">
@@ -342,7 +355,7 @@ function PhlpackPreviewStep() {
           </span>
           {preview.secretsExcluded && (
             <span className="inline-flex items-center gap-1 text-ok">
-              <ShieldCheck size={12} /> 凭据已排除
+              <ShieldCheck size={12} /> 包声明已过滤已知凭据，仍需检查内容
             </span>
           )}
         </div>

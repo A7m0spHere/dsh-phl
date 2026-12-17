@@ -21,6 +21,7 @@
 //! owns extraction / the authoritative machine-file rebuild / phase B.
 
 pub(crate) mod install;
+pub(crate) mod market;
 pub(crate) mod plan;
 
 use serde::{Deserialize, Serialize};
@@ -47,7 +48,7 @@ pub(crate) struct CommunityManifest {
     #[serde(default)]
     pub version: String,
     #[serde(default)]
-    pub display_name: Option<String>,
+    pub display_name: Option<serde_json::Value>,
     #[serde(default)]
     pub description: Option<serde_json::Value>,
     #[serde(default)]
@@ -70,6 +71,11 @@ pub(crate) struct CommunityManifest {
     /// array; empty is legal).
     #[serde(default)]
     pub files: Option<Vec<serde_json::Value>>,
+    /// A non-empty declaration restricts installation to registered launchers.
+    #[serde(default)]
+    pub launchers: Option<serde_json::Value>,
+    #[serde(default)]
+    pub skills: Option<Vec<serde_json::Value>>,
 }
 
 /* ------------------------------ wire types ----------------------------- */
@@ -133,12 +139,14 @@ pub(crate) fn description_text(v: &Option<serde_json::Value>) -> Option<String> 
         Some(serde_json::Value::String(s)) => Some(s.clone()),
         Some(map @ serde_json::Value::Object(_)) => {
             // Multilingual map: zh first, then en, then any.
-            for key in ["zh", "zh-CN", "en"] {
+            for key in ["zh-CN", "zh", "en-US", "en"] {
                 if let Some(s) = map.get(key).and_then(|v| v.as_str()) {
                     return Some(s.to_string());
                 }
             }
-            None
+            map.as_object()?
+                .values()
+                .find_map(|v| v.as_str().map(str::to_owned))
         }
         _ => None,
     }

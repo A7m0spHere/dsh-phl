@@ -1,3 +1,4 @@
+import { stagePackMarket, type MarketPack } from '@/lib/desktopPackMarket'
 import { parseThrownError } from '@/lib/errorCodes'
 import { create } from 'zustand'
 import {
@@ -50,6 +51,7 @@ interface PackState {
 
   canRun: () => boolean
   pickPack: () => Promise<void>
+  pickMarketPack: (pack: MarketPack) => Promise<void>
   setName: (name: string) => void
   setCommunityVersion: (v: string) => void
   back: () => void
@@ -142,6 +144,34 @@ export const usePackStore = create<PackState>((set, get) => ({
           previewError: second === first ? first : `${first}（按社区包解析：${second}）`,
         })
       }
+    }
+  },
+
+  async pickMarketPack(pack) {
+    if (get().installing || get().previewState === 'loading') return
+    const generation = ++previewGeneration
+    set({
+      path: null,
+      step: 'preview',
+      previewState: 'loading',
+      preview: null,
+      communityPreview: null,
+      communityVersion: '',
+      mode: 'community',
+      previewError: null,
+    })
+    try {
+      const { path, preview } = await stagePackMarket(pack)
+      if (generation !== previewGeneration) return
+      set({
+        path: path || null,
+        communityPreview: preview,
+        previewState: 'ready',
+        name: preview.displayName || preview.name,
+      })
+    } catch (error) {
+      if (generation !== previewGeneration) return
+      set({ previewState: 'error', previewError: parseThrownError(error).message })
     }
   },
 
