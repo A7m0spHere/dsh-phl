@@ -1,9 +1,6 @@
-//! Community pack detection/plan/install tests.
-//!
-//! `packs/` holds the real market fixtures (see
-//! `internal/acceptance/next-release/sources.json` for provenance and
-//! hashes); synthetic packs are built in-memory to cover the rejection
-//! matrix the market has no sample for.
+//! Community pack tests: bundled fixtures and synthetic rejection cases.
+
+mod rollback;
 
 use super::install::{install_inner, CommunityInstallOutcome, CommunityInstallRequest};
 use super::plan::build_preview;
@@ -357,9 +354,9 @@ async fn install_refuses_when_pack_bytes_changed_since_preview() {
     assert!(!crate::instances::instance_dir(&root, "packc-1")
         .unwrap()
         .exists());
-    assert!(!crate::instances::instances_root(&root)
-        .join(".phl-packc-packc-1")
-        .exists());
+    assert!(std::fs::read_dir(crate::instances::instances_root(&root))
+        .map(|dirs| dirs.count() == 0)
+        .unwrap_or(true));
     let _ = std::fs::remove_dir_all(&root);
     drop(preview);
 }

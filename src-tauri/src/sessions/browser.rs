@@ -15,6 +15,8 @@ use tauri::State;
 use super::{codec, sanitize_session_dir, SessionHeaderRecord};
 use crate::{instances::ManagementMode, paths::PhlState};
 
+pub(crate) mod export;
+
 const MAX_INSTANCES: usize = 64;
 const MAX_ENTRIES: usize = 600;
 const MAX_VISITED: usize = 2_000;
@@ -580,6 +582,20 @@ fn collect_usage(candidates: &[Candidate], result: &mut BrowserIndex) {
     result.partial |= result.skipped_usage > 0;
 }
 
+/// None is an event intentionally outside the plain-text projection.
+fn message_blocks(row: &Value) -> Result<Option<(&'static str, &[Value])>, ()> {
+    let (role, content) = match row["type"].as_str() {
+        Some("user/message") if row["data"]["source"]["kind"] == "user" => {
+            ("user", &row["data"]["content"])
+        }
+        // User-role injected events can contain private workspace context.
+        Some("user/message") => return Err(()),
+        Some("assistant/message") => ("assistant", &row["data"]["message"]["content"]),
+        _ => return Ok(None),
+    };
+    Ok(Some((role, content.as_array().ok_or(())?)))
+}
+
 fn transcript(artifact: &Artifact) -> Result<BrowserRead, ()> {
     let (body, mut partial) = read_events(artifact)?;
     let mut messages = Vec::new();
@@ -588,22 +604,13 @@ fn transcript(artifact: &Artifact) -> Result<BrowserRead, ()> {
             partial = true;
             continue;
         };
-        let (role, content) = match row["type"].as_str() {
-            Some("user/message") if row["data"]["source"]["kind"] == "user" => {
-                ("user", &row["data"]["content"])
-            }
-            // A user-role event can also be synthetic injected file or skill
-            // content. Never display it as a human prompt.
-            Some("user/message") => {
+        let (role, blocks) = match message_blocks(&row) {
+            Ok(Some(message)) => message,
+            Ok(None) => continue,
+            Err(()) => {
                 partial = true;
                 continue;
             }
-            Some("assistant/message") => ("assistant", &row["data"]["message"]["content"]),
-            _ => continue,
-        };
-        let Some(blocks) = content.as_array() else {
-            partial = true;
-            continue;
         };
         let mut text = String::new();
         let mut chars = 0;
@@ -670,6 +677,32 @@ pub async fn session_browser_index(
     .map_err(|_| "会话读取任务未完成".into())
 }
 
+fn resolve_browser_artifact(
+    root: &Path,
+    instance_id: &str,
+    project: &str,
+    session_dir: &str,
+) -> Result<Artifact, String> {
+    let not_found = || String::from("未找到可读取的受管会话");
+    let session_dir = sanitize_session_dir(session_dir)?;
+    let home = managed_home(root, instance_id)?.ok_or_else(not_found)?;
+    let sessions = home.join("sessions");
+    let project = sessions.join(project_segment(project)?);
+    let path = project.join(session_dir);
+    if !plain_dir(&sessions)
+        || !plain_dir(&project)
+        || !plain_dir(&path)
+        || !contained(&home, &path)
+    {
+        return Err(not_found());
+    }
+    let artifact = find_artifact(&path)
+        .map_err(|_| not_found())?
+        .ok_or_else(not_found)?;
+    artifact_header(&artifact).map_err(|_| not_found())?;
+    Ok(artifact)
+}
+
 #[tauri::command]
 pub async fn session_browser_read(
     state: State<'_, PhlState>,
@@ -679,25 +712,9 @@ pub async fn session_browser_read(
 ) -> Result<BrowserRead, String> {
     let guard = ReadGuard::claim()?;
     let root = state.root();
-    let not_found = || String::from("未找到可读取的受管会话");
-    let session_dir = sanitize_session_dir(&session_dir)?;
     tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        let home = managed_home(&root, &instance_id)?.ok_or_else(not_found)?;
-        let sessions = home.join("sessions");
-        let project = sessions.join(project_segment(&project)?);
-        let path = project.join(session_dir);
-        if !plain_dir(&sessions)
-            || !plain_dir(&project)
-            || !plain_dir(&path)
-            || !contained(&home, &path)
-        {
-            return Err(not_found());
-        }
-        let artifact = find_artifact(&path)
-            .map_err(|_| not_found())?
-            .ok_or_else(not_found)?;
-        artifact_header(&artifact).map_err(|_| not_found())?;
+        let artifact = resolve_browser_artifact(&root, &instance_id, &project, &session_dir)?;
         transcript(&artifact).map_err(|_| "无法读取此日志，可能超出读取上限或格式不受支持".into())
     })
     .await

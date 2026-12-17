@@ -383,29 +383,37 @@ pub async fn stage_pack_market(
     }
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        let preview = plan::build_preview(staged.path())?;
-        check_preview(&entry, &preview)?;
-        // A blocked preview is informative, but no blocked archive needs to
-        // be kept in the cache; install independently rejects blocked plans.
-        if !preview.blocked.is_empty() {
-            return Ok(MarketPreview {
-                path: String::new(),
-                preview,
-            });
-        }
-        let path = dir.join(format!("{}.dspack", entry.sha256));
-        let display_path = path
-            .to_str()
-            .ok_or("整合包缓存路径包含无法识别的字符")?
-            .to_owned();
-        staged.persist(path).map_err(|_| "无法保存已核对的整合包")?;
-        Ok(MarketPreview {
-            path: display_path,
-            preview,
-        })
+        finalize_staged_archive(&dir, staged, &entry)
     })
     .await
     .map_err(|_| "整合包预览未完成，请重试")?
+}
+
+fn finalize_staged_archive(
+    dir: &Path,
+    staged: NamedTempFile,
+    entry: &Entry,
+) -> Result<MarketPreview, String> {
+    let preview = plan::build_preview(staged.path())?;
+    check_preview(entry, &preview)?;
+    // A blocked preview is informative, but no blocked archive needs to
+    // be kept in the cache; install independently rejects blocked plans.
+    if !preview.blocked.is_empty() {
+        return Ok(MarketPreview {
+            path: String::new(),
+            preview,
+        });
+    }
+    let path = dir.join(format!("{}.dspack", entry.sha256));
+    let display_path = path
+        .to_str()
+        .ok_or("整合包缓存路径包含无法识别的字符")?
+        .to_owned();
+    staged.persist(path).map_err(|_| "无法保存已核对的整合包")?;
+    Ok(MarketPreview {
+        path: display_path,
+        preview,
+    })
 }
 
 #[cfg(test)]
@@ -536,5 +544,157 @@ mod tests {
             .contains("目录不一致"));
         row.version = preview.version.clone();
         assert!(check_preview(&row, &preview).is_ok());
+    }
+
+    /// Feed the production parser a manually collected copy of the actual
+    /// public index. CI never calls the internet and no Release asset is read.
+    #[test]
+    #[ignore = "opt-in local snapshot of public PackMarket index; no packages"]
+    fn accepts_deployed_index_snapshot() {
+        let snapshot = std::env::var_os("PHL_PACK_MARKET_TEST_INDEX").expect("local JSON path");
+        let bytes = std::fs::read(snapshot).expect("read harvested index JSON");
+        let raw: Index = serde_json::from_slice(&bytes).expect("PackMarket schema");
+        assert_eq!(raw.schema_version, 2);
+        let (entries, excluded) = load_index(&bytes).expect("production PackMarket parser");
+        assert_eq!(entries.len() + excluded, raw.modpacks.len());
+        assert!(
+            !entries.is_empty(),
+            "current index yields no supported card"
+        );
+        println!(
+            "{} accepted PackMarket cards, {excluded} excluded",
+            entries.len()
+        );
+    }
+
+    fn data_only_archive(dir: &Path, manifest: Value) -> (NamedTempFile, Entry) {
+        let mut staged = NamedTempFile::new_in(dir).unwrap();
+        let mut archive = zip::ZipWriter::new(staged.as_file_mut());
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, content) in [
+            (
+                "dspack.json",
+                br#"{"format":"dspack","version":3}"#.to_vec(),
+            ),
+            ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
+            (
+                "overrides/acceptance.txt",
+                b"local no-dependency acceptance fixture".to_vec(),
+            ),
+        ] {
+            archive.start_file(name, opts).unwrap();
+            archive.write_all(&content).unwrap();
+        }
+        archive.finish().unwrap();
+        let bytes = std::fs::read(staged.path()).unwrap();
+        let mut proposed = entry();
+        proposed["sha256"] = json!(hex::encode(Sha256::digest(&bytes)));
+        proposed["size"] = json!(bytes.len());
+        let (mut entries, excluded) = load_index(&catalog(vec![proposed])).unwrap();
+        assert_eq!(excluded, 0);
+        (staged, entries.remove(0))
+    }
+
+    fn data_only_manifest() -> Value {
+        json!({
+            "manifestVersion": 5,
+            "type": "profile",
+            "name": "example",
+            "version": "3.0.0",
+            "dshVersion": "0.1.7-rc.2",
+            "bundles": [],
+            "dependencies": {},
+        })
+    }
+
+    #[tokio::test]
+    async fn staged_profile_import_commits_only_after_explicit_confirmation() {
+        use crate::community_pack::install::{install_inner, CommunityInstallRequest};
+        use std::sync::Arc;
+
+        let root = tempfile::tempdir().unwrap();
+        let prior = root.path().join("instances/prior");
+        std::fs::create_dir_all(&prior).unwrap();
+        std::fs::write(prior.join("untouched"), b"prior user data").unwrap();
+
+        let dir = cache_dir(root.path()).unwrap();
+        let (staged, entry) = data_only_archive(&dir, data_only_manifest());
+        check_cache_capacity(&dir, 0, CACHE_BYTES, CACHE_ENTRIES).unwrap();
+        let staged_preview = finalize_staged_archive(&dir, staged, &entry).unwrap();
+        let cache_path = PathBuf::from(&staged_preview.path);
+        assert!(cache_path.starts_with(&dir) && cache_path.is_file());
+        assert_eq!(staged_preview.preview.pack_sha256, entry.sha256);
+        assert!(staged_preview.preview.dependencies.is_empty());
+
+        let dest = root.path().join("instances/market-test");
+        assert!(!dest.exists(), "staging must not create an instance");
+
+        // A host install marker only: no real DSH or runtime, no npm
+        // dependencies, no executable or skills in the synthetic archive.
+        let version = root.path().join("versions/0.1.7-rc.2");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(
+            version.join("phl-install.json"),
+            br#"{"version":"0.1.7-rc.2","installedAt":"2026-01-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+        let outcome = install_inner(
+            root.path(),
+            &crate::instances::trial::tests::task(),
+            &Arc::new(AtomicBool::new(false)),
+            CommunityInstallRequest {
+                instance: serde_json::from_value(json!({
+                    "schemaVersion": 2,
+                    "id": "market-test",
+                    "name": "Market acceptance fixture",
+                    "kind": "sandbox",
+                    "hue": 0,
+                    "versionId": "",
+                    "runtimeId": "node-system",
+                    "port": 8101,
+                    "autoPort": false,
+                    "profile": "web",
+                    "createdAt": "2026-01-01T00:00:00Z",
+                }))
+                .unwrap(),
+                path: staged_preview.path,
+                pack_sha256: staged_preview.preview.pack_sha256,
+                dsh_version: "0.1.7-rc.2".into(),
+                install_dependencies: true,
+                allow_missing: false,
+            },
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.readiness, "readyToLaunch");
+        assert_eq!(outcome.dependencies_installed, 0);
+        assert_eq!(outcome.sessions_imported, 0);
+        assert_eq!(
+            std::fs::read(dest.join("dsh-home/profiles/web/acceptance.txt")).unwrap(),
+            b"local no-dependency acceptance fixture"
+        );
+        assert_eq!(
+            std::fs::read(prior.join("untouched")).unwrap(),
+            b"prior user data"
+        );
+        let marker: Value =
+            serde_json::from_slice(&std::fs::read(dest.join("phl-import.json")).unwrap()).unwrap();
+        assert_eq!(marker["packSha256"], entry.sha256);
+        assert_eq!(marker["stage"], "ready");
+    }
+
+    #[test]
+    fn blocked_market_archive_never_persists() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = cache_dir(root.path()).unwrap();
+        let mut manifest = data_only_manifest();
+        manifest["launchers"] = json!({"other-launcher": "1.0.0"});
+        let (staged, entry) = data_only_archive(&dir, manifest);
+        let preview = finalize_staged_archive(&dir, staged, &entry).unwrap();
+        assert!(preview.path.is_empty());
+        assert!(!preview.preview.blocked.is_empty());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert!(!root.path().join("instances").exists());
     }
 }

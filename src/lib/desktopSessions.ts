@@ -178,3 +178,15 @@ export function readSessionBrowser({ instanceId, project, sessionDir }: SessionI
   if (!isDesktop) throw new Error('阅读会话仅在桌面端可用')
   return invoke('session_browser_read', { instanceId, project, sessionDir })
 }
+
+/** Separate opt-in read: only native-filtered export material, never the raw reader DTO. */
+export interface SessionExportPreview {
+  text: string
+  partial: boolean
+  redactedLines: number
+}
+
+export function previewSessionExport({ instanceId, project, sessionDir }: SessionIndexRow): Promise<SessionExportPreview> {
+  if (!isDesktop) throw new Error('会话导出预览仅在桌面端可用')
+  return invoke('session_browser_export_preview', { instanceId, project, sessionDir })
+}

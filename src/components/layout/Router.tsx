@@ -25,6 +25,8 @@ const RuntimesPanel = lazy(() => import('@/pages/RuntimesPage').then((m) => ({ d
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const SettingsPanel = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPanel })))
 
+const WorkflowPage = lazy(() => import('@/features/workflows/WorkflowPage').then((m) => ({ default: m.WorkflowPage })))
+const WorkflowPanel = lazy(() => import('@/features/workflows/WorkflowPage').then((m) => ({ default: m.WorkflowPanel })))
 const SessionsPage = lazy(() => import('@/features/sessions/SessionsPage').then((m) => ({ default: m.SessionsPage })))
 const SessionsPanel = lazy(() => import('@/features/sessions/SessionsPage').then((m) => ({ default: m.SessionsPanel })))
 
@@ -36,6 +38,8 @@ function renderPage(route: Route) {
       return <InstanceDetailPage id={route.id} />
     case 'sessionBrowser':
       return <SessionsPage />
+    case 'localWorkflow':
+      return <WorkflowPage />
     case 'create':
       return <CreateInstancePage cloneFrom={route.cloneFrom} />
     case 'adopt':
@@ -65,6 +69,8 @@ function renderPanel(route: Route) {
       return <InstanceDetailPanel id={route.id} />
     case 'sessionBrowser':
       return <SessionsPanel />
+    case 'localWorkflow':
+      return <WorkflowPanel />
     case 'create':
       return <CreateInstancePanel />
     case 'adopt':

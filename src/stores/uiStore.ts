@@ -13,6 +13,7 @@ export type Route =
   | { name: 'create'; cloneFrom?: string }
   | { name: 'adopt' }
   | { name: 'sessionBrowser' }
+  | { name: 'localWorkflow' }
   | { name: 'installPack' }
   | { name: 'exportPack'; id: string }
   | { name: 'versions' }
@@ -29,6 +30,7 @@ export const routeTab = (r: Route): Tab => {
     case 'adopt':
     case 'installPack':
     case 'sessionBrowser':
+    case 'localWorkflow':
     case 'exportPack':
       return 'instances'
     default:
@@ -63,6 +65,8 @@ export const routePath = (r: Route): string => {
       return r.cloneFrom ? `/create/${encodeURIComponent(r.cloneFrom)}` : '/create'
     case 'sessionBrowser':
       return '/sessions'
+    case 'localWorkflow':
+      return '/local-workflows'
     case 'adopt':
       return '/adopt'
     case 'installPack':
@@ -90,6 +94,8 @@ export const parseRoute = (path: string): Route | null => {
       return { name: 'adopt' }
     case 'sessions':
       return { name: 'sessionBrowser' }
+    case 'local-workflows':
+      return { name: 'localWorkflow' }
     case 'install-pack':
       return { name: 'installPack' }
     case 'export-pack':
@@ -166,6 +172,7 @@ const isAncestor = (ancestor: Route, to: Route): boolean => {
     to.name === 'adopt' ||
     to.name === 'installPack' ||
     to.name === 'sessionBrowser' ||
+    to.name === 'localWorkflow' ||
     to.name === 'exportPack'
   )
 }

@@ -11,6 +11,7 @@ import {
   FolderInput,
   LayoutGrid,
   History,
+  Workflow,
   Package,
   Plus,
   Rows3,
@@ -128,6 +129,7 @@ export function InstancesPanel() {
 
       <PanelGroup title="本地记录">
         <PanelItem icon={<History size={14} />} label="会话与用量" onClick={() => push({ name: 'sessionBrowser' })} />
+        <PanelItem icon={<Workflow size={14} />} label="本地编排" onClick={() => push({ name: 'localWorkflow' })} />
       </PanelGroup>
 
       <PanelGroup title="概览">

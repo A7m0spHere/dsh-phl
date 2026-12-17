@@ -300,6 +300,7 @@ macro_rules! phl_command_handler {
             sessions::inspect_session,
             sessions::browser::session_browser_index,
             sessions::browser::session_browser_read,
+            sessions::browser::export::session_browser_export_preview,
             sessions::copy_session,
             sessions::copy_sessions,
             pack::export::preview_instance_pack_export,

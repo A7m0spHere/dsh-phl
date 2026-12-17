@@ -6,6 +6,7 @@ import { Button, Card, EmptyState, Input } from '@/components/ui'
 import { isDesktop } from '@/lib/desktopCore'
 import { indexSessionBrowser, readSessionBrowser, type SessionBrowserIndex, type SessionBrowserRead, type SessionIndexRow, type SessionUsageRow } from '@/lib/desktopSessions'
 import { useInstanceStore, useUIStore } from '@/stores'
+import { SessionActions } from './SessionActions'
 import { filteredSessions, PAGE_SIZE, safeSessionSummary, usageRanking } from './presentation'
 import { estimateUsageCost, formatUsageCostAmount, parseManualUsageSnapshot, parseUsageRates, USAGE_ESTIMATE_SCOPE, type ManualUsageSnapshot, type ManualUsageUnit, type UsageCurrency } from './usageCost'
 
@@ -109,7 +110,8 @@ export function SessionsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="break-all font-semibold">{selected.id}</h2><Button variant="ghost" onClick={() => push({ name: 'instance', id: selected.instanceId })}>打开来源实例</Button></div>
               <p>只显示已记录的普通文本，不含工具结果和附件。{text.partial && ' 本段有截断或略过。'}</p>
               {text.messages.length === 0 && <p>未找到可展示的文本。</p>}
-              {text.messages.map((m, i) => <div key={i} className="rounded bg-chrome/60 p-2"><strong>{m.role === 'user' ? '用户' : '助手'}</strong><p className="whitespace-pre-wrap break-words">{m.text}</p></div>)}
+              {text.messages.map((m, i) => <div key={i} className="rounded bg-chrome/60 p-2"><strong>{m.role === 'user' ? '用户侧／上下文' : '助手'}</strong><p className="whitespace-pre-wrap break-words">{m.text}</p></div>)}
+              <SessionActions key={JSON.stringify([selected.instanceId, selected.project, selected.sessionDir])} row={selected} />
               <Button variant="secondary" onClick={() => setPreviewExport((v) => !v)}>预览可分享摘要</Button>
               {previewExport && <>
                 <p>只包含格式信息，不含正文、ID、项目名或路径。不是完整会话导出。</p>
