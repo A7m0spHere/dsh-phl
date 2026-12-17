@@ -284,6 +284,8 @@ pub(crate) async fn undo_migration(
     }
     let from = PathBuf::from(&journal.from);
     let to = PathBuf::from(&journal.to);
+    crate::plugins::matrix::ensure_no_pending_batch(&from)?;
+    crate::plugins::matrix::ensure_no_pending_batch(&to)?;
     // A crash can leave a completed rename, or a partly deleted source,
     // before the journal catches up. Neither tree is disposable evidence.
     // Check all rows before undo mutates even the first directory.
@@ -662,6 +664,10 @@ pub(crate) async fn move_root_inner<F: Fn(MoveProgress) + Send + Sync>(
     if !from.exists() {
         return Err(format!("源目录不存在: {}", from.display()));
     }
+    // The matrix journal is a root-level file, not in DATA_DIRS. Moving
+    // instances without it could silently strand a partial plugin change.
+    crate::plugins::matrix::ensure_no_pending_batch(from)?;
+    crate::plugins::matrix::ensure_no_pending_batch(to)?;
     tokio::fs::create_dir_all(to)
         .await
         .map_err(|e| format!("无法创建目标目录: {e}"))?;
@@ -1107,6 +1113,28 @@ mod tests {
         to: &Path,
     ) -> Result<MoveSummary, String> {
         move_root_inner(flag, &null_task(), Some(journal), from, to, &|_| {}).await
+    }
+
+    #[tokio::test]
+    async fn migration_refuses_to_leave_a_pending_matrix_journal_behind() {
+        let root = TestRoot::new();
+        let from = root.0.join("old");
+        let to = root.0.join("new");
+        let journal = root.0.join(JOURNAL_NAME);
+        std::fs::create_dir_all(from.join("instances")).unwrap();
+        std::fs::write(from.join("instances/data"), b"original").unwrap();
+        std::fs::write(from.join(".phl-plugin-matrix.json"), b"unresolved").unwrap();
+
+        let error = move_with_journal(&no_cancel(), &journal, &from, &to)
+            .await
+            .unwrap_err();
+        assert!(error.contains("待恢复的插件批量操作"), "{error}");
+        assert_eq!(
+            std::fs::read(from.join("instances/data")).unwrap(),
+            b"original"
+        );
+        assert!(from.join(".phl-plugin-matrix.json").is_file());
+        assert!(!to.exists() && !journal.exists());
     }
 
     #[tokio::test]

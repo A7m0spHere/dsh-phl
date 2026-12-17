@@ -194,6 +194,7 @@ export interface PluginCatalog {
 export interface PhlRepository {
   enrichModelMetadata: (args: import('@/types').ModelMetadataRequest) => Promise<import('@/types').ModelMetadataBatch>
   listInstances(): Promise<Instance[]>
+  recoverInstanceTransactions(instanceId: string): Promise<Instance[]>
   listVersions(): Promise<DshVersion[]>
   listRuntimes(): Promise<Runtime[]>
   /**
@@ -250,7 +251,7 @@ export interface PhlRepository {
    * instances in place and every one of those edits has to reach disk; before
    * this existed they lived only in memory and vanished on restart.
    */
-  saveInstance(instance: Instance): Promise<void>
+  saveInstance(instance: Instance, expectedBindings: Pick<Instance, 'versionId' | 'runtimeId'>): Promise<void>
 
   /**
    * Bytes on disk for one instance's tree. Measured on demand rather than

@@ -418,18 +418,19 @@ pub async fn set_plugin_enabled(
     enabled: bool,
 ) -> Result<(), String> {
     let registry_id = sanitize_pkg_path(&registry_id)?;
-    let profile =
-        crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修改插件于").await?;
     let verb = if enabled { "启用" } else { "停用" };
     crate::resources::guarded(
         crate::resources::next_task_id("plugin-toggle"),
         "plugin-toggle",
         format!("{verb}插件 {registry_id}"),
-        vec![crate::resources::Resource::Instance(instance_id)],
+        vec![crate::resources::Resource::Instance(instance_id.clone())],
         None,
         &locks,
         &tasks,
         move |_| async move {
+            let profile =
+                crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修改插件于")
+                    .await?;
             super::install::recover_profile_transaction(&profile).await?;
             set_plugin_disabled(&profile, &registry_id, !enabled).await
         },

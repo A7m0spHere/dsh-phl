@@ -213,6 +213,8 @@ pub(crate) async fn convert_runtime_binding_inner(
                 // The launch path holds the same instance lock, but the
                 // process table is the truth about a running instance.
                 crate::instances::snapshot::ensure_not_running(processes, &instance_id)?;
+                crate::instances::recovery::ensure_writable(&root, &instance_id).await?;
+                load_conversion_manifest(&root, &instance_id, &preview.legacy_id).await?;
                 let target_dir = root.join("runtimes").join(&target_id);
                 if !target_dir.join("phl-runtime.json").exists() {
                     run_runtime_install(
@@ -233,9 +235,8 @@ pub(crate) async fn convert_runtime_binding_inner(
                     return Err(format!("精确 Runtime 校验未通过，转换中止: {e}"));
                 }
                 let dir = crate::instances::instance_dir(&root, &instance_id)?;
-                let mut manifest = crate::instances::read_manifest(&dir)
-                    .await
-                    .ok_or_else(|| "实例清单不可读，转换中止".to_string())?;
+                let mut manifest =
+                    load_conversion_manifest(&root, &instance_id, &preview.legacy_id).await?;
                 manifest.runtime_id = target_id;
                 crate::instances::manifest::write_manifest(&dir, &manifest).await?;
                 Ok(())
@@ -258,10 +259,58 @@ pub(crate) async fn convert_runtime_binding_inner(
     })
 }
 
+/// Reject a preview overtaken by a save or snapshot recovery, before
+/// downloading anything and again at commit (including external disk edits).
+async fn load_conversion_manifest(
+    root: &Path,
+    instance_id: &str,
+    expected_runtime_id: &str,
+) -> Result<crate::instances::InstanceManifest, String> {
+    let dir = crate::instances::instance_dir(root, instance_id)?;
+    let manifest = crate::instances::load_manifest(&dir, instance_id).await?;
+    if manifest.runtime_id != expected_runtime_id {
+        return Err("实例 Runtime 绑定已改变，请重新预览转换".into());
+    }
+    Ok(manifest)
+}
+
 /// What a finished conversion left in place: the instance now binds this id.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeConversionOutcome {
     pub instance_id: String,
     pub runtime_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn legacy_conversion_refuses_a_manifest_restored_since_preview() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let manifest = serde_json::from_value(serde_json::json!({
+            "id": "runtime-convert", "name": "Local", "kind": "sandbox", "hue": 0,
+            "versionId": "dsh-0.2.0", "runtimeId": "node-24",
+            "port": 8000, "autoPort": false, "profile": "web",
+            "createdAt": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        crate::instances::create_instance_inner(root, manifest)
+            .await
+            .unwrap();
+
+        let error = load_conversion_manifest(root, "runtime-convert", "node-22")
+            .await
+            .unwrap_err();
+        assert!(error.contains("绑定已改变"), "{error}");
+        assert_eq!(
+            load_conversion_manifest(root, "runtime-convert", "node-24")
+                .await
+                .unwrap()
+                .runtime_id,
+            "node-24"
+        );
+    }
 }

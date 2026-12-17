@@ -707,7 +707,7 @@ pub(crate) async fn run_launch(
     // Every one of these is pasted into a path or an argv — same whitelist as
     // everywhere else front-end input lands in the filesystem.
     let instance_id = sanitize_version(instance_id)?;
-    crate::plugins::matrix::ensure_launch_ready(root, &instance_id).await?;
+    crate::plugins::matrix::ensure_no_pending(root, &instance_id).await?;
     let version_name = sanitize_version(version_name)?;
     let runtime_name = sanitize_version(runtime_name)?;
     let profile = sanitize_version(profile)?;
@@ -729,7 +729,7 @@ pub(crate) async fn run_launch(
     }
 
     if !safe_mode {
-        home::recover_bindings_for_launch(&instance_dir, &version_name, &runtime_name).await?;
+        crate::instances::snapshot::ensure_no_pending_restore(&instance_dir).await?;
     }
 
     let node = crate::versions::node::launch_node(root, &version_name, &runtime_name).await?;

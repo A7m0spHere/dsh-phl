@@ -183,6 +183,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [edit, setEdit] = useState({
+    baseline: { id: '', versionId: '', runtimeId: '' },
     versionId: '',
     runtimeId: '',
     port: 3080,
@@ -192,6 +193,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const beginEdit = () => {
     if (!instance) return
     setEdit({
+      baseline: { id: instance.id, versionId: instance.versionId, runtimeId: instance.runtimeId },
       // Start editing from the RESOLVED id: a legacy bare-version binding
       // becomes canonical on save, so the bad value cannot outlive the edit.
       versionId: resolveBoundVersion(versions, instance.versionId)?.id ?? instance.versionId,
@@ -209,6 +211,14 @@ export function InstanceDetailPage({ id }: { id: string }) {
 
   const saveEdit = async () => {
     if (!instance || saving || snapshotOp) return
+    const bindingStillCurrent = () => {
+      const current = useInstanceStore.getState().byId(instance.id)
+      const { id, versionId, runtimeId } = edit.baseline
+      if (current?.id === id && current.versionId === versionId && current.runtimeId === runtimeId) return true
+      toast({ kind: 'warn', title: '实例绑定已改变', message: '请退出当前编辑，再打开配置后重选版本和 Runtime。' })
+      return false
+    }
+    if (!bindingStillCurrent()) return
     // The number input's min/max only style the spinner: a cleared field is
     // Number('') === 0 and the browser hands it through. The create wizard
     // gates this at its own port field; the edit form used to persist
@@ -231,7 +241,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
     const canBackUpBinding = isDesktopFlag && instance.managementMode !== 'external' &&
       resolveBoundVersion(versions, instance.versionId)?.state.kind === 'installed' &&
       runtimes.some((item) => item.id === instance.runtimeId && item.state.kind === 'installed')
-    if (bindingChanged && canBackUpBinding && !(await useInstanceStore.getState().createSnapshot(instance.id))) {
+    if (bindingChanged && canBackUpBinding &&
+        (!(await useInstanceStore.getState().createSnapshot(instance.id)) || !bindingStillCurrent())) {
       setSaving(false)
       return
     }

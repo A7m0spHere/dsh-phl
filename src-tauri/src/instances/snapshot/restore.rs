@@ -244,15 +244,43 @@ async fn apply_bindings(dir: &Path, id: &str, change: BindingChange) -> Result<(
     let mut manifest = load_manifest(dir, id).await?;
     reject_external_write(&manifest, id, "恢复版本绑定")?;
     let current = Bindings::from(&manifest);
-    if current == change.target {
-        return Ok(());
-    }
-    if current != change.previous {
+    if current != change.previous && current != change.target {
         return Err(uncertain(dir, "版本绑定已被其他操作修改"));
     }
-    manifest.version_id = change.target.version_id;
-    manifest.runtime_id = change.target.runtime_id;
+    let root = dir
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("无法定位数据目录")?;
+    // Explicit recovery can be retried much later than the original restore.
+    // Keep both homes and the journal until its targets are available again.
+    let target = validated_bindings(root, &change.target.version_id, &change.target.runtime_id)?;
+    if current == target {
+        return Ok(());
+    }
+    manifest.version_id = target.version_id;
+    manifest.runtime_id = target.runtime_id;
     super::super::write_manifest(dir, &manifest).await
+}
+
+fn validated_bindings(root: &Path, version_id: &str, runtime_id: &str) -> Result<Bindings, String> {
+    let version = sanitize_segment(
+        version_id.strip_prefix("dsh-").unwrap_or(version_id),
+        "快照的 DSH 版本",
+    )?;
+    let runtime = sanitize_segment(runtime_id, "快照的 Node 运行时")?;
+    if !root
+        .join("versions")
+        .join(&version)
+        .join("lib/bin.js")
+        .is_file()
+    {
+        return Err(format!("请先安装快照引用的 DSH {version}"));
+    }
+    crate::launch::resolve_node(root, &runtime)?;
+    Ok(Bindings {
+        version_id: format!("dsh-{version}"),
+        runtime_id: runtime,
+    })
 }
 
 /// Older releases MOVED live conversations into staging. Return those before
@@ -332,8 +360,7 @@ where
     ensure_not_running(processes, &id)?;
     reject_external_write(&manifest, &id, "还原快照并覆盖")?;
     let _lock = lock(&dir).await?;
-    recover_locked(&dir, &manifest).await?;
-    let manifest = load_manifest(&dir, &id).await?;
+    super::super::recovery::ensure_writable(root, &id).await?;
     let snap_dir = snapshot_dir(&dir, snapshot_id)?;
     let raw = tokio::fs::read(snap_dir.join("snapshot.json"))
         .await
@@ -341,28 +368,9 @@ where
     let snapshot = serde_json::from_slice::<SnapshotFile>(&raw)
         .map_err(|e| format!("快照元数据解析失败：{e}"))?;
     let bindings = if restore_bindings {
-        let bare_version = snapshot
-            .version_id
-            .strip_prefix("dsh-")
-            .unwrap_or(&snapshot.version_id);
-        let version = sanitize_segment(bare_version, "快照的 DSH 版本")?;
-        let runtime = sanitize_segment(&snapshot.runtime_id, "快照的 Node 运行时")?;
-        if !root
-            .join("versions")
-            .join(&version)
-            .join("lib")
-            .join("bin.js")
-            .is_file()
-        {
-            return Err(format!("请先安装快照引用的 DSH {version}"));
-        }
-        crate::launch::resolve_node(root, &runtime)?;
         Some(BindingChange {
             previous: Bindings::from(&manifest),
-            target: Bindings {
-                version_id: format!("dsh-{version}"),
-                runtime_id: runtime,
-            },
+            target: validated_bindings(root, &snapshot.version_id, &snapshot.runtime_id)?,
         })
     } else {
         None

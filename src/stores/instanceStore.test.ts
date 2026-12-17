@@ -3,7 +3,7 @@ import type { Instance, InstanceRuntimeState } from '@/types'
 
 const mocks = vi.hoisted(() => ({
   stop: vi.fn(), launch: vi.fn(), saveInstance: vi.fn(), toast: vi.fn(), listInstances: vi.fn(),
-  openDshWebUi: vi.fn(),
+  openDshWebUi: vi.fn(), recoverInstanceTransactions: vi.fn(),
   cloneInstance: vi.fn(),
   createSnapshot: vi.fn(), restoreSnapshot: vi.fn(), deleteSnapshot: vi.fn(),
   onExit: null as null | ((event: { instanceId: string; pid: number; code: number | null }) => void),
@@ -29,6 +29,7 @@ vi.mock('./storeRefs', () => ({ registerInstanceStore: vi.fn(), registerCatalogS
 vi.mock('./uiStore', () => ({ useUIStore: { getState: () => ({ toast: mocks.toast, push: mocks.push }) } }))
 
 import { useInstanceStore } from './instanceStore'
+import { refreshInstanceRecoveries, retryInstanceRecovery } from './instanceRecovery'
 
 const instance: Instance = {
   id: 'test', name: 'Test', kind: 'sandbox', hue: 0, versionId: 'dsh-1', runtimeId: 'node-22',
@@ -47,6 +48,44 @@ beforeEach(async () => {
   mocks.openDshWebUi.mockResolvedValue({ ok: true, how: 'window' })
   await useInstanceStore.getState().reload()
   useInstanceStore.setState({ instances: [{ ...instance }], states: { test: { ...running } }, restarting: {}, stoppingAll: false })
+})
+
+describe('explicit recovery and passive refresh', () => {
+  it('adopts verified bindings if a passive read clears the notice before the explicit reply', async () => {
+    const restored = { ...instance, versionId: 'dsh-2', runtimeId: 'node-24' }
+    useInstanceStore.setState({ instances: [{ ...instance, snapshotRecovery: 'pending' }] })
+    let finish!: (records: Instance[]) => void
+    mocks.recoverInstanceTransactions.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const recovery = retryInstanceRecovery(instance.id)
+    await vi.waitFor(() => expect(mocks.recoverInstanceTransactions).toHaveBeenCalledOnce())
+    mocks.listInstances.mockResolvedValueOnce([restored])
+    await refreshInstanceRecoveries()
+    expect(useInstanceStore.getState().byId(instance.id)).toMatchObject({
+      versionId: instance.versionId, snapshotRecovery: undefined,
+    })
+    expect(mocks.recoverInstanceTransactions).toHaveBeenCalledOnce()
+
+    finish([restored])
+    expect(await recovery).toBe('recovered')
+    expect(useInstanceStore.getState().byId(instance.id)).toMatchObject({
+      versionId: restored.versionId, runtimeId: restored.runtimeId, snapshotRecovery: undefined,
+    })
+    expect(useInstanceStore.getState().stateOf(instance.id)).toEqual(running)
+  })
+
+  it('does not replace a newer independent binding while recovery is returning', async () => {
+    useInstanceStore.setState({ instances: [{ ...instance, snapshotRecovery: 'pending' }] })
+    let finish!: (records: Instance[]) => void
+    mocks.recoverInstanceTransactions.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const recovery = retryInstanceRecovery(instance.id)
+    await vi.waitFor(() => expect(mocks.recoverInstanceTransactions).toHaveBeenCalledOnce())
+    const newer = { ...instance, versionId: 'dsh-3', runtimeId: 'node-26' }
+    useInstanceStore.setState({ instances: [newer] })
+
+    finish([{ ...instance, versionId: 'dsh-2', runtimeId: 'node-24' }])
+    expect(await recovery).toBe('recovered')
+    expect(useInstanceStore.getState().byId(instance.id)).toEqual(newer)
+  })
 })
 
 describe('process panel controls', () => {

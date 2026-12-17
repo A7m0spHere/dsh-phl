@@ -223,6 +223,10 @@ class MockRepository implements PhlRepository {
     await sleep(560)
   }
 
+  async recoverInstanceTransactions(_instanceId: string): Promise<Instance[]> {
+    return this.listInstances()
+  }
+
   async saveInstance(_instance: Instance): Promise<void> {
     // Nothing to persist in the browser: the mock instance list only ever
     // lives for the length of the session.

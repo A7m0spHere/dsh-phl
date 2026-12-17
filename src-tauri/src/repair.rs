@@ -289,11 +289,10 @@ fn is_known_remote_action(action: &str) -> bool {
 
 /// Recreates the instance's whole derivable skeleton — `dsh-home` with its
 /// profile's empty `node_modules`, plus `logs`. This is the local half of
-/// "rebuild from manifest" (T-204): after the environment was wiped, the
-/// directory tree the manifest implies comes back exactly as a fresh create
-/// would have made it, and the pinned DSH version / runtime are restored
-/// through the normal install flows the UI routes to.
+/// "rebuild from manifest" (T-204), not a replacement for interrupted
+/// transaction recovery or installing the pinned DSH version / Runtime.
 async fn recreate_skeleton(root: &Path, instance_id: &str) -> Result<(), String> {
+    crate::instances::recovery::ensure_writable(root, instance_id).await?;
     let dir = crate::instances::instance_dir(root, instance_id)?;
     let manifest = crate::instances::load_manifest(&dir, instance_id).await?;
     // Only the PHL-owned copy tree is rebuildable. An external instance's

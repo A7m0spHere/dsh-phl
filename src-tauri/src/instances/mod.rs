@@ -37,6 +37,7 @@ pub(crate) mod copy;
 pub(crate) mod env_policy;
 pub(crate) mod import_state;
 pub(crate) mod manifest;
+pub(crate) mod recovery;
 pub(crate) mod snapshot;
 pub(crate) mod template;
 pub(crate) mod trial;
@@ -174,45 +175,6 @@ pub(crate) fn assert_inside_instances(root: &Path, dir: &Path) -> Result<(), Str
 
 /* ------------------------------ commands ------------------------------ */
 
-#[tauri::command]
-pub async fn list_instances(
-    state: State<'_, PhlState>,
-    processes: State<'_, Processes>,
-    registry: State<'_, crate::launch::Registry>,
-    locks: State<'_, crate::resources::ResourceLocks>,
-) -> Result<Vec<InstanceRecord>, String> {
-    list_with_recovery(&state.root(), &processes, &registry, &locks).await
-}
-
-pub(crate) async fn list_with_recovery(
-    root: &Path,
-    processes: &Processes,
-    registry: &crate::launch::Registry,
-    locks: &crate::resources::ResourceLocks,
-) -> Result<Vec<InstanceRecord>, String> {
-    let matrix_recovery =
-        crate::plugins::matrix::recover_pending(root, processes, registry, locks).await;
-    let mut snapshot_failures =
-        snapshot::recover_pending_restores(root, processes, registry, locks).await?;
-    let mut instances = list_instances_inner(root).await?;
-    for instance in &mut instances {
-        instance.snapshot_recovery = snapshot_failures.remove(&instance.manifest.id);
-    }
-    if let Err(error) = matrix_recovery {
-        let affected = crate::plugins::matrix::affected_instances(root).await;
-        for instance in &mut instances {
-            if affected
-                .as_ref()
-                .is_ok_and(|ids| !ids.contains(&instance.manifest.id))
-            {
-                continue;
-            }
-            instance.plugin_matrix_recovery = Some(error.clone());
-        }
-    }
-    Ok(instances)
-}
-
 /// The plain listing, shared with `run_diagnostics`, which walks instances
 /// for its report but has no Tauri state of its own.
 pub(crate) async fn list_instances_inner(root: &Path) -> Result<Vec<InstanceRecord>, String> {
@@ -329,6 +291,7 @@ pub async fn save_instance(
     tasks: State<'_, crate::resources::Tasks>,
     state: State<'_, PhlState>,
     manifest: InstanceManifest,
+    expected_bindings: recovery::InstanceBindings,
 ) -> Result<(), String> {
     let label_id = manifest.id.clone();
     crate::resources::guarded(
@@ -339,17 +302,25 @@ pub async fn save_instance(
         None,
         &locks,
         &tasks,
-        move |_| async move { save_instance_inner(&state.root(), manifest).await },
+        move |_| async move { save_instance_inner(&state.root(), manifest, &expected_bindings).await },
     )
     .await
 }
 
-async fn save_instance_inner(root: &Path, mut manifest: InstanceManifest) -> Result<(), String> {
+async fn save_instance_inner(
+    root: &Path,
+    mut manifest: InstanceManifest,
+    expected_bindings: &recovery::InstanceBindings,
+) -> Result<(), String> {
     let dir = instance_dir(root, &manifest.id)?;
     // Load before write: refuses a missing instance and — critically — a
     // manifest this build cannot parse. Overwriting the latter would
     // "succeed" while destroying data a newer PHL might still read.
-    load_manifest(&dir, &manifest.id).await?;
+    let current = load_manifest(&dir, &manifest.id).await?;
+    recovery::ensure_writable(root, &manifest.id).await?;
+    if &recovery::InstanceBindings::from(&current) != expected_bindings {
+        return Err("实例的版本或 Runtime 绑定已改变，请刷新实例后重新编辑".into());
+    }
     // Saving an adopted instance is also where a legacy bare-version binding
     // heals: whatever shape arrives, the canonical id goes to disk.
     canonicalize_version_binding(&mut manifest);
@@ -416,6 +387,7 @@ async fn delete_instance_inner(
         }
         _ => {}
     }
+    recovery::ensure_writable(root, id).await?;
     task.set_phase("removing");
     remove_tree_progress(&dir, task)
         .await
@@ -689,8 +661,15 @@ pub(crate) async fn scan_orphan_instances_inner(root: &Path) -> Result<Vec<Orpha
 #[tauri::command]
 pub async fn delete_orphan_instance(
     state: State<'_, PhlState>,
+    locks: State<'_, crate::resources::ResourceLocks>,
     name: String,
 ) -> Result<(), String> {
+    let _held = locks
+        .acquire(&[crate::resources::Resource::Instance(sanitize_segment(
+            &name,
+            "目录名",
+        )?)])
+        .map_err(|error| crate::errors::coded(crate::errors::ErrCode::Busy, error))?;
     delete_orphan_instance_inner(&state.root(), &name).await
 }
 
@@ -717,6 +696,7 @@ async fn delete_orphan_instance_inner(root: &Path, name: &str) -> Result<(), Str
         }
         ManifestRead::Missing | ManifestRead::Corrupt(_) => {}
     }
+    recovery::ensure_writable(root, name).await?;
     if dir.exists() {
         tokio::fs::remove_dir_all(&dir)
             .await
@@ -820,6 +800,7 @@ pub(crate) async fn writable_profile_dir(
     let dir = instance_dir(root, id)?;
     let manifest = load_manifest(&dir, id).await?;
     reject_external_write(&manifest, id, action)?;
+    recovery::ensure_writable(root, id).await?;
     profile_dir(root, id).await
 }
 
@@ -1143,6 +1124,7 @@ async fn run_clone(
     // instance pointing at the SAME DSH_HOME — a §1.1 violation. P0 has no
     // clone-semantics for external homes, so refuse rather than fork the tree.
     let source_manifest = load_manifest(&source, source_id).await?;
+    recovery::ensure_writable(root, source_id).await?;
     if is_external(&source_manifest) {
         return Err(
             "原地接入的实例暂不支持克隆：请改用「接入本机 DSH → 复制到 PHL」再克隆副本".to_string(),
@@ -1215,7 +1197,7 @@ async fn run_clone(
 #[cfg(test)]
 mod tests {
     /// Throwaway task handle for tests driving guarded internals directly.
-    fn test_task() -> crate::resources::Task {
+    pub(super) fn test_task() -> crate::resources::Task {
         crate::resources::Tasks::default()
             .begin(
                 crate::resources::TaskInfo::new(
@@ -1331,7 +1313,7 @@ mod tests {
         dir
     }
 
-    fn manifest(id: &str, name: &str) -> InstanceManifest {
+    pub(super) fn manifest(id: &str, name: &str) -> InstanceManifest {
         InstanceManifest {
             schema_version: 0,
             id: id.into(),
@@ -1494,7 +1476,10 @@ mod tests {
         // Rename survives a round trip through disk.
         let mut renamed = manifest("demo-a1b2", "Renamed");
         renamed.port = 9001;
-        save_instance_inner(root.as_path(), renamed).await.unwrap();
+        let expected = recovery::InstanceBindings::from(&renamed);
+        save_instance_inner(root.as_path(), renamed, &expected)
+            .await
+            .unwrap();
         let listed = list_instances_inner(root.as_path()).await.unwrap();
         assert_eq!(listed[0].manifest.name, "Renamed");
         assert_eq!(listed[0].manifest.port, 9001);
@@ -1547,7 +1532,8 @@ mod tests {
         );
 
         // The first write stamps the version and keeps the original around.
-        save_instance_inner(root.as_path(), manifest("legacy-001", "Renamed"))
+        let expected = recovery::InstanceBindings::from(&listed[0].manifest);
+        save_instance_inner(root.as_path(), manifest("legacy-001", "Renamed"), &expected)
             .await
             .unwrap();
         let on_disk: InstanceManifest =
@@ -1565,9 +1551,13 @@ mod tests {
 
         // The backup is a one-time artifact: a later write must not refresh it
         // with already-migrated content.
-        save_instance_inner(root.as_path(), manifest("legacy-001", "Renamed Again"))
-            .await
-            .unwrap();
+        save_instance_inner(
+            root.as_path(),
+            manifest("legacy-001", "Renamed Again"),
+            &recovery::InstanceBindings::from(&on_disk),
+        )
+        .await
+        .unwrap();
         let backup: InstanceManifest = serde_json::from_str(
             &std::fs::read_to_string(dir.join("instance.json.legacy.bak")).unwrap(),
         )
@@ -1607,7 +1597,9 @@ mod tests {
             .is_empty());
 
         // Every id-addressed path refuses with the actual reason.
-        let err = save_instance_inner(root.as_path(), manifest("future-01", "Overwrite"))
+        let proposed = manifest("future-01", "Overwrite");
+        let expected = recovery::InstanceBindings::from(&proposed);
+        let err = save_instance_inner(root.as_path(), proposed, &expected)
             .await
             .unwrap_err();
         assert!(err.contains("过新"), "{err}");
@@ -2296,9 +2288,13 @@ mod tests {
             assert!(record.dsh_home.contains(tag));
 
             // Rename + clone survive the quirky root.
-            save_instance_inner(&root, manifest("win-path-1", "改名后的实例"))
-                .await
-                .unwrap();
+            save_instance_inner(
+                &root,
+                manifest("win-path-1", "改名后的实例"),
+                &recovery::InstanceBindings::from(&record.manifest),
+            )
+            .await
+            .unwrap();
             let clone_manifest = manifest("win-path-2", "克隆实例");
             create_instance_inner(&root, clone_manifest).await.unwrap();
 
@@ -2395,11 +2391,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_interrupted_restore_is_rolled_back_instead_of_refused() {
-        // The swap renames the live home aside before the restored copy is
-        // placed. A crash in between leaves no home at all, and the next
-        // restore used to refuse ("实例缺少 dsh-home") — stranding the only
-        // copy under a hidden name (2026-09-09 review, P2).
+    async fn retrying_a_snapshot_waits_for_explicit_recovery_of_the_interrupted_restore() {
+        // A crash after parking the live home leaves only the backup.
         let root = temp_root("snap-interrupted");
         let record = create_instance_inner(root.as_path(), manifest("snap-int1", "Interrupted"))
             .await
@@ -2421,9 +2414,23 @@ mod tests {
         std::fs::rename(&home, dir.join(".phl-old-dsh-home")).unwrap();
         assert!(!home.exists());
 
+        assert!(matches!(
+            restore_snapshot_inner(root.as_path(), "snap-int1", &snap.id, &processes).await,
+            Err(error) if error.contains("待恢复")
+        ));
+        assert!(!home.exists() && dir.join(".phl-old-dsh-home/keep.txt").exists());
+        snapshot::recover_instance_restore(
+            root.as_path(),
+            &processes,
+            &crate::launch::Registry::default(),
+            &crate::resources::ResourceLocks::default(),
+            "snap-int1",
+        )
+        .await
+        .unwrap();
         let restored = restore_snapshot_inner(root.as_path(), "snap-int1", &snap.id, &processes)
             .await
-            .expect("an interrupted restore must be repaired, not refused");
+            .unwrap();
         assert!(home.exists(), "the instance gets its home back");
         assert!(
             !dir.join(".phl-old-dsh-home").exists(),
@@ -2586,7 +2593,10 @@ mod tests {
             .manifest
             .clone();
         renamed.name = "Renamed Clone".into();
-        save_instance_inner(root.as_path(), renamed).await.unwrap();
+        let expected = recovery::InstanceBindings::from(&renamed);
+        save_instance_inner(root.as_path(), renamed, &expected)
+            .await
+            .unwrap();
         let listed = list_instances_inner(root.as_path()).await.unwrap();
         assert_eq!(
             listed

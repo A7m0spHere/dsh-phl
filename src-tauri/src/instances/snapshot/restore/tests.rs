@@ -200,7 +200,19 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
     let processes = Processes::default();
     let registry = crate::launch::Registry::default();
     let locks = crate::resources::ResourceLocks::default();
-    let listed = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
+    let listed = crate::instances::recovery::list(&f.root).await.unwrap();
+    assert!(listed
+        .iter()
+        .find(|r| r.manifest.id == ID)
+        .unwrap()
+        .snapshot_recovery
+        .is_some());
+    assert!(f.stage().join(JOURNAL).is_file() && f.backup().exists());
+    assert_eq!(
+        load_manifest(&f.dir(), ID).await.unwrap().version_id,
+        changed.version_id
+    );
+    let listed = crate::instances::recovery::recover(&f.root, &processes, &registry, &locks, ID)
         .await
         .unwrap();
     let affected = listed
@@ -222,7 +234,27 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
     crate::instances::manifest::write_manifest(&f.dir(), &current)
         .await
         .unwrap();
-    let recovered = crate::instances::list_with_recovery(&f.root, &processes, &registry, &locks)
+    // Targets verified by the original restore can be removed before the
+    // manual replay. Each missing target must leave the backup and bindings
+    // intact so the user can install that dependency and retry.
+    for path in [
+        f.root.join("versions/0.1.0/lib/bin.js"),
+        crate::launch::runtime_bin_dir(&f.root, "node-22").join(crate::launch::node_binary()),
+    ] {
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            super::super::recover_instance_restore(&f.root, &processes, &registry, &locks, ID)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            load_manifest(&f.dir(), ID).await.unwrap().version_id,
+            current.version_id
+        );
+        assert!(f.stage().join(JOURNAL).is_file() && f.backup().exists());
+        write(&path, b"fixture");
+    }
+    let recovered = crate::instances::recovery::recover(&f.root, &processes, &registry, &locks, ID)
         .await
         .unwrap();
     assert_eq!(recovered.len(), 2);
@@ -480,7 +512,7 @@ async fn unrecognized_journals_and_missing_originals_are_preserved() {
 }
 
 #[tokio::test]
-async fn startup_recovery_respects_the_active_instance_lock() {
+async fn explicit_recovery_respects_the_active_instance_lock() {
     let f = Fixture::new("startup-lock").await;
     f.prepare(Phase::Copying);
     let locks = crate::resources::ResourceLocks::default();
@@ -489,22 +521,24 @@ async fn startup_recovery_respects_the_active_instance_lock() {
         .unwrap();
     let processes = Processes::default();
     let registry = crate::launch::Registry::default();
-    super::super::recover_pending_restores(&f.root, &processes, &registry, &locks)
-        .await
-        .unwrap();
+    assert!(
+        super::super::recover_instance_restore(&f.root, &processes, &registry, &locks, ID)
+            .await
+            .is_err()
+    );
     assert!(
         f.stage().exists(),
         "an active restore must keep its staging"
     );
     drop(held);
-    super::super::recover_pending_restores(&f.root, &processes, &registry, &locks)
+    super::super::recover_instance_restore(&f.root, &processes, &registry, &locks, ID)
         .await
         .unwrap();
     assert!(!f.stage().exists());
 }
 
 #[tokio::test]
-async fn startup_recovery_never_changes_a_running_instances_home() {
+async fn explicit_recovery_never_changes_a_running_instances_home() {
     let f = Fixture::new("startup-running").await;
     f.prepare(Phase::Copying);
     let processes = Processes::default();
@@ -515,14 +549,15 @@ async fn startup_recovery_never_changes_a_running_instances_home() {
             port: 34480,
         },
     );
-    super::super::recover_pending_restores(
+    assert!(super::super::recover_instance_restore(
         &f.root,
         &processes,
         &crate::launch::Registry::default(),
         &crate::resources::ResourceLocks::default(),
+        ID,
     )
     .await
-    .unwrap();
+    .is_err());
     assert!(f.stage().exists());
     assert_eq!(
         std::fs::read(f.home().join("settings.yaml")).unwrap(),
@@ -531,11 +566,23 @@ async fn startup_recovery_never_changes_a_running_instances_home() {
 }
 
 #[tokio::test]
-async fn launch_preparation_recovers_before_creating_a_new_home() {
+async fn launch_preparation_requires_explicit_recovery_before_creating_a_home() {
     let f = Fixture::new("launch-recovery").await;
     let gold = conversations(&f.home());
     f.prepare(Phase::Ready);
     std::fs::rename(f.home(), f.backup()).unwrap();
+    assert!(crate::launch::home::prepare(&f.dir(), "web").await.is_err());
+    assert!(!f.home().exists());
+    assert!(f.stage().join(JOURNAL).is_file() && f.backup().exists());
+    super::super::recover_instance_restore(
+        &f.root,
+        &Processes::default(),
+        &crate::launch::Registry::default(),
+        &crate::resources::ResourceLocks::default(),
+        ID,
+    )
+    .await
+    .unwrap();
     crate::launch::home::prepare(&f.dir(), "web").await.unwrap();
     assert_eq!(conversations(&f.home()), gold);
     assert_eq!(
@@ -797,15 +844,15 @@ fn crash_worker() {
     let point = std::env::var("PHL_SNAPSHOT_CRASH_POINT").unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         if point == "recover" {
-            let failures = super::super::recover_pending_restores(
+            super::super::recover_instance_restore(
                 &root,
                 &Processes::default(),
                 &crate::launch::Registry::default(),
                 &crate::resources::ResourceLocks::default(),
+                ID,
             )
             .await
             .unwrap();
-            assert!(failures.is_empty(), "{failures:?}");
         } else {
             run(
                 &root,

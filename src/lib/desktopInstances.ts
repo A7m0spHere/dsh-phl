@@ -100,6 +100,11 @@ export async function listInstanceRecords(): Promise<RemoteInstanceRecord[]> {
   return invoke('list_instances', {})
 }
 
+export async function recoverInstanceRecords(instanceId: string): Promise<RemoteInstanceRecord[]> {
+  if (!isDesktop) return []
+  return invoke('recover_instance_transactions', { instanceId })
+}
+
 export async function createInstanceDir(
   manifest: RemoteInstanceManifest,
 ): Promise<RemoteInstanceRecord> {
@@ -107,9 +112,12 @@ export async function createInstanceDir(
   return invoke('create_instance', { manifest })
 }
 
-export async function saveInstanceManifest(manifest: RemoteInstanceManifest): Promise<void> {
+export async function saveInstanceManifest(
+  manifest: RemoteInstanceManifest,
+  expectedBindings: Pick<RemoteInstanceManifest, 'versionId' | 'runtimeId'>,
+): Promise<void> {
   if (!isDesktop) return
-  await invoke('save_instance', { manifest })
+  await invoke('save_instance', { manifest, expectedBindings })
 }
 
 export async function deleteInstanceDir(id: string): Promise<void> {
