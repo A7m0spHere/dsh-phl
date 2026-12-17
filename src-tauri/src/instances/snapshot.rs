@@ -202,6 +202,45 @@ pub(super) async fn recover_instance_restore(
     Ok(())
 }
 
+async fn snapshot_entry_exists(path: &Path) -> Result<bool, String> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("无法检查快照路径: {error}")),
+    }
+}
+
+/// Allocate beneath the per-instance filesystem lock. Existing published
+/// snapshots and hidden staging residue are both occupied names, including
+/// after restart or when the wall clock repeats. Reserve staging exclusively.
+async fn reserve_snapshot_dir(
+    dir: &Path,
+    timestamp_ms: u128,
+) -> Result<(String, PathBuf, PathBuf), String> {
+    let snapshots = snapshots_root(dir);
+    tokio::fs::create_dir_all(&snapshots)
+        .await
+        .map_err(|error| format!("无法创建快照目录: {error}"))?;
+    for suffix in 0..=u32::MAX {
+        let id = if suffix == 0 {
+            format!("snap-{timestamp_ms}")
+        } else {
+            format!("snap-{timestamp_ms}-{suffix}")
+        };
+        let final_dir = snapshots.join(&id);
+        if snapshot_entry_exists(&final_dir).await? {
+            continue;
+        }
+        let staging = snapshots.join(format!(".phl-new-{id}"));
+        match tokio::fs::create_dir(&staging).await {
+            Ok(()) => return Ok((id, staging, final_dir)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("无法保留快照暂存目录: {error}")),
+        }
+    }
+    Err("无法分配未占用的快照名称".into())
+}
+
 pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
     flag: &Arc<AtomicBool>,
     processes: &Processes,
@@ -224,83 +263,76 @@ pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
         return Err("实例缺少 dsh-home，无法创建快照".into());
     }
 
-    let snap_id = format!(
-        "snap-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    );
-    let staging = snapshots_root(&dir).join(format!(".phl-new-{snap_id}"));
-    let _ = tokio::fs::remove_dir_all(&staging).await;
-    tokio::fs::create_dir_all(&staging)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    // Same copy-with-progress shape as cloning; the snapshot lands under a
-    // staging name so a cancelled copy cannot look like a real snapshot.
-    let dest = staging.join("dsh-home");
-    tokio::fs::create_dir_all(&dest)
-        .await
-        .map_err(|e| e.to_string())?;
-    let copy_result = copy_tree_with_progress(
-        dsh_home.clone(),
-        dest.clone(),
-        Arc::clone(flag),
-        SkipRule::RunStateAtRoot,
-        // The home's `node_modules` holds junctions into the shared version
-        // tree and into the home's own `.pnpm`; a snapshot keeps both as
-        // links (see `LinkPolicy::Preserve`).
-        // The staging directory is renamed to the snapshot's final name below,
-        // so in-tree links must already name that final home.
-        LinkPolicy::Preserve {
-            source_root: dsh_home.clone(),
-            dest_root: snapshots_root(&dir).join(&snap_id).join("dsh-home"),
-        },
-        root.to_path_buf(),
-        on_progress,
-    )
-    .await;
-    // Cancellation is reported by `copy_tree` as Err("cancelled"), so the
-    // cancel branch has to come *first*: propagating the error before it left
-    // the staging tree — a full copy of dsh-home, potentially gigabytes —
-    // behind forever, invisible to both the snapshot list (no snapshot.json)
-    // and the orphan scanner (it only inspects children of `instances/`).
-    if flag.load(Ordering::SeqCst) {
-        let _ = tokio::fs::remove_dir_all(&staging).await;
-        return Err("cancelled".into());
-    }
-    let bytes_total = match copy_result {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            let _ = tokio::fs::remove_dir_all(&staging).await;
-            return Err(e);
+    let timestamp_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    let (snap_id, staging, final_dir) = reserve_snapshot_dir(&dir, timestamp_ms).await?;
+    let result = async {
+        // Same copy-with-progress shape as cloning; the snapshot lands under a
+        // staging name so a cancelled copy cannot look like a real snapshot.
+        let dest = staging.join("dsh-home");
+        tokio::fs::create_dir_all(&dest)
+            .await
+            .map_err(|e| e.to_string())?;
+        let copy_result = copy_tree_with_progress(
+            dsh_home.clone(),
+            dest.clone(),
+            Arc::clone(flag),
+            SkipRule::RunStateAtRoot,
+            // The home's `node_modules` holds junctions into the shared version
+            // tree and into the home's own `.pnpm`; a snapshot keeps both as
+            // links (see `LinkPolicy::Preserve`).
+            // The staging directory is renamed to the snapshot's final name below,
+            // so in-tree links must already name that final home.
+            LinkPolicy::Preserve {
+                source_root: dsh_home.clone(),
+                dest_root: final_dir.join("dsh-home"),
+            },
+            root.to_path_buf(),
+            on_progress,
+        )
+        .await;
+        if flag.load(Ordering::SeqCst) {
+            return Err("cancelled".into());
         }
-    };
+        let bytes_total = copy_result?;
 
-    // Counted before the struct: `manifest.version_id` is moved into the
-    // literal, and `profile_root_of` borrows the manifest — ordering them in
-    // one literal partial-moves before the borrow.
-    let plugin_count = scan_plugins(&profile_root_of(&dir, &manifest)).await.len();
-    let snapshot = SnapshotFile {
-        id: snap_id,
-        label: format!("快照 {}", now_iso().replace('T', " ").trim_end_matches('Z')),
-        created_at: now_iso(),
-        version_id: manifest.version_id,
-        runtime_id: manifest.runtime_id,
-        plugin_count,
-        size: bytes_total,
-    };
-    let body = serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?;
-    tokio::fs::write(staging.join("snapshot.json"), body)
-        .await
-        .map_err(|e| format!("无法写入快照元数据: {e}"))?;
+        // Counted before the struct: `manifest.version_id` is moved into the
+        // literal, and `profile_root_of` borrows the manifest — ordering them in
+        // one literal partial-moves before the borrow.
+        let plugin_count = scan_plugins(&profile_root_of(&dir, &manifest)).await.len();
+        let snapshot = SnapshotFile {
+            id: snap_id,
+            label: format!("快照 {}", now_iso().replace('T', " ").trim_end_matches('Z')),
+            created_at: now_iso(),
+            version_id: manifest.version_id,
+            runtime_id: manifest.runtime_id,
+            plugin_count,
+            size: bytes_total,
+        };
+        let body = serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?;
+        tokio::fs::write(staging.join("snapshot.json"), body)
+            .await
+            .map_err(|e| format!("无法写入快照元数据: {e}"))?;
 
-    let dest = snapshots_root(&dir).join(&snapshot.id);
-    tokio::fs::rename(&staging, &dest)
-        .await
-        .map_err(|e| format!("无法放置快照目录: {e}"))?;
-    Ok(snapshot)
+        // Also refuse a manually created or replaced destination, rather than
+        // relying on Unix rename's empty-directory replacement behavior.
+        if snapshot_entry_exists(&final_dir).await? {
+            return Err("快照目录已存在，未覆盖原快照".into());
+        }
+        tokio::fs::rename(&staging, &final_dir)
+            .await
+            .map_err(|e| format!("无法放置快照目录: {e}"))?;
+        Ok(snapshot)
+    }
+    .await;
+    if result.is_err() {
+        // Only clean up this call's exclusive reservation, never residue or
+        // a previously promoted snapshot.
+        let _ = tokio::fs::remove_dir_all(&staging).await;
+    }
+    result
 }
 
 /// Restores a snapshot by copying its `dsh-home` back over the live one. The
@@ -543,6 +575,36 @@ mod tests {
             format!(r#"{{"pluginId":"t/{name}","version":"1.0.0","registryId":"{name}"}}"#),
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn repeated_snapshot_timestamp_skips_published_ids_and_keeps_crash_residue() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let stamp = 111;
+        let (first_id, first_staging, first_final) =
+            reserve_snapshot_dir(dir, stamp).await.unwrap();
+        assert_eq!(first_id, "snap-111");
+        write_snapshot_meta(&first_staging, &snapshot_file(&first_id));
+        tokio::fs::rename(&first_staging, &first_final)
+            .await
+            .unwrap();
+
+        let orphan = snapshots_root(dir).join(".phl-new-snap-111-1");
+        write_snapshot_meta(&orphan, &snapshot_file("snap-111-1"));
+        let (second_id, second_staging, second_final) =
+            reserve_snapshot_dir(dir, stamp).await.unwrap();
+        assert_eq!(second_id, "snap-111-2");
+        write_snapshot_meta(&second_staging, &snapshot_file(&second_id));
+        tokio::fs::rename(&second_staging, &second_final)
+            .await
+            .unwrap();
+
+        let listed = scan_snapshots(dir).await;
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().any(|snapshot| snapshot.id == first_id));
+        assert!(listed.iter().any(|snapshot| snapshot.id == second_id));
+        assert!(orphan.join("snapshot.json").is_file());
     }
 
     #[tokio::test]
