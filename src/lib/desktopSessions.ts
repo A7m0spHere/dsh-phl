@@ -130,3 +130,51 @@ export async function copySessions(
     onProgress: channel,
   })
 }
+
+/** Read-only cross-instance metadata. Raw text is requested separately, per session. */
+export interface SessionIndexRow {
+  instanceId: string
+  project: string
+  sessionDir: string
+  id: string
+  createdAtMs: number
+  formatVersion: number
+  canCopy: boolean
+}
+
+export interface SessionUsageRow {
+  instanceId: string
+  project: string
+  provider: string | null
+  model: string | null
+  dayStartMs: number
+  calls: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  totalTokens: number | null
+}
+
+export interface SessionBrowserIndex {
+  entries: SessionIndexRow[]
+  usage: SessionUsageRow[]
+  unreadable: number
+  skippedUsage: number
+  partial: boolean
+}
+
+export interface SessionBrowserRead {
+  messages: { role: 'user' | 'assistant'; text: string }[]
+  partial: boolean
+}
+
+export function indexSessionBrowser(instanceIds: string[], includeUsage: boolean): Promise<SessionBrowserIndex> {
+  if (!isDesktop) throw new Error('会话索引仅在桌面端可用')
+  return invoke('session_browser_index', { instanceIds, includeUsage })
+}
+
+export function readSessionBrowser({ instanceId, project, sessionDir }: SessionIndexRow): Promise<SessionBrowserRead> {
+  if (!isDesktop) throw new Error('阅读会话仅在桌面端可用')
+  return invoke('session_browser_read', { instanceId, project, sessionDir })
+}

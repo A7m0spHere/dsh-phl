@@ -10,6 +10,7 @@ import {
   FileUp,
   FolderInput,
   LayoutGrid,
+  History,
   Package,
   Plus,
   Rows3,
@@ -52,6 +53,8 @@ export function InstancesPanel() {
   const setFilter = useViewStore((s) => s.setInstanceFilter)
   const sort = useViewStore((s) => s.instanceSort)
   const setSort = useViewStore((s) => s.setInstanceSort)
+
+  const push = useUIStore((s) => s.push)
 
   const counts = useMemo(() => {
     const running = instances.filter((i) => states[i.id]?.status === 'running').length
@@ -122,6 +125,10 @@ export function InstancesPanel() {
       </PanelGroup>
 
       <PanelDivider />
+
+      <PanelGroup title="本地记录">
+        <PanelItem icon={<History size={14} />} label="会话与用量" onClick={() => push({ name: 'sessionBrowser' })} />
+      </PanelGroup>
 
       <PanelGroup title="概览">
         <PanelStat label="实例" value={counts.all} />

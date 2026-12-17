@@ -491,7 +491,10 @@ pub(crate) fn decode(buf: &[u8], generation: u64) -> Result<DecodedLog, CodecErr
 /// throw — so the check below uses the union of Windows and POSIX absoluteness
 /// ([`is_absolute_path`]) and can only ever list a session DSH skips, never
 /// hide one it lists.
-fn parse_header(first_line: &str, generation: u64) -> Result<SessionHeaderRecord, CodecError> {
+pub(super) fn parse_header(
+    first_line: &str,
+    generation: u64,
+) -> Result<SessionHeaderRecord, CodecError> {
     if first_line.trim().is_empty() {
         return Err(CodecError::MissingHeader);
     }

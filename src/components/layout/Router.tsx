@@ -25,12 +25,17 @@ const RuntimesPanel = lazy(() => import('@/pages/RuntimesPage').then((m) => ({ d
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const SettingsPanel = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPanel })))
 
+const SessionsPage = lazy(() => import('@/features/sessions/SessionsPage').then((m) => ({ default: m.SessionsPage })))
+const SessionsPanel = lazy(() => import('@/features/sessions/SessionsPage').then((m) => ({ default: m.SessionsPanel })))
+
 function renderPage(route: Route) {
   switch (route.name) {
     case 'instances':
       return <InstancesPage />
     case 'instance':
       return <InstanceDetailPage id={route.id} />
+    case 'sessionBrowser':
+      return <SessionsPage />
     case 'create':
       return <CreateInstancePage cloneFrom={route.cloneFrom} />
     case 'adopt':
@@ -58,6 +63,8 @@ function renderPanel(route: Route) {
       return <InstancesPanel />
     case 'instance':
       return <InstanceDetailPanel id={route.id} />
+    case 'sessionBrowser':
+      return <SessionsPanel />
     case 'create':
       return <CreateInstancePanel />
     case 'adopt':

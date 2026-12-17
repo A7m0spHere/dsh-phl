@@ -298,6 +298,8 @@ macro_rules! phl_command_handler {
             official::quit_official_desktop,
             sessions::list_sessions,
             sessions::inspect_session,
+            sessions::browser::session_browser_index,
+            sessions::browser::session_browser_read,
             sessions::copy_session,
             sessions::copy_sessions,
             pack::export::preview_instance_pack_export,
