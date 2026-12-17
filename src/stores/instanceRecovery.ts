@@ -1,17 +1,34 @@
 import { repository } from '@/services'
+import type { Instance } from '@/types'
 import { useInstanceStore } from './instanceStore'
 import { useSettingsStore } from './settingsStore'
 
-export async function refreshInstanceRecoveries(): Promise<void> {
+export async function retryInstanceRecovery(id: string): Promise<'recovered' | 'pending' | 'unknown'> {
   const root = useSettingsStore.getState().root
-  if (useInstanceStore.getState().instances.some((instance) => instance.snapshotRecovery)) {
+  if (useInstanceStore.getState().byId(id)?.snapshotRecovery) {
     await useInstanceStore.getState().flushWrites()
   }
-  const records = new Map((await repository.listInstances()).map((instance) => [instance.id, instance]))
-  if (useSettingsStore.getState().root !== root) return
+  if (useSettingsStore.getState().root !== root) return 'unknown'
+  const records = new Map((await repository.recoverInstanceTransactions(id)).map((instance) => [instance.id, instance]))
+  if (useSettingsStore.getState().root !== root) return 'unknown'
 
-  // The same read retries the disk transaction. Refresh the affected profiles
-  // without reloading runtime states while unrelated instances may be launching.
+  applyRecoveryRecords(records, id)
+  const record = records.get(id)
+  if (!record) return 'unknown'
+  return record.snapshotRecovery || record.pluginMatrixRecovery ? 'pending' : 'recovered'
+}
+
+
+/** Refresh information after another operation fails, without ever recovering. */
+export async function refreshInstanceRecoveries(): Promise<void> {
+  const root = useSettingsStore.getState().root
+  const records = new Map((await repository.listInstances()).map((instance) => [instance.id, instance]))
+  if (useSettingsStore.getState().root === root) applyRecoveryRecords(records)
+}
+
+function applyRecoveryRecords(records: Map<string, Instance>, restoredSnapshotId?: string): void {
+  // A matrix journal may affect peers, but a recovery result must not
+  // reset unrelated instances' runtime states while they are launching.
   useInstanceStore.setState(({ instances }) => ({
     instances: instances.map((instance) => {
       const record = records.get(instance.id)
@@ -21,7 +38,7 @@ export async function refreshInstanceRecoveries(): Promise<void> {
       return {
         ...instance,
         plugins: record.plugins,
-        ...(snapshotChanged && !record.snapshotRecovery ? {
+        ...(instance.id === restoredSnapshotId && snapshotChanged && !record.snapshotRecovery ? {
           versionId: record.versionId, runtimeId: record.runtimeId,
         } : {}),
         pluginMatrixRecovery: record.pluginMatrixRecovery,

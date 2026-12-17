@@ -10,7 +10,6 @@
 //! bindings. Explicit rollback also restores the recorded bindings after
 //! checking that the referenced DSH and Runtime are available.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -149,8 +148,8 @@ pub async fn create_instance_snapshot(
     result
 }
 
-/// Recover only under the instance lock, before startup listing or launch
-/// can observe a half-swapped home. Ambiguous state is preserved and reported.
+/// Replay only in the explicit recovery flow while holding the instance lock.
+/// Ambiguous state is preserved and reported.
 pub(crate) async fn recover_interrupted_restore(
     dir: &Path,
     manifest: &InstanceManifest,
@@ -162,57 +161,45 @@ pub(crate) async fn has_pending_restore(dir: &Path) -> Result<bool, String> {
     restore::pending(dir).await
 }
 
-pub(crate) async fn recover_pending_restores(
+pub(crate) async fn ensure_no_pending_restore(dir: &Path) -> Result<(), String> {
+    if has_pending_restore(dir).await? {
+        return Err("实例有待恢复的快照还原，请在实例详情中重试恢复".into());
+    }
+    Ok(())
+}
+
+pub(super) async fn recover_instance_restore(
     root: &Path,
     processes: &Processes,
     registry: &crate::launch::Registry,
     locks: &crate::resources::ResourceLocks,
-) -> Result<HashMap<String, String>, String> {
-    let mut failures = HashMap::new();
-    let mut entries = match tokio::fs::read_dir(instances_root(root)).await {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(failures),
-        Err(e) => return Err(e.to_string()),
-    };
-    while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if crate::paths::is_hidden_tree_name(&name) {
-            continue;
-        }
-        let Ok(id) = sanitize_segment(&name, "实例 id") else {
-            continue; // Unrelated/orphan directories are not restore targets.
-        };
-        match entry.file_type().await {
-            Ok(kind) if kind.is_dir() => {}
-            Ok(_) => continue,
-            Err(error) => {
-                failures.insert(id, error.to_string());
-                continue;
-            }
-        }
-        let Ok(_held) = locks.acquire(&[crate::resources::Resource::Instance(id.clone())]) else {
-            continue; // An active restore owns its staging directory.
-        };
-        let dir = entry.path();
-        let result = async {
-            if !has_pending_restore(&dir).await? {
-                return Ok(());
-            }
-            crate::launch::ensure_launch_available(
-                processes,
-                registry,
-                &id,
-                crate::launch::probe_process,
-            )?;
-            let manifest = load_manifest(&dir, &id).await?;
-            recover_interrupted_restore(&dir, &manifest).await
-        }
-        .await;
-        if let Err(error) = result {
-            failures.insert(id, error);
-        }
+    id: &str,
+) -> Result<(), String> {
+    let dir = instance_dir(root, id)?;
+    if !has_pending_restore(&dir).await? {
+        return Ok(());
     }
-    Ok(failures)
+    // A promoted journal may change version/runtime bindings. Like a
+    // binding-changing rollback, protect those shared catalogs while replaying.
+    let _held = locks
+        .acquire(&[crate::resources::Resource::DataRoot])
+        .map_err(|error| error.to_string())?;
+    if !has_pending_restore(&dir).await? {
+        return Ok(());
+    }
+    ensure_under_root(&instances_root(root), &dir)?;
+    if !tokio::fs::symlink_metadata(&dir)
+        .await
+        .map_err(|error| error.to_string())?
+        .is_dir()
+    {
+        return Err("拒绝恢复非普通实例目录".into());
+    }
+    crate::launch::ensure_launch_available(processes, registry, id, crate::launch::probe_process)?;
+    let manifest = load_manifest(&dir, id).await?;
+    recover_interrupted_restore(&dir, &manifest).await?;
+    super::invalidate_disk_usage(&dir);
+    Ok(())
 }
 
 pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
@@ -227,7 +214,7 @@ pub(crate) async fn run_snapshot_create<F: Fn(CloneProgress) + Send + Sync>(
     let manifest = load_manifest(&dir, &id).await?;
     ensure_not_running(processes, &id)?;
     let _restore_lock = restore::lock(&dir).await?;
-    restore::recover_locked(&dir, &manifest).await?;
+    super::recovery::ensure_writable(root, &id).await?;
 
     // Snapshotting reads the home; for an external instance that is the
     // user's own directory, and copying it *out* into the instance tree is

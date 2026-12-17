@@ -292,10 +292,6 @@ pub async fn sync_instance_api(
     let profile =
         crate::instances::writable_profile_dir(&root, &instance_id, "同步模型配置进").await?;
     ensure_launch_available(&processes, &registry, &instance_id, probe_process)?;
-    crate::plugins::matrix::ensure_launch_ready(&root, &instance_id).await?;
-    if crate::instances::snapshot::has_pending_restore(&dir).await? {
-        return Err("实例有待恢复的快照还原，请先完成恢复".into());
-    }
     crate::plugins::install::recover_profile_transaction(&profile).await?;
     materialize(&dir, &binding, &config, false, Some(&expected_revision)).await
 }

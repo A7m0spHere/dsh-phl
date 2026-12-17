@@ -26,9 +26,7 @@ pub(crate) mod report;
 
 use links::retarget_version_links;
 
-pub(crate) use marker::{
-    read_trial_marker, recorded_outcome_with, write_trial_marker, TrialMarker,
-};
+pub(crate) use marker::{read_trial_marker, recorded_outcome_with, TrialMarker};
 pub(crate) use plan::{
     allocate_copy_port, derive_plan_id, plan_route, scope_wants_sessions, source_fingerprint,
     version_installed, write_trial_plan, PlanRoute, TrialPlan,
@@ -599,6 +597,7 @@ async fn run_trial(
     crate::versions::node::check_binding(root, target_version, target_runtime_id).await?;
     let source_dir = instance_dir(root, &req.source_id)?;
     let source_manifest = load_manifest(&source_dir, &req.source_id).await?;
+    super::recovery::ensure_writable(root, &req.source_id).await?;
     // The authoritative stop check: inside the same lock the launcher takes,
     // so a launch raced against this window is impossible.
     super::snapshot::ensure_not_running(processes, &req.source_id)?;
@@ -753,27 +752,10 @@ async fn run_trial(
         0
     };
 
-    task.set_phase("committing");
-    if let Err(e) = super::manifest::write_manifest(&staging, &manifest).await {
-        let _ = tokio::fs::remove_dir_all(&staging).await;
-        return Err(e);
-    }
-    tokio::fs::rename(&staging, &dest)
-        .await
-        .map_err(|e| format!("无法放置实例目录: {e}"))?;
-
-    // COMMIT POINT — the instance now exists. Everything below reports on
-    // what was created; cancelling past here must not delete it.
     let readiness = readiness_of(&manifest, &link_failures);
-    // Record the plan identity + the true commit-time outcome: the idempotent
-    // retry reports THIS, not a fabricated ready (R2-03), and re-verifies the
-    // copy against the same version/runtime/port the plan asked for (R3-02).
-    // A missing marker is not cosmetic: `committed_copy_of_plan` matches on
-    // `marker.plan_id`, so a copy without one is refused as a foreign plan on
-    // every future retry of THIS plan. The write is atomic (tmp+rename) and
-    // milliseconds old — retry once, and if it still fails say so in the
-    // outcome notes instead of reporting a clean success the copy cannot
-    // deliver on retry.
+    // Publish the plan identity and commit-time outcome together with the copy.
+    // A process exit at the rename can no longer strand a visible instance
+    // that the same plan's retry would treat as a different copy.
     let marker = TrialMarker {
         plan_id: req.plan_id.clone(),
         target_version: target_version.to_string(),
@@ -785,30 +767,13 @@ async fn run_trial(
         link_failures: link_failures.clone(),
         mismatched_packages: mismatched_packages.clone(),
     };
-    let marker_err = match write_trial_marker(&dest, &marker).await {
-        Ok(()) => None,
-        Err(first) => {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            write_trial_marker(&dest, &marker)
-                .await
-                .err()
-                .or(Some(first))
-        }
-    };
-    let mut marker_note = None;
-    if let Some(e) = &marker_err {
-        #[cfg(test)]
-        eprintln!("MARKER-WRITE-FAILED {e}");
-        marker_note = Some(format!(
-            "副本已创建，但提交记录写入失败（{e}）；同一计划的重复提交会被拒绝，\
-             如需重试请重新预览生成新计划"
-        ));
-    }
+    task.set_phase("committing");
+    marker::publish_trial_copy(&staging, &dest, &manifest, &marker, flag).await?;
+
+    // COMMIT POINT — cancellation now only stops follow-up inspection.
+    super::invalidate_disk_usage(&dest);
     if crate::versions::cancelled(flag) {
-        let mut notes = vec!["副本已创建，后续检查已取消".to_string()];
-        if let Some(n) = marker_note {
-            notes.push(n);
-        }
+        let notes = vec!["副本已创建，后续检查已取消".to_string()];
         return Ok(TrialOutcome {
             record: build_record(&dest, manifest).await,
             committed: true,
@@ -821,11 +786,7 @@ async fn run_trial(
         });
     }
 
-    super::invalidate_disk_usage(&dest);
     let mut notes = Vec::new();
-    if let Some(n) = marker_note {
-        notes.push(n);
-    }
     if !link_failures.is_empty() {
         notes.push(format!(
             "{} 个内部链接在新版本下无法解析，见结果详情；这些插件可能需要重新安装依赖",

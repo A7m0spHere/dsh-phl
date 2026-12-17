@@ -332,8 +332,7 @@ where
     ensure_not_running(processes, &id)?;
     reject_external_write(&manifest, &id, "还原快照并覆盖")?;
     let _lock = lock(&dir).await?;
-    recover_locked(&dir, &manifest).await?;
-    let manifest = load_manifest(&dir, &id).await?;
+    super::super::recovery::ensure_writable(root, &id).await?;
     let snap_dir = snapshot_dir(&dir, snapshot_id)?;
     let raw = tokio::fs::read(snap_dir.join("snapshot.json"))
         .await

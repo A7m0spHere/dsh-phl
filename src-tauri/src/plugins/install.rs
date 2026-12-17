@@ -74,10 +74,6 @@ pub async fn install_plugin(
                 // This guard shares the launch lock for the entire install. An
                 // instance started after the snapshot was taken must stay untouched.
                 ensure_launch_available(&processes, &registry, &instance_id, probe_process)?;
-                super::matrix::ensure_launch_ready(&root, &instance_id).await?;
-                if crate::instances::snapshot::has_pending_restore(&instance_dir).await? {
-                    return Err("实例有待恢复的快照还原，请先完成恢复".into());
-                }
                 super::matrix::prepare_stable_update(
                     &profile,
                     &source,

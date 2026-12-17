@@ -574,6 +574,7 @@ async fn copy_sessions_inner_with(
             ));
         }
         crate::instances::snapshot::ensure_not_running(processes, t)?;
+        crate::instances::recovery::ensure_writable(root, t).await?;
         targets.push(ep);
     }
     // Resolve the source's session artifact once per selected dir.
