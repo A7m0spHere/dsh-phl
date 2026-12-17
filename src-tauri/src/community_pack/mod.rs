@@ -7,8 +7,8 @@
 //! archive's `package.json` / `pnpm-*` are snapshots that never bypass the
 //! plan. Installation is two-phase: create the instance from the archive
 //! (overrides → web profile, `home/` → HOME root), then materialise the
-//! pinned npm/git dependencies with the same fixed-argv, script-less npm
-//! pipeline the version installer uses. A phase-B failure keeps the
+//! pinned registry dependencies with a bounded, registry-only npm pipeline.
+//! Git pins remain inspectable but cannot be prepared here. A phase-B failure keeps the
 //! instance registered as `needsDependencies` and is retriable in place;
 //! nothing ever creates a second instance for a retry.
 //!
@@ -95,7 +95,7 @@ pub struct PackDependency {
     /// coordinates this is resolved from the pack's own bundle stack — a
     /// repo's last path segment is NOT the package name by contract.
     pub package_name: String,
-    /// `full` | `short-unresolved` — short SHAs resolve at prepare time.
+    /// `full` | `short-unresolved` — Git pins are for inspection only.
     pub pin_state: String,
 }
 
@@ -172,7 +172,10 @@ pub(super) const BLOCKED_NPM_POLICY_FILES: &[&str] =
 pub(crate) fn forbidden_entry(rel: &str) -> Option<&'static str> {
     let lower = rel.replace('\\', "/").to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
-    if BLOCKED_NPM_POLICY_FILES.contains(&name) {
+    if BLOCKED_NPM_POLICY_FILES.contains(&name)
+        || lower.ends_with("/etc/npmrc")
+        || lower == "etc/npmrc"
+    {
         return Some("npm 项目配置或锁文件（仅使用审核过的依赖计划）");
     }
     if lower.ends_with(".zip")
@@ -292,7 +295,18 @@ pub(super) fn valid_npm_package_name(name: &str) -> bool {
 }
 
 pub(super) fn valid_npm_version_pin(pin: &str) -> bool {
-    pin.len() <= 128 && semver::Version::parse(pin).is_ok()
+    const MAX_NPM_INTEGER: u64 = 9_007_199_254_740_991;
+    pin.len() <= 128
+        && semver::Version::parse(pin).is_ok_and(|parsed| {
+            [parsed.major, parsed.minor, parsed.patch]
+                .into_iter()
+                .all(|n| n <= MAX_NPM_INTEGER)
+                && parsed.pre.as_str().split('.').all(|id| {
+                    id.is_empty()
+                        || !id.bytes().all(|b| b.is_ascii_digit())
+                        || id.parse::<u64>().is_ok_and(|n| n <= MAX_NPM_INTEGER)
+                })
+        })
 }
 
 pub(super) fn valid_github_repo(repo: &str) -> bool {

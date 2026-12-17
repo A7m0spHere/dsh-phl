@@ -4,7 +4,6 @@ use super::install::install_inner;
 use super::plan::build_preview;
 use super::tests::{
     build_zip, marker_json, profile_manifest_no_deps, request_for, seed_version_marker, FULL_SHA,
-    SHORT_SHA,
 };
 use std::sync::{atomic::AtomicBool, Arc};
 
@@ -18,6 +17,7 @@ fn community_pack_rejects_portable_npm_policy_and_path_aliases() {
         "overrides/notes\\.npmrc",
         "overrides/npm-shrinkwrap.json",
         "overrides/package-lock.json",
+        "overrides/etc/npmrc",
     ] {
         std::fs::write(
             &pack,
@@ -157,6 +157,9 @@ async fn community_pack_valid_pins_round_trip_without_fetching_dependencies() {
                 .into_bytes(),
             ),
             ("pnpm-lock.yaml", b"lockfileVersion: '9.0'".to_vec()),
+            ("overrides/", Vec::new()),
+            ("overrides/notes/", Vec::new()),
+            ("overrides/notes/test.txt", b"portable text".to_vec()),
         ]),
     )
     .unwrap();
@@ -192,6 +195,10 @@ async fn community_pack_valid_pins_round_trip_without_fetching_dependencies() {
     );
     assert_eq!(marker["plannedDependencies"], package["dependencies"]);
     assert!(!dir.join("dsh-home/profiles/web/pnpm-lock.yaml").exists());
+    assert_eq!(
+        std::fs::read(dir.join("dsh-home/profiles/web/notes/test.txt")).unwrap(),
+        b"portable text"
+    );
 }
 
 #[tokio::test]
@@ -228,13 +235,9 @@ async fn community_pack_legacy_retry_refuses_unapproved_package_fields() {
 }
 
 #[test]
-fn community_pack_git_resolution_must_preserve_the_short_prefix() {
-    use super::validation::resolved_sha_matches;
-    assert!(resolved_sha_matches(
-        &SHORT_SHA.to_ascii_uppercase(),
-        FULL_SHA
-    ));
-    assert!(!resolved_sha_matches("1111111", FULL_SHA));
-    assert!(!resolved_sha_matches("", FULL_SHA));
-    assert!(!resolved_sha_matches(SHORT_SHA, SHORT_SHA));
+fn exact_npm_semver_respects_javascript_integer_bounds() {
+    assert!(super::valid_npm_version_pin("1.0.0-rc.2"));
+    assert!(super::valid_npm_version_pin("9007199254740991.0.0"));
+    assert!(!super::valid_npm_version_pin("9007199254740992.0.0"));
+    assert!(!super::valid_npm_version_pin("1.0.0-9007199254740992"));
 }

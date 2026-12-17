@@ -10,7 +10,11 @@ pub(super) async fn reject_local_npm_policy(
     // Retry may encounter an instance imported by an older PHL. Do not
     // consume project-level package-manager policy from those archives.
     for dir in [home, profile] {
-        for name in super::BLOCKED_NPM_POLICY_FILES {
+        for name in super::BLOCKED_NPM_POLICY_FILES
+            .iter()
+            .copied()
+            .chain(std::iter::once("etc/npmrc"))
+        {
             match tokio::fs::symlink_metadata(dir.join(name)).await {
                 Ok(_) => {
                     return Err(vec![format!(
@@ -42,14 +46,6 @@ pub(super) fn approved_profile_dependencies<'a>(
         return None;
     }
     fields.get("dependencies")?.as_object()
-}
-
-pub(super) fn resolved_sha_matches(short: &str, full: &str) -> bool {
-    super::git_pin_state(short) == Some("short-unresolved")
-        && super::git_pin_state(full) == Some("full")
-        && full
-            .get(..short.len())
-            .is_some_and(|p| p.eq_ignore_ascii_case(short))
 }
 
 pub(super) fn valid_stored_dependency_plan(

@@ -219,6 +219,9 @@ pub(crate) async fn install_inner(
                 }
                 let name = {
                     let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                    if entry.is_dir() {
+                        continue; // Parent paths are created only for validated files.
+                    }
                     entry.name().map_err(|e| e.to_string())?.into_owned()
                 };
                 let namespace = if name.starts_with("overrides/") {
@@ -378,8 +381,8 @@ fn planned_dependencies_map(
     deps
 }
 
-/// Phase B: materialise the profile's pinned dependencies with the version
-/// pipeline's npm (fixed argv, --ignore-scripts). Runs against an *existing*
+/// Phase B: prepare the profile's pinned registry dependencies with the
+/// community npm runner (fixed sources and no lifecycle scripts). Runs against an *existing*
 /// instance directory and is retriable in place; it never creates anything.
 ///
 /// Before npm runs, the on-disk package.json is verified against the plan
@@ -393,49 +396,7 @@ async fn prepare_dependencies(
     instance_dir: &Path,
     on_progress: &(dyn Fn(f64) + Send + Sync),
 ) -> Result<usize, Vec<String>> {
-    prepare_dependencies_with_resolver(
-        root,
-        task,
-        flag,
-        instance_dir,
-        on_progress,
-        &GithubShortShaResolver,
-    )
-    .await
-}
-
-/// The git short-SHA resolver, as a trait so tests can stub it (R2-01).
-pub(crate) trait ShortShaResolver: Send + Sync {
-    fn resolve<'a>(
-        &'a self,
-        repo: &'a str,
-        pin: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>>;
-}
-
-struct GithubShortShaResolver;
-
-impl ShortShaResolver for GithubShortShaResolver {
-    fn resolve<'a>(
-        &'a self,
-        repo: &'a str,
-        pin: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>> {
-        Box::pin(async move { resolve_short_commit_via_api(repo, pin).await })
-    }
-}
-
-/// Phase B with an injectable git short-SHA resolver: production uses the
-/// GitHub API, tests use controlled stubs (R2-01).
-async fn prepare_dependencies_with_resolver(
-    root: &Path,
-    task: &crate::resources::Task,
-    flag: &Arc<AtomicBool>,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-    resolver: &dyn ShortShaResolver,
-) -> Result<usize, Vec<String>> {
-    prepare_dependencies_full(root, task, flag, instance_dir, on_progress, resolver, None).await
+    prepare_dependencies_full(root, task, flag, instance_dir, on_progress, None).await
 }
 
 /// Variant used by the retry command with a PRE-RESOLVED npm node — the
@@ -448,26 +409,15 @@ async fn prepare_dependencies_with_node(
     on_progress: &(dyn Fn(f64) + Send + Sync),
     node: Option<&Path>,
 ) -> Result<usize, Vec<String>> {
-    prepare_dependencies_full(
-        root,
-        task,
-        flag,
-        instance_dir,
-        on_progress,
-        &GithubShortShaResolver,
-        node,
-    )
-    .await
+    prepare_dependencies_full(root, task, flag, instance_dir, on_progress, node).await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn prepare_dependencies_full(
     root: &Path,
     task: &crate::resources::Task,
     flag: &Arc<AtomicBool>,
     instance_dir: &Path,
     on_progress: &(dyn Fn(f64) + Send + Sync),
-    resolver: &dyn ShortShaResolver,
     pre_resolved_node: Option<&Path>,
 ) -> Result<usize, Vec<String>> {
     let home = instance_dir.join("dsh-home");
@@ -550,55 +500,13 @@ async fn prepare_dependencies_full(
             .map_err(|m| vec![m]);
     }
 
-    // Brief §10.4: a git pin may be a SHORT commit SHA — resolve it to the
-    // unique full commit before npm runs. The RESOLVED set is written to
-    // package.json AND synced into the marker, so a retry after a network
-    // failure never mistakes its own resolution for user drift (R2-01).
-    let mut resolved = on_disk.clone();
-    for (name, value) in resolved.iter_mut() {
-        let Some(spec) = value.as_str() else { continue };
-        let Some(rest) = spec.strip_prefix("github:") else {
-            continue;
-        };
-        let Some((repo, pin)) = rest.rsplit_once('#') else {
-            continue;
-        };
-        let hex_only = !pin.is_empty() && pin.chars().all(|c| c.is_ascii_hexdigit());
-        if pin.len() < 40 && hex_only {
-            match resolver.resolve(repo, pin).await {
-                Some(full) if super::validation::resolved_sha_matches(pin, &full) => {
-                    *value = serde_json::Value::String(format!("github:{repo}#{full}"));
-                }
-                _ => {
-                    let failures = vec![format!(
-                        "git 依赖 {name} 的短 SHA {pin} 无法解析为唯一完整 commit，已阻止"
-                    )];
-                    let _ = update_stage(instance_dir, failures.clone(), false);
-                    return Err(failures);
-                }
-            }
-        }
-    }
-    if resolved != on_disk {
-        let mut updated = parsed.clone();
-        if let Some(deps) = updated
-            .get_mut("dependencies")
-            .and_then(|d| d.as_object_mut())
-        {
-            *deps = resolved.clone();
-        }
-        write_json_atomic(
-            &package_json,
-            &serde_json::to_vec_pretty(&updated)
-                .map_err(|e| vec![format!("无法序列化解析后的 package.json: {e}")])?,
-        )?;
-        // Keep the plan in step with the resolution.
-        let mut sync_marker = marker.clone();
-        sync_marker.planned_dependencies = resolved.clone();
-        write_json_atomic(
-            &marker_path,
-            &serde_json::to_vec_pretty(&sync_marker).map_err(|e| vec![e.to_string()])?,
-        )?;
+    if on_disk
+        .values()
+        .any(|v| v.as_str().is_some_and(|s| s.starts_with("github:")))
+    {
+        return Err(vec![
+            "此社区包包含直接 Git 依赖。本版不自动下载或准备 Git 包；请向作者索取仅使用 npm 注册表的版本".into(),
+        ]);
     }
 
     task.set_phase("installingDeps");
@@ -625,7 +533,7 @@ async fn prepare_dependencies_full(
     let stage_ready = failures.is_empty();
     update_stage(instance_dir, failures.clone(), stage_ready).map_err(|e| vec![e])?;
     if failures.is_empty() {
-        Ok(resolved.len())
+        Ok(on_disk.len())
     } else {
         Err(failures)
     }
@@ -650,52 +558,6 @@ pub(crate) async fn prepare_dependencies_for_test(
     let task = crate::instances::trial::tests::task();
     let flag = Arc::new(AtomicBool::new(false));
     prepare_dependencies(root, &task, &flag, instance_dir, on_progress).await
-}
-
-/// Test hook with a controlled short-SHA resolver (R2-01).
-#[cfg(test)]
-pub(crate) async fn prepare_dependencies_for_test_with(
-    root: &Path,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-    resolver: &dyn ShortShaResolver,
-) -> Result<usize, Vec<String>> {
-    let task = crate::instances::trial::tests::task();
-    let flag = Arc::new(AtomicBool::new(false));
-    prepare_dependencies_with_resolver(root, &task, &flag, instance_dir, on_progress, resolver)
-        .await
-}
-
-/// Resolves a short commit SHA to the unique full commit via the GitHub
-/// API. `None` = network failure, unknown SHA or ambiguity — the caller
-/// blocks rather than floats (brief §10.4).
-///
-/// Bounded by a TOTAL request timeout, not just the client's connect
-/// timeout: a server that accepts the connection and then stalls the body
-/// would otherwise hold the dependency-prepare task — and its instance
-/// resource lock — forever, with the cancel flag never consulted inside
-/// this await.
-async fn resolve_short_commit_via_api(repo: &str, short: &str) -> Option<String> {
-    let request = async {
-        let client = crate::versions::http_client();
-        let url = format!("https://api.github.com/repos/{repo}/commits/{short}");
-        let value: serde_json::Value = client
-            .get(&url)
-            .header("Accept", "application/vnd.github+json")
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        value.get("sha")?.as_str().map(str::to_string)
-    };
-    tokio::time::timeout(std::time::Duration::from_secs(20), request)
-        .await
-        .ok()
-        .flatten()
 }
 
 /// Atomically rewrites the import marker's stage/failure fields.

@@ -295,6 +295,18 @@ pub(crate) fn build_preview(path: &Path) -> Result<CommunityPackPreview, String>
         });
     }
 
+    if dependencies
+        .iter()
+        .any(|dependency| dependency.kind == "git")
+    {
+        warnings.push(
+            "含 Git 依赖，可导入文件但不能自动准备这些依赖；请向作者索取仅使用 npm 注册表的版本"
+                .into(),
+        );
+    } else if !dependencies.is_empty() {
+        warnings.push("准备注册表依赖需要 npm 11.16.0 或更新的稳定版".into());
+    }
+
     // Reconcile the bundle stack (the launcher guide's reconcileProfile):
     // every non-template bundle must have a dependency to materialise.
     for bundle in &manifest.bundles {
