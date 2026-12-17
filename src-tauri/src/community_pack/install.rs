@@ -474,21 +474,7 @@ async fn prepare_dependencies_full(
     let profile = home.join("profiles").join("web");
     let package_json = profile.join("package.json");
 
-    // Retry may encounter an instance imported by an older PHL. Do not
-    // consume project-level package-manager policy from those archives.
-    for dir in [&home, &profile] {
-        for name in super::BLOCKED_NPM_POLICY_FILES {
-            match tokio::fs::symlink_metadata(dir.join(name)).await {
-                Ok(_) => {
-                    return Err(vec![format!(
-                        "社区整合包目录含 {name}，未运行 npm；请核对包来源后重新导入新版整合包"
-                    )])
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(vec!["无法核对社区整合包的 npm 配置，未运行 npm".into()]),
-            }
-        }
-    }
+    super::validation::reject_local_npm_policy(&home, &profile).await?;
 
     // The import marker is the authority for what phase B may do. A
     // missing or CORRUPT marker is an explicit failure — never an empty
@@ -500,7 +486,7 @@ async fn prepare_dependencies_full(
         Err(e) => return Err(vec![format!("导入记录不可读取: {e}")]),
     };
     let planned = marker.planned_dependencies.clone();
-    if !valid_stored_dependency_plan(&planned) {
+    if !super::validation::valid_stored_dependency_plan(&planned) {
         return Err(vec![
             "导入记录含未经支持的来源或未固定版本，未运行 npm；请重新导入新版整合包".into(),
         ]);
@@ -540,11 +526,16 @@ async fn prepare_dependencies_full(
     };
     let parsed: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| vec![format!("profile package.json 解析失败: {e}")])?;
-    let on_disk = parsed
-        .get("dependencies")
-        .and_then(|d| d.as_object())
-        .cloned()
-        .unwrap_or_default();
+    // The profile file is PHL-generated. npm can read other dependency and
+    // policy fields too; an unchanged dependencies map is not enough.
+    let on_disk = match super::validation::approved_profile_dependencies(&parsed, &marker) {
+        Some(dependencies) => dependencies.clone(),
+        None => {
+            return Err(vec![
+                "profile package.json 的字段或 bundle 栈与导入记录不一致，未运行 npm；请核对来源后重新导入".into(),
+            ]);
+        }
+    };
 
     // Verify against the plan recorded at install time.
     if on_disk != planned {
@@ -575,7 +566,7 @@ async fn prepare_dependencies_full(
         let hex_only = !pin.is_empty() && pin.chars().all(|c| c.is_ascii_hexdigit());
         if pin.len() < 40 && hex_only {
             match resolver.resolve(repo, pin).await {
-                Some(full) if super::git_pin_state(&full) == Some("full") => {
+                Some(full) if super::validation::resolved_sha_matches(pin, &full) => {
                     *value = serde_json::Value::String(format!("github:{repo}#{full}"));
                 }
                 _ => {
@@ -638,26 +629,6 @@ async fn prepare_dependencies_full(
     } else {
         Err(failures)
     }
-}
-
-fn valid_stored_dependency_plan(planned: &serde_json::Map<String, serde_json::Value>) -> bool {
-    planned.iter().all(|(name, value)| {
-        let Some(spec) = value.as_str() else {
-            return false;
-        };
-        if !super::valid_npm_package_name(name) {
-            return false;
-        }
-        if let Some(git) = spec.strip_prefix("github:") {
-            let Some((repo, pin)) = git.rsplit_once('#') else {
-                return false;
-            };
-            return super::valid_github_repo(repo)
-                && repo.rsplit('/').next() == Some(name.as_str())
-                && super::git_pin_state(pin).is_some();
-        }
-        super::valid_npm_version_pin(spec)
-    })
 }
 
 /// Temp-file + rename: a crash mid-write can never truncate the marker the

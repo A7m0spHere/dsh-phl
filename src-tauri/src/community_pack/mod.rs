@@ -23,6 +23,7 @@
 pub(crate) mod install;
 pub(crate) mod market;
 pub(crate) mod plan;
+mod validation;
 
 use serde::{Deserialize, Serialize};
 
@@ -366,3 +367,5 @@ pub(crate) struct ImportMarker {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod validation_tests;
