@@ -249,7 +249,7 @@ pub(crate) async fn install_inner(
                 };
                 // CR-03: live re-check — the preview already blocked known
                 // collisions, but the plan is only as good as its re-check.
-                if !claimed_targets.insert(target_rel.clone()) {
+                if !claimed_targets.insert(super::archive_target_key(&target_rel)) {
                     return Err(format!(
                         "多个归档条目映射到同一目标文件 {target_rel}：拒绝导入"
                     ));
@@ -470,8 +470,25 @@ async fn prepare_dependencies_full(
     resolver: &dyn ShortShaResolver,
     pre_resolved_node: Option<&Path>,
 ) -> Result<usize, Vec<String>> {
-    let profile = instance_dir.join("dsh-home").join("profiles").join("web");
+    let home = instance_dir.join("dsh-home");
+    let profile = home.join("profiles").join("web");
     let package_json = profile.join("package.json");
+
+    // Retry may encounter an instance imported by an older PHL. Do not
+    // consume project-level package-manager policy from those archives.
+    for dir in [&home, &profile] {
+        for name in super::BLOCKED_NPM_POLICY_FILES {
+            match tokio::fs::symlink_metadata(dir.join(name)).await {
+                Ok(_) => {
+                    return Err(vec![format!(
+                        "社区整合包目录含 {name}，未运行 npm；请核对包来源后重新导入新版整合包"
+                    )])
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(vec!["无法核对社区整合包的 npm 配置，未运行 npm".into()]),
+            }
+        }
+    }
 
     // The import marker is the authority for what phase B may do. A
     // missing or CORRUPT marker is an explicit failure — never an empty
@@ -483,6 +500,11 @@ async fn prepare_dependencies_full(
         Err(e) => return Err(vec![format!("导入记录不可读取: {e}")]),
     };
     let planned = marker.planned_dependencies.clone();
+    if !valid_stored_dependency_plan(&planned) {
+        return Err(vec![
+            "导入记录含未经支持的来源或未固定版本，未运行 npm；请重新导入新版整合包".into(),
+        ]);
+    }
 
     let body = match tokio::fs::read_to_string(&package_json).await {
         Ok(body) => body,
@@ -553,8 +575,10 @@ async fn prepare_dependencies_full(
         let hex_only = !pin.is_empty() && pin.chars().all(|c| c.is_ascii_hexdigit());
         if pin.len() < 40 && hex_only {
             match resolver.resolve(repo, pin).await {
-                Some(full) => *value = serde_json::Value::String(format!("github:{repo}#{full}")),
-                None => {
+                Some(full) if super::git_pin_state(&full) == Some("full") => {
+                    *value = serde_json::Value::String(format!("github:{repo}#{full}"));
+                }
+                _ => {
                     let failures = vec![format!(
                         "git 依赖 {name} 的短 SHA {pin} 无法解析为唯一完整 commit，已阻止"
                     )];
@@ -614,6 +638,26 @@ async fn prepare_dependencies_full(
     } else {
         Err(failures)
     }
+}
+
+fn valid_stored_dependency_plan(planned: &serde_json::Map<String, serde_json::Value>) -> bool {
+    planned.iter().all(|(name, value)| {
+        let Some(spec) = value.as_str() else {
+            return false;
+        };
+        if !super::valid_npm_package_name(name) {
+            return false;
+        }
+        if let Some(git) = spec.strip_prefix("github:") {
+            let Some((repo, pin)) = git.rsplit_once('#') else {
+                return false;
+            };
+            return super::valid_github_repo(repo)
+                && repo.rsplit('/').next() == Some(name.as_str())
+                && super::git_pin_state(pin).is_some();
+        }
+        super::valid_npm_version_pin(spec)
+    })
 }
 
 /// Temp-file + rename: a crash mid-write can never truncate the marker the

@@ -162,12 +162,18 @@ pub(crate) fn author_text(v: &Option<serde_json::Value>) -> Option<String> {
     }
 }
 
+pub(super) const BLOCKED_NPM_POLICY_FILES: &[&str] =
+    &[".npmrc", "npm-shrinkwrap.json", "package-lock.json"];
+
 /// Import-side security re-check (the export side filters, but the import
 /// never trusts that): entries under overrides//home/ matching these rules
 /// block the whole import with the paths listed (D16).
 pub(crate) fn forbidden_entry(rel: &str) -> Option<&'static str> {
-    let lower = rel.to_ascii_lowercase();
+    let lower = rel.replace('\\', "/").to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
+    if BLOCKED_NPM_POLICY_FILES.contains(&name) {
+        return Some("npm 项目配置或锁文件（仅使用审核过的依赖计划）");
+    }
     if lower.ends_with(".zip")
         || lower.ends_with(".tgz")
         || lower.ends_with(".tar.gz")
@@ -218,12 +224,8 @@ pub(crate) fn unsafe_entry(rel: &str) -> bool {
     if p.is_empty() || p.starts_with('/') || p.contains("//") {
         return true;
     }
-    let mut segments = p.split('/').peekable();
-    while let Some(seg) = segments.next() {
-        if seg == "." && segments.peek().is_some() {
-            continue;
-        }
-        if seg == ".." || seg.is_empty() {
+    for seg in p.split('/') {
+        if seg == "." || seg == ".." || seg.is_empty() {
             return true;
         }
         if seg.contains(':') {
@@ -259,6 +261,63 @@ pub(crate) fn target_rel_path(namespace: &str, rel: &str) -> Option<String> {
     match namespace {
         "overrides" => Some(format!("profiles/web/{}", rel.replace('\\', "/"))),
         "home" => Some(rel.replace('\\', "/")),
+        _ => None,
+    }
+}
+
+/// Compare the common case-insensitive spelling without changing placement.
+pub(crate) fn archive_target_key(target: &str) -> String {
+    target.to_ascii_lowercase()
+}
+
+pub(super) fn valid_npm_package_name(name: &str) -> bool {
+    fn segment(part: &str) -> bool {
+        !part.is_empty()
+            && !part.starts_with(['.', '_'])
+            && part.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+            })
+    }
+    if name.len() > 214 || matches!(name, "node_modules" | "favicon.ico") {
+        return false;
+    }
+    if let Some(scoped) = name.strip_prefix('@') {
+        scoped
+            .split_once('/')
+            .is_some_and(|(scope, pkg)| segment(scope) && segment(pkg))
+    } else {
+        segment(name)
+    }
+}
+
+pub(super) fn valid_npm_version_pin(pin: &str) -> bool {
+    pin.len() <= 128 && semver::Version::parse(pin).is_ok()
+}
+
+pub(super) fn valid_github_repo(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    !owner.is_empty()
+        && owner.len() <= 39
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !name.is_empty()
+        && name.len() <= 100
+        && !matches!(name, "." | "..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub(super) fn git_pin_state(pin: &str) -> Option<&'static str> {
+    if pin.is_empty() || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match pin.len() {
+        40 => Some("full"),
+        1..=39 => Some("short-unresolved"),
         _ => None,
     }
 }

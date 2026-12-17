@@ -241,44 +241,54 @@ pub(crate) fn build_preview(path: &Path) -> Result<CommunityPackPreview, String>
         blocked.push("整合包含外部技能下载，本版不支持".into());
     }
 
-    // Dependency identity first: bundle membership, git package names.
+    // Dependency identity first: validate before producing any install plan.
     let mut dependencies: Vec<PackDependency> = Vec::new();
+    let mut package_names = std::collections::BTreeSet::new();
     for (coordinate, pin) in &manifest.dependencies {
-        let is_git = coordinate.starts_with("github:");
-        let pin_state = if is_git {
-            let hex_only = pin.chars().all(|c| c.is_ascii_hexdigit());
-            let full = pin.len() == 40 && hex_only;
-            let short = !pin.is_empty() && pin.len() < 40 && hex_only;
-            if full {
-                "full"
-            } else if short {
-                // Resolved to the unique full commit at prepare time (brief
-                // §10.4); a pack with an unresolvable short SHA blocks there.
-                "short-unresolved"
-            } else {
-                blocked.push(format!(
-                    "git 依赖 {coordinate} 的 pin {pin:?} 既不是完整也不是可解析的短 commit SHA"
-                ));
-                "invalid"
+        let (kind, package_name, pin_state) = if let Some(repo) = coordinate.strip_prefix("github:")
+        {
+            if !super::valid_github_repo(repo) {
+                blocked
+                    .push("git 依赖仓库不是合法的 GitHub owner/repo；请联系整合包作者修正".into());
+                continue;
             }
-        } else {
-            "full"
-        };
-        let package_name = if is_git {
+            let Some(pin_state) = super::git_pin_state(pin) else {
+                blocked.push(format!("git 依赖 {coordinate} 必须固定到 commit SHA"));
+                continue;
+            };
             match git_package_name(coordinate, &manifest.bundles) {
-                Ok(name) => name,
+                Ok(name) if super::valid_npm_package_name(&name) => ("git", name, pin_state),
+                Ok(_) => {
+                    blocked.push(format!("git 依赖 {coordinate} 对应的 npm 包名无效"));
+                    continue;
+                }
                 Err(reason) => {
                     blocked.push(reason);
-                    String::new()
+                    continue;
                 }
             }
         } else {
-            coordinate.clone()
+            if !super::valid_npm_package_name(coordinate) {
+                blocked
+                    .push("npm 依赖必须使用合法的普通或带作用域包名；请联系整合包作者修正".into());
+                continue;
+            }
+            if !super::valid_npm_version_pin(pin) {
+                blocked.push(format!("npm 依赖 {coordinate} 必须固定到精确 SemVer 版本"));
+                continue;
+            }
+            ("npm", coordinate.clone(), "full")
         };
+        if !package_names.insert(package_name.clone()) {
+            blocked.push(format!(
+                "多个依赖坐标映射到 npm 包 {package_name}，拒绝导入"
+            ));
+            continue;
+        }
         dependencies.push(PackDependency {
             coordinate: coordinate.clone(),
             pin: pin.clone(),
-            kind: if is_git { "git" } else { "npm" }.into(),
+            kind: kind.into(),
             in_bundles: manifest.bundles.iter().any(|b| b == coordinate),
             package_name,
             pin_state: pin_state.into(),
@@ -360,7 +370,10 @@ pub(crate) fn build_preview(path: &Path) -> Result<CommunityPackPreview, String>
         // Target-collision map keyed on the normalized HOME-relative path.
         let target = super::target_rel_path(namespace, rel)
             .ok_or_else(|| format!("无法归一化目标路径 {name}"))?;
-        collisions.entry(target).or_default().push(name);
+        collisions
+            .entry(super::archive_target_key(&target))
+            .or_default()
+            .push(name);
     }
     if !forbidden.is_empty() {
         blocked.push(format!(
