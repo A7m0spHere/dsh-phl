@@ -566,11 +566,23 @@ async fn explicit_recovery_never_changes_a_running_instances_home() {
 }
 
 #[tokio::test]
-async fn launch_preparation_recovers_before_creating_a_new_home() {
+async fn launch_preparation_requires_explicit_recovery_before_creating_a_home() {
     let f = Fixture::new("launch-recovery").await;
     let gold = conversations(&f.home());
     f.prepare(Phase::Ready);
     std::fs::rename(f.home(), f.backup()).unwrap();
+    assert!(crate::launch::home::prepare(&f.dir(), "web").await.is_err());
+    assert!(!f.home().exists());
+    assert!(f.stage().join(JOURNAL).is_file() && f.backup().exists());
+    super::super::recover_instance_restore(
+        &f.root,
+        &Processes::default(),
+        &crate::launch::Registry::default(),
+        &crate::resources::ResourceLocks::default(),
+        ID,
+    )
+    .await
+    .unwrap();
     crate::launch::home::prepare(&f.dir(), "web").await.unwrap();
     assert_eq!(conversations(&f.home()), gold);
     assert_eq!(

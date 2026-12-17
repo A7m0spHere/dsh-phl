@@ -2391,11 +2391,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_interrupted_restore_is_rolled_back_instead_of_refused() {
-        // The swap renames the live home aside before the restored copy is
-        // placed. A crash in between leaves no home at all, and the next
-        // restore used to refuse ("实例缺少 dsh-home") — stranding the only
-        // copy under a hidden name (2026-09-09 review, P2).
+    async fn retrying_a_snapshot_waits_for_explicit_recovery_of_the_interrupted_restore() {
+        // A crash after parking the live home leaves only the backup.
         let root = temp_root("snap-interrupted");
         let record = create_instance_inner(root.as_path(), manifest("snap-int1", "Interrupted"))
             .await
@@ -2417,9 +2414,23 @@ mod tests {
         std::fs::rename(&home, dir.join(".phl-old-dsh-home")).unwrap();
         assert!(!home.exists());
 
+        assert!(matches!(
+            restore_snapshot_inner(root.as_path(), "snap-int1", &snap.id, &processes).await,
+            Err(error) if error.contains("待恢复")
+        ));
+        assert!(!home.exists() && dir.join(".phl-old-dsh-home/keep.txt").exists());
+        snapshot::recover_instance_restore(
+            root.as_path(),
+            &processes,
+            &crate::launch::Registry::default(),
+            &crate::resources::ResourceLocks::default(),
+            "snap-int1",
+        )
+        .await
+        .unwrap();
         let restored = restore_snapshot_inner(root.as_path(), "snap-int1", &snap.id, &processes)
             .await
-            .expect("an interrupted restore must be repaired, not refused");
+            .unwrap();
         assert!(home.exists(), "the instance gets its home back");
         assert!(
             !dir.join(".phl-old-dsh-home").exists(),
