@@ -26,6 +26,7 @@ export interface TrialChangeSummary {
   apiSource: string
   scopeLabel: string
   workspaceLabel: string
+  workspaceWarning: string | null
 }
 
 interface ParsedSemver {
@@ -204,5 +205,8 @@ export function summarizeTrialChanges(params: {
     apiSource: apiSourceLabel(source?.api),
     scopeLabel: scope === 'config+sessions' ? '环境配置＋会话' : '仅环境配置（不含会话）',
     workspaceLabel: workspace === 'shared' ? '共用原工作目录' : '新建副本专用空目录',
+    workspaceWarning: workspace === 'shared'
+      ? '两实例共用项目文件。试跑可能修改这些文件；删除副本不会撤销这些修改。'
+      : null,
   }
 }

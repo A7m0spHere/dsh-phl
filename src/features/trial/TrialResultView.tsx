@@ -98,8 +98,9 @@ export function TrialResultView({
             <li key={n}>{n}</li>
           ))}
           <li className="text-ink-faint">
-            原实例未被修改；若试跑结果不理想，可随时删除此副本，源环境不受任何影响。
+            副本的 DSH_HOME 与原实例隔离。试跑不合适可以删除副本，原实例的版本、配置、会话和插件不需要回滚。
           </li>
+          {summary.workspaceWarning && <li className="text-warn">{summary.workspaceWarning}</li>}
         </ul>
       </div>
 
@@ -185,7 +186,7 @@ export function TrialResultView({
                     <summary className="cursor-pointer text-ink">
                       DSH 本次已跳过 {report.skippedPlugins.length} 个插件条目 · 查看详情
                     </summary>
-                    <p className="mt-2">以下为 DSH 的启动记录。PHL 未修改插件开关。</p>
+                    <p className="mt-2">已确认的是 DSH 本次停用或跳过，不代表整个环境不兼容。PHL 未修改插件开关。</p>
                     <ul className="mt-1 max-h-40 list-disc space-y-1 overflow-auto pl-4">
                       {report.skippedPlugins.map((line, i) => (
                         <li className="break-all font-mono text-2xs" key={i}>{line}</li>

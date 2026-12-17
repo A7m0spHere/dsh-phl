@@ -8,7 +8,6 @@ import {
   CirclePause,
   CirclePlay,
   FileUp,
-  FlaskConical,
   FolderInput,
   LayoutGrid,
   Package,
@@ -38,9 +37,6 @@ import { InstanceWelcome } from '@/components/instance/InstanceWelcome'
 import { LaunchDock } from '@/components/instance/LaunchDock'
 import { OfficialDesktopCard } from '@/components/instance/OfficialDesktopCard'
 import { InstanceProcessPanel } from '@/features/processes/InstanceProcessPanel'
-import { TrialUpgradeBanner } from '@/features/trial/TrialUpgradeBanner'
-import { pickDefaultTrialInstance, pickTrialUpgradeCandidate } from '@/features/trial/trialNarrative'
-import { useTrialWizardStore } from '@/features/trial/trialStore'
 
 /* ------------------------------------------------------------------ *
  * context panel
@@ -148,7 +144,6 @@ export function InstancesPage() {
   const instances = useInstanceStore((s) => s.instances)
   const states = useInstanceStore((s) => s.states)
   const loaded = useInstanceStore((s) => s.loaded)
-  const focusId = useInstanceStore((s) => s.focusId)
   const versions = useCatalogStore((s) => s.versions)
   const query = useViewStore((s) => s.instanceQuery)
   const setQuery = useViewStore((s) => s.setInstanceQuery)
@@ -264,15 +259,6 @@ export function InstancesPage() {
     return list
   }, [instances, states, versions, query, filter, sort])
 
-  const trialTarget = useMemo(() => {
-    const candidate = pickTrialUpgradeCandidate(instances, versions, focusId)
-    if (candidate) {
-      return { instanceId: candidate.instance.id, targetVersion: candidate.targetVersion.name }
-    }
-    const fallback = pickDefaultTrialInstance(instances, focusId)
-    return fallback ? { instanceId: fallback.id, targetVersion: null } : null
-  }, [instances, versions, focusId])
-
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
@@ -302,19 +288,6 @@ export function InstancesPage() {
                   },
                 ]}
               />
-              {trialTarget && (
-                <Button
-                  variant="secondary"
-                  onClick={() =>
-                    useTrialWizardStore
-                      .getState()
-                      .open(trialTarget.instanceId, trialTarget.targetVersion)
-                  }
-                >
-                  <FlaskConical size={13} />
-                  试升级
-                </Button>
-              )}
               {instances.length > 0 && <Button variant="primary" onClick={() => push({ name: 'create' })}>
                 <Plus size={13} />
                 新建实例
@@ -345,7 +318,6 @@ export function InstancesPage() {
           ) : undefined}
         >
           <OfficialDesktopCard />
-          {loaded && instances.length > 0 && instanceView !== 'processes' && <TrialUpgradeBanner />}
           {/* 列数由 .inst-grid 的容器查询决定（见 index.css）：内容区够宽
               才加列，125% DPI 小窗口也能排出真正的卡片。 */}
           <div className="inst-grid-scope">
