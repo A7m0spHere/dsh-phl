@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { pluginSeed } from '@/data/plugins'
 import type { InstalledPlugin, Plugin } from '@/types'
-import { catalogPluginForInstall, matchesInstalledPlugin } from './pluginIdentity'
+import { catalogPluginForInstall, findUninstallSelection, installedPluginConfirmationKey, installedPluginRowKey, matchesInstalledPlugin, uninstallPluginTransferId } from './pluginIdentity'
 
 describe('legacy market install identities', () => {
   const repo = '314857493/dsh-vision'
@@ -39,5 +39,32 @@ describe('legacy market install identities', () => {
     expect(catalogPluginForInstall(oldCatalog, oldRoute)).toBe(routeEntry)
     expect(catalogPluginForInstall([refreshed], oldRoute)).toBe(refreshed)
     expect(catalogPluginForInstall(oldCatalog, oldRoute)).toBe(routeEntry)
+  })
+})
+
+
+describe('exact installed plugin selection', () => {
+  const route: InstalledPlugin = { pluginId: 'team/repo', registryId: 'route', version: '1', enabled: true }
+  const eyes: InstalledPlugin = { ...route, registryId: '@scope/eyes' }
+
+  it('scopes row, confirmation, and removal progress to separate install slots', () => {
+    expect(installedPluginRowKey('a', route)).not.toBe(installedPluginRowKey('a', eyes))
+    expect(installedPluginConfirmationKey('a', eyes)).not.toBe(installedPluginConfirmationKey('b', eyes))
+    expect(installedPluginConfirmationKey('a', eyes)).not.toBe(installedPluginConfirmationKey('a', { ...eyes, version: '2' }))
+    expect(uninstallPluginTransferId(route)).not.toBe(uninstallPluginTransferId(eyes))
+  })
+
+  it('accepts only the selected exact version and refuses an ambiguous slot', () => {
+    expect(findUninstallSelection([route, eyes], eyes, true)).toBe(eyes)
+    expect(findUninstallSelection([route, eyes], { ...eyes, version: 'other' }, true)).toBeUndefined()
+    expect(findUninstallSelection([route, eyes, { ...eyes, pluginId: 'another/alias' }], eyes, true)).toBeUndefined()
+    expect(findUninstallSelection([route, { ...eyes, linked: true }], eyes, true)).toBeUndefined()
+    expect(findUninstallSelection([route, { ...eyes, manageable: false }], eyes, true)).toBeUndefined()
+  })
+
+  it('never derives a native registry ID from the catalogue alias', () => {
+    const missing: InstalledPlugin = { ...route, registryId: undefined }
+    expect(findUninstallSelection([missing], missing, true)).toBeUndefined()
+    expect(findUninstallSelection([missing], missing, false)).toBe(missing)
   })
 })

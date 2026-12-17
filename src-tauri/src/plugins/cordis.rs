@@ -10,6 +10,8 @@ use tauri::State;
 use super::sanitize_pkg_path;
 use crate::paths::PhlState;
 
+mod uninstall;
+
 /* -------------------------- cordis.patch.yml -------------------------- */
 //
 // Line-level editing keeps the file byte-stable outside the one plugin block
@@ -443,6 +445,8 @@ pub async fn uninstall_plugin(
     phl: State<'_, PhlState>,
     instance_id: String,
     registry_id: String,
+    plugin_id: String,
+    version: String,
 ) -> Result<(), String> {
     let registry_id = sanitize_pkg_path(&registry_id)?;
     crate::resources::guarded(
@@ -454,21 +458,12 @@ pub async fn uninstall_plugin(
         &locks,
         &tasks,
         move |task| async move {
+            let root = phl.root();
             let profile =
-                crate::instances::writable_profile_dir(&phl.root(), &instance_id, "修改插件于")
-                    .await?;
+                crate::instances::writable_profile_dir(&root, &instance_id, "卸载插件于").await?;
+            uninstall::guard_profile(&root, &profile)?;
             super::install::recover_profile_transaction(&profile).await?;
-            remove_plugin_block(&profile, &registry_id).await?;
-            let nm = profile.join("node_modules");
-            let dir = nm.join(&registry_id);
-            crate::paths::ensure_under_root(&nm, &dir)?;
-            task.set_phase("removing");
-            crate::instances::remove_tree_progress(&dir, &task)
-                .await
-                .map_err(|(_, e)| e.to_string())?;
-            // Recovery above consumes verified backups before unregistering;
-            // never guess ownership from flattened package names here.
-            Ok(())
+            uninstall::exact(&profile, &registry_id, &plugin_id, &version, &task).await
         },
     )
     .await

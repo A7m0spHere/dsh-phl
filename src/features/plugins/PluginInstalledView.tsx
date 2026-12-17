@@ -3,8 +3,10 @@ import { motion } from 'motion/react'
 import { AlertTriangle, ArrowUpCircle, Blocks, Link2, Package2, RefreshCw, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { useMotion } from '@/lib/motion'
+import { isDesktop } from '@/lib/desktopCore'
+import { findUninstallSelection, installedPluginConfirmationKey, installedPluginRowKey, uninstallPluginTransferId, type InstalledPluginSelection } from '@/lib/pluginIdentity'
 import { useUIStore, type PluginTransferState } from '@/stores'
-import type { InstalledPlugin, Plugin } from '@/types'
+import type { InstalledPlugin, Instance, Plugin } from '@/types'
 import type { LatestVersionState } from '@/stores/catalogStore'
 import type { PluginInstallResult } from '@/stores/catalogTypes'
 import type { PluginHealthReport } from '@/lib/desktop'
@@ -56,14 +58,14 @@ async function updateWithTrustWarning(
 }
 
 export interface PluginInstalledViewProps {
-  instance: { id: string; name: string }
+  instance: Pick<Instance, 'id' | 'name' | 'plugins' | 'managementMode'>
   tab: 'installed' | 'updates'
   rows: InstalledPluginRow[]
   upgradableCount: number
   checkCounts: { checking: number; failed: number; unresolvable: number }
   installStateFor: (pluginId: string) => PluginTransferState['stage'] | undefined
   setEnabled: (instanceId: string, pluginId: string, enabled: boolean) => void
-  uninstall: (instanceId: string, pluginId: string) => void
+  uninstall: (instanceId: string, selection: InstalledPluginSelection) => void
   install: (instanceId: string, pluginId: string) => Promise<PluginInstallResult>
   onGoUpdates: () => void
   onGoRegistry: () => void
@@ -195,12 +197,20 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
         />
       ) : (
         <motion.ul variants={stagger(0.03)} initial="hidden" animate="show" className="space-y-1.5">
-          {rows.map((row) => {
+          {rows.map((row, index) => {
             const installId = row.meta?.id ?? row.pluginId
-            const stage = p.installStateFor(installId) ?? p.installStateFor(row.pluginId)
+            const transferId = uninstallPluginTransferId(row)
+            const activeTransferId = p.installStateFor(transferId) ? transferId
+              : p.installStateFor(installId) ? installId : row.pluginId
+            const stage = p.installStateFor(activeTransferId)
+            const confirmationKey = installedPluginConfirmationKey(instanceId, row)
+            const unconfirmed = row.manageable !== false && !row.linked
+              && (instance.managementMode === 'external'
+                || !findUninstallSelection(instance.plugins, row, isDesktop))
+            const uninstallable = row.manageable !== false && !row.linked && !unconfirmed
             return (
               <motion.li
-                key={row.pluginId}
+                key={unconfirmed ? `${installedPluginRowKey(instanceId, row)}-${index}` : installedPluginRowKey(instanceId, row)}
                 variants={riseItem}
                 className="group/row rounded-lg bg-surface px-3.5 py-2.5 ring-1 ring-inset ring-line transition-shadow duration-200 hover:ring-line-strong/70"
               >
@@ -236,6 +246,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-sm text-ink-faint">
                       <span className="font-mono">{row.version}</span>
+                      {row.registryId && row.registryId !== row.pluginId && <span className="break-all font-mono">{row.registryId}</span>}
                       {row.outdated && (
                         <>
                           <span className="text-ink-faint/50">→</span>
@@ -297,36 +308,47 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                         />
                       </Tooltip>
                     )}
-                    {!stage && row.manageable !== false && !row.linked && confirmUninstall !== row.pluginId && (
+                    {!stage && uninstallable && confirmUninstall !== confirmationKey && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => setConfirmUninstall(row.pluginId)}
+                        onClick={() => setConfirmUninstall(confirmationKey)}
+                        aria-label={`卸载 ${row.registryId ?? row.name}`}
                         className="opacity-0 transition-opacity group-hover/row:opacity-100 focus:opacity-100"
                       >
                         <Trash2 size={12} />
                       </Button>
                     )}
-                    {row.manageable !== false && confirmUninstall === row.pluginId && (
+                    {!stage && unconfirmed && (
+                      <Tooltip content={instance.managementMode === 'external'
+                        ? '外部实例的插件由原环境管理，PHL 不会卸载。'
+                        : '找不到唯一的已装插件记录。退出并重新打开 PHL 后再核对。'}>
+                        <span className="text-xs text-ink-faint">不可卸载</span>
+                      </Tooltip>
+                    )}
+                    {!stage && uninstallable && confirmUninstall === confirmationKey && (
                       <div className="flex items-center gap-1.5">
                         <Button
                           size="sm"
                           variant="danger"
+                          aria-label={`确认卸载 ${row.registryId ?? row.name}`}
                           onClick={() => {
                             setConfirmUninstall(null)
-                            void p.uninstall(instanceId, row.pluginId)
+                            void p.uninstall(instanceId, {
+                              pluginId: row.pluginId, registryId: row.registryId, version: row.version,
+                            })
                           }}
                         >
                           确认卸载
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setConfirmUninstall(null)}>
+                        <Button size="sm" variant="ghost" aria-label="取消卸载" onClick={() => setConfirmUninstall(null)}>
                           <X size={12} />
                         </Button>
                       </div>
                     )}
                   </div>
                 </div>
-                <TransferInline instanceId={instanceId} pluginId={p.installStateFor(installId) ? installId : row.pluginId} />
+                <TransferInline instanceId={instanceId} pluginId={activeTransferId} />
               </motion.li>
             )
           })}

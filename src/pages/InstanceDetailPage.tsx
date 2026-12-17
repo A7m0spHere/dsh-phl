@@ -28,7 +28,7 @@ import { useUptime } from '@/lib/hooks'
 import { useFirstVisit } from '@/lib/useFirstVisit'
 import { useMotion } from '@/lib/motion'
 import { linkedPluginNames } from '@/data/instances'
-import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
+import { useCatalogStore, useInstanceStore, useUIStore, useViewStore } from '@/stores'
 import { latestRelease } from '@/types'
 import { isVersionBusy } from '@/types/version'
 import {
@@ -321,6 +321,11 @@ export function InstanceDetailPage({ id }: { id: string }) {
    */
   const togglePlugin = (pluginId: string, enabled: boolean) => {
     void useCatalogStore.getState().setPluginEnabled(instance.id, pluginId, enabled)
+  }
+
+  const openPlugins = (tab: 'installed' | 'registry') => {
+    useViewStore.setState({ pluginScope: instance.id, pluginTab: tab })
+    navigate({ name: 'plugins' })
   }
 
   const copy = (text: string, label: string) => {
@@ -840,7 +845,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
             extra={
               <>
                 {outdatedCount > 0 && <Badge tone="accent">{outdatedCount} 个可更新</Badge>}
-                <Button size="xs" variant="ghost" onClick={() => navigate({ name: 'plugins' })}>
+                <Button size="xs" variant="ghost" onClick={() => openPlugins('installed')}>
                   管理插件
                 </Button>
               </>
@@ -853,7 +858,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                 title="这个实例还没有插件"
                 description="插件安装在实例内部，不会影响其他实例。"
                 action={
-                  <Button size="sm" variant="secondary" onClick={() => navigate({ name: 'plugins' })}>
+                  <Button size="sm" variant="secondary" onClick={() => openPlugins('registry')}>
                     浏览插件
                   </Button>
                 }

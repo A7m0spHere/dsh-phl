@@ -203,7 +203,10 @@ export async function setPluginEnabled(
   await invoke('set_plugin_enabled', { instanceId, registryId, enabled })
 }
 
-export async function uninstallPlugin(instanceId: string, registryId: string): Promise<void> {
+export async function uninstallPlugin(
+  instanceId: string,
+  installed: { registryId: string; pluginId: string; version: string },
+): Promise<void> {
   if (!isDesktop) return
-  await invoke('uninstall_plugin', { instanceId, registryId })
+  await invoke('uninstall_plugin', { instanceId, ...installed })
 }
