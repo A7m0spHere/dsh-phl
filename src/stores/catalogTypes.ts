@@ -1,5 +1,6 @@
 import type { StoreApi } from 'zustand'
 import type { PluginCatalogOrigin } from '@/services'
+import type { InstalledPluginSelection } from '@/lib/pluginIdentity'
 import type { DshVersion, InstanceTemplate, Plugin, Runtime } from '@/types'
 
 /** Live transfer state for one (instance, plugin) install. */
@@ -83,7 +84,7 @@ export interface CatalogState {
   installPlugin: (instanceId: string, pluginId: string, requestedVersion?: string, expectedInstalledVersion?: string) => Promise<PluginInstallResult>
   cancelPlugin: (instanceId: string, pluginId: string) => void
   setPluginEnabled: (instanceId: string, pluginId: string, enabled: boolean) => Promise<void>
-  uninstallPlugin: (instanceId: string, pluginId: string) => Promise<void>
+  uninstallPlugin: (instanceId: string, selection: InstalledPluginSelection) => Promise<void>
 
   versionById: (id: string) => DshVersion | undefined
   runtimeById: (id: string) => Runtime | undefined
