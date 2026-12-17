@@ -381,7 +381,9 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
       writer = createOptimisticQueue({
         read: () => get().byId(id)!,
         publish,
-        write: (value) => repository.saveInstance(value),
+        write: (value, previous) => repository.saveInstance(value, {
+          versionId: previous.versionId, runtimeId: previous.runtimeId,
+        }),
         onError: (err) => useUIStore.getState().toast({
           kind: 'error', title: `保存「${before.name}」的修改失败`, message: parseThrownError(err).message,
         }),

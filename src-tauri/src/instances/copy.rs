@@ -56,7 +56,7 @@ impl SkipRule {
             } if depth <= 1 => match (name, depth) {
                 ("sessions", _) => skip_sessions,
                 ("attachments", _) => true,
-                ("workspace", 0) => true,
+                ("workspace" | "phl-trial.json", 0) => true,
                 _ => skipped(name),
             },
             SkipRule::Trial { .. } => false,
@@ -623,7 +623,7 @@ pub(crate) async fn copy_tree_with_progress<F: Fn(CloneProgress) + Send + Sync>(
             SkipRule::Trial { skip_sessions, .. } => {
                 dir_size_skipping_if(&from, &|name| match name {
                     "sessions" => skip_sessions,
-                    "attachments" | "workspace" => true,
+                    "attachments" | "workspace" | "phl-trial.json" => true,
                     _ => skipped(name),
                 })
             }

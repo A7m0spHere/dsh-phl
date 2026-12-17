@@ -51,17 +51,36 @@ pub(crate) struct TrialMarker {
     pub mismatched_packages: Vec<String>,
 }
 
-pub(crate) async fn write_trial_marker(dest: &Path, marker: &TrialMarker) -> Result<(), String> {
-    write_trial_marker_bytes(
-        dest,
-        &serde_json::to_vec_pretty(marker).map_err(|e| e.to_string())?,
-    )
+/// Stage both transaction records before publishing the copy in one rename.
+pub(super) async fn publish_trial_copy(
+    staging: &Path,
+    dest: &Path,
+    manifest: &InstanceManifest,
+    marker: &TrialMarker,
+    flag: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let result = async {
+        super::super::manifest::write_manifest(staging, manifest).await?;
+        let bytes = serde_json::to_vec_pretty(marker).map_err(|error| error.to_string())?;
+        crate::paths::write_durable(&staging.join("phl-trial.json"), &bytes)?;
+        if crate::versions::cancelled(flag) {
+            return Err("cancelled".into());
+        }
+        tokio::fs::rename(staging, dest)
+            .await
+            .map_err(|error| format!("无法放置实例目录: {error}"))
+    }
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_dir_all(staging).await;
+    }
+    result
 }
 
-fn write_trial_marker_bytes(dest: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = dest.join(".phl-trial.json.tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dest.join("phl-trial.json")).map_err(|e| e.to_string())
+#[cfg(test)]
+pub(super) async fn write_trial_marker(dest: &Path, marker: &TrialMarker) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(marker).map_err(|error| error.to_string())?;
+    crate::paths::write_durable(&dest.join("phl-trial.json"), &bytes)
 }
 
 pub(crate) async fn read_trial_marker(dest: &Path) -> Option<TrialMarker> {
@@ -89,9 +108,8 @@ pub(crate) async fn recorded_outcome_with(dest: &Path, manifest: InstanceManifes
             m.mismatched_packages,
             Vec::new(),
         ),
-        // The copy committed but its commit-time outcome never landed (a
-        // crash between the rename and the marker write). Say what the
-        // manifest can support rather than reporting a clean ready.
+        // An older PHL could publish a copy before its marker, or the marker
+        // could have been removed since creation. Don't invent an outcome.
         None => (
             super::readiness_of(&manifest, &[]),
             Vec::new(),
@@ -109,5 +127,58 @@ pub(crate) async fn recorded_outcome_with(dest: &Path, manifest: InstanceManifes
         sessions_imported: 0,
         notes,
         mismatched_packages,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instances::trial::tests::seed_source;
+    use std::sync::atomic::AtomicBool;
+
+    #[tokio::test]
+    async fn trial_copy_never_publishes_without_its_marker() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = seed_source(root, "daily").await;
+        let mut manifest = load_manifest(&source, "daily").await.unwrap();
+        manifest.id = "copy".into();
+        let marker: TrialMarker = serde_json::from_value(serde_json::json!({
+            "planId": "selected-plan"
+        }))
+        .unwrap();
+        let staging = root.join("instances/.phl-trial-copy");
+        let dest = root.join("instances/copy");
+        let flag = AtomicBool::new(false);
+
+        // Simulate a marker write failure without relying on permissions or sleeps.
+        std::fs::create_dir_all(staging.join("phl-trial.json")).unwrap();
+        assert!(
+            publish_trial_copy(&staging, &dest, &manifest, &marker, &flag)
+                .await
+                .is_err()
+        );
+        assert!(!dest.exists() && !staging.exists());
+
+        std::fs::create_dir(&staging).unwrap();
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            publish_trial_copy(&staging, &dest, &manifest, &marker, &flag)
+                .await
+                .unwrap_err(),
+            "cancelled"
+        );
+        assert!(!dest.exists() && !staging.exists());
+
+        std::fs::create_dir(&staging).unwrap();
+        flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        publish_trial_copy(&staging, &dest, &manifest, &marker, &flag)
+            .await
+            .unwrap();
+        assert_eq!(
+            read_trial_marker(&dest).await.unwrap().plan_id,
+            "selected-plan"
+        );
+        assert_eq!(load_manifest(&dest, "copy").await.unwrap().id, "copy");
     }
 }

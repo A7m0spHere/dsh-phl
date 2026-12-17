@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { pluginSeed } from '@/data/plugins'
+import type { InstalledPlugin } from '@/types'
+import { uninstallPluginTransferId } from '@/lib/pluginIdentity'
 
 // Only the latest-version probe path is exercised here; the rest of the
 // repository surface is irrelevant to these actions and stubbed empty.
 const latest = vi.hoisted(() => vi.fn())
 const toggled = vi.hoisted(() => vi.fn())
+const uninstalled = vi.hoisted(() => vi.fn())
+const updateInstance = vi.hoisted(() => vi.fn())
+const installed = vi.hoisted(() => ({ current: [] as InstalledPlugin[] }))
 const installVersionMock = vi.hoisted(() => vi.fn())
 const installRuntimeMock = vi.hoisted(() => vi.fn())
 const toastSpy = vi.hoisted(() => vi.fn())
@@ -15,6 +20,7 @@ vi.mock('@/services', () => ({
   repository: {
     latestPluginVersion: (...args: unknown[]) => latest(...args),
     setPluginEnabled: (...args: unknown[]) => toggled(...args),
+    uninstallPlugin: (...args: unknown[]) => uninstalled(...args),
     installVersion: (...args: unknown[]) => installVersionMock(...args),
     installRuntime: (...args: unknown[]) => installRuntimeMock(...args),
   },
@@ -37,9 +43,9 @@ vi.mock('./storeRefs', () => ({
   instanceState: () => ({
     byId: (id: string) =>
       id === 'inst'
-        ? { id: 'inst', name: 'Inst', plugins: [{ pluginId: 'p-a', version: '1.0.0', linked: false }] }
+        ? { id: 'inst', name: 'Inst', plugins: installed.current }
         : undefined,
-    updateInstance: vi.fn(),
+    updateInstance,
     stateOf: () => ({ status: instanceStatus.current }),
   }),
 }))
@@ -49,12 +55,16 @@ import { useCatalogStore } from './catalogStore'
 beforeEach(() => {
   latest.mockReset()
   toggled.mockReset()
+  uninstalled.mockReset()
+  updateInstance.mockReset()
+  installed.current = [{ pluginId: 'p-a', version: '1.0.0', enabled: true }]
   installVersionMock.mockReset()
   installRuntimeMock.mockReset()
   toastSpy.mockReset()
   instanceStatus.current = 'stopped'
   useCatalogStore.setState({
     latestVersions: {},
+    pluginTransfers: {},
     versionTransfers: {},
     runtimeTransfers: {},
     versions: [],
@@ -319,5 +329,40 @@ describe('transfer progress isolation', () => {
     expect(runtimesAtSecondDownload).toBe(runtimesAtFirstDownload)
     expect(useCatalogStore.getState().runtimeTransfers['node-22.12.0']).toBeUndefined()
     expect(useCatalogStore.getState().runtimes[0].state.kind).toBe('installed')
+  })
+})
+
+
+describe('exact plugin uninstall', () => {
+  const first: InstalledPlugin = { pluginId: 'team/repo', registryId: 'first-pkg', version: '1.0.0', enabled: true }
+  const second: InstalledPlugin = { ...first, registryId: '@scope/second-pkg', version: '2.0.0' }
+  it('selects the second legacy row and patches only that installation on success', async () => {
+    installed.current = [first, second]
+    let release: () => void = () => {}
+    uninstalled.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve }))
+    const running = useCatalogStore.getState().uninstallPlugin('inst', second)
+    expect(uninstalled).toHaveBeenCalledWith(expect.objectContaining({ id: 'inst' }), second)
+    expect(useCatalogStore.getState().pluginTransfers).toMatchObject({
+      [`p:inst:${uninstallPluginTransferId(second)}`]: { stage: 'removing' },
+    })
+    expect(useCatalogStore.getState().pluginTransfers).not.toHaveProperty(`p:inst:${uninstallPluginTransferId(first)}`)
+    release()
+    await running
+    expect(updateInstance).toHaveBeenCalledWith('inst', { plugins: [first] })
+    expect(useCatalogStore.getState().pluginTransfers).toEqual({})
+  })
+
+  it('rejects ambiguous and changed selections; backend failure retains all rows', async () => {
+    installed.current = [first, second, { ...second, pluginId: 'other/alias' }]
+    await useCatalogStore.getState().uninstallPlugin('inst', second)
+    installed.current = [first, { ...second, version: '3.0.0' }]
+    await useCatalogStore.getState().uninstallPlugin('inst', second)
+    expect(uninstalled).not.toHaveBeenCalled()
+    installed.current = [first, second]
+    uninstalled.mockRejectedValueOnce(new Error('disk identity changed'))
+    await useCatalogStore.getState().uninstallPlugin('inst', second)
+    expect(uninstalled).toHaveBeenCalledTimes(1)
+    expect(updateInstance).not.toHaveBeenCalled()
+    expect(useCatalogStore.getState().pluginTransfers).toEqual({})
   })
 })

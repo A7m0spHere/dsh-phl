@@ -392,6 +392,7 @@ export type {
 // `RemoteBundleImportOutcome` now lives with the bundle domain that consumes it.
 export {
   listInstanceRecords,
+  recoverInstanceRecords,
   createInstanceDir,
   saveInstanceManifest,
   deleteInstanceDir,

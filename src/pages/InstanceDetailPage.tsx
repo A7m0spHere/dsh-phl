@@ -28,7 +28,7 @@ import { useUptime } from '@/lib/hooks'
 import { useFirstVisit } from '@/lib/useFirstVisit'
 import { useMotion } from '@/lib/motion'
 import { linkedPluginNames } from '@/data/instances'
-import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
+import { useCatalogStore, useInstanceStore, useUIStore, useViewStore } from '@/stores'
 import { latestRelease } from '@/types'
 import { isVersionBusy } from '@/types/version'
 import {
@@ -183,6 +183,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [edit, setEdit] = useState({
+    baseline: { id: '', versionId: '', runtimeId: '' },
     versionId: '',
     runtimeId: '',
     port: 3080,
@@ -192,6 +193,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const beginEdit = () => {
     if (!instance) return
     setEdit({
+      baseline: { id: instance.id, versionId: instance.versionId, runtimeId: instance.runtimeId },
       // Start editing from the RESOLVED id: a legacy bare-version binding
       // becomes canonical on save, so the bad value cannot outlive the edit.
       versionId: resolveBoundVersion(versions, instance.versionId)?.id ?? instance.versionId,
@@ -209,6 +211,14 @@ export function InstanceDetailPage({ id }: { id: string }) {
 
   const saveEdit = async () => {
     if (!instance || saving || snapshotOp) return
+    const bindingStillCurrent = () => {
+      const current = useInstanceStore.getState().byId(instance.id)
+      const { id, versionId, runtimeId } = edit.baseline
+      if (current?.id === id && current.versionId === versionId && current.runtimeId === runtimeId) return true
+      toast({ kind: 'warn', title: '实例绑定已改变', message: '请退出当前编辑，再打开配置后重选版本和 Runtime。' })
+      return false
+    }
+    if (!bindingStillCurrent()) return
     // The number input's min/max only style the spinner: a cleared field is
     // Number('') === 0 and the browser hands it through. The create wizard
     // gates this at its own port field; the edit form used to persist
@@ -231,7 +241,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
     const canBackUpBinding = isDesktopFlag && instance.managementMode !== 'external' &&
       resolveBoundVersion(versions, instance.versionId)?.state.kind === 'installed' &&
       runtimes.some((item) => item.id === instance.runtimeId && item.state.kind === 'installed')
-    if (bindingChanged && canBackUpBinding && !(await useInstanceStore.getState().createSnapshot(instance.id))) {
+    if (bindingChanged && canBackUpBinding &&
+        (!(await useInstanceStore.getState().createSnapshot(instance.id)) || !bindingStillCurrent())) {
       setSaving(false)
       return
     }
@@ -310,6 +321,11 @@ export function InstanceDetailPage({ id }: { id: string }) {
    */
   const togglePlugin = (pluginId: string, enabled: boolean) => {
     void useCatalogStore.getState().setPluginEnabled(instance.id, pluginId, enabled)
+  }
+
+  const openPlugins = (tab: 'installed' | 'registry') => {
+    useViewStore.setState({ pluginScope: instance.id, pluginTab: tab })
+    navigate({ name: 'plugins' })
   }
 
   const copy = (text: string, label: string) => {
@@ -829,7 +845,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
             extra={
               <>
                 {outdatedCount > 0 && <Badge tone="accent">{outdatedCount} 个可更新</Badge>}
-                <Button size="xs" variant="ghost" onClick={() => navigate({ name: 'plugins' })}>
+                <Button size="xs" variant="ghost" onClick={() => openPlugins('installed')}>
                   管理插件
                 </Button>
               </>
@@ -842,7 +858,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                 title="这个实例还没有插件"
                 description="插件安装在实例内部，不会影响其他实例。"
                 action={
-                  <Button size="sm" variant="secondary" onClick={() => navigate({ name: 'plugins' })}>
+                  <Button size="sm" variant="secondary" onClick={() => openPlugins('registry')}>
                     浏览插件
                   </Button>
                 }

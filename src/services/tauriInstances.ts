@@ -220,6 +220,7 @@ async function cloneInstance(source: Instance, name: string, port: number): Prom
 export const tauriInstanceOverrides: Pick<
   PhlRepository,
   | 'listInstances'
+  | 'recoverInstanceTransactions'
   | 'createInstance'
   | 'cloneInstance'
   | 'deleteInstance'
@@ -232,13 +233,14 @@ export const tauriInstanceOverrides: Pick<
   | 'deleteSnapshot'
 > = {
   listInstances,
+  recoverInstanceTransactions: async (id) => (await desktop.recoverInstanceRecords(id)).map(fromRecord),
   createInstance,
   cloneInstance,
   deleteInstance: async (id) => {
     await desktop.deleteInstanceDir(id)
   },
-  saveInstance: async (instance) => {
-    await desktop.saveInstanceManifest(toManifest(instance))
+  saveInstance: async (instance, expectedBindings) => {
+    await desktop.saveInstanceManifest(toManifest(instance), expectedBindings)
   },
   measureDiskUsage: async (instance) => desktop.instanceDiskUsage(instance.id),
   listOrphanInstanceDirs: async () => desktop.scanOrphanInstances(),

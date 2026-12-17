@@ -188,6 +188,11 @@ export const tauriPluginOverrides: Pick<
     await desktop.setPluginEnabled(instance.id, fallbackRegistryId(installed), enabled)
   },
   uninstallPlugin: async (instance, installed) => {
-    await desktop.uninstallPlugin(instance.id, fallbackRegistryId(installed))
+    if (!installed.registryId) throw new Error('缺少已装插件的注册标识；请退出并重新打开 PHL 后再选中该插件')
+    await desktop.uninstallPlugin(instance.id, {
+      registryId: installed.registryId,
+      pluginId: installed.pluginId,
+      version: installed.version,
+    })
   },
 }

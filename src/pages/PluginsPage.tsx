@@ -561,6 +561,7 @@ export function PluginsPage() {
         />
       ) : !instance ? null : (
         <PluginInstalledView
+          key={JSON.stringify([instance.id, tab])}
           instance={instance}
           tab={tab === 'updates' ? 'updates' : 'installed'}
           rows={rows}

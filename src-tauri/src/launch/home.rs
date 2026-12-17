@@ -70,31 +70,6 @@ pub(super) async fn ensure_version_deps(
     .map_err(|e| format!("安装 DSH {version_name} 的依赖失败: {e}"))
 }
 
-pub(super) async fn recover_bindings_for_launch(
-    instance_dir: &Path,
-    version: &str,
-    runtime: &str,
-) -> Result<(), String> {
-    if !crate::instances::snapshot::has_pending_restore(instance_dir).await? {
-        return Ok(());
-    }
-    let mut manifest = crate::instances::read_manifest(instance_dir)
-        .await
-        .ok_or("实例清单不可读取，已保留中断的快照还原现场")?;
-    crate::instances::snapshot::recover_interrupted_restore(instance_dir, &manifest).await?;
-    manifest = crate::instances::read_manifest(instance_dir)
-        .await
-        .ok_or("恢复后无法读取实例清单")?;
-    let bound = manifest
-        .version_id
-        .strip_prefix("dsh-")
-        .unwrap_or(&manifest.version_id);
-    if bound != version || manifest.runtime_id != runtime {
-        return Err("已恢复中断的版本回滚。请重新打开 PHL 后再启动实例。".into());
-    }
-    Ok(())
-}
-
 pub(crate) async fn prepare(
     instance_dir: &Path,
     profile: &str,
@@ -104,13 +79,7 @@ pub(crate) async fn prepare(
     // Creating `profiles/web` under it is idempotent (external homes already
     // have it; this only matters for a freshly created copy).
     let manifest = crate::instances::read_manifest(instance_dir).await;
-    if crate::instances::snapshot::has_pending_restore(instance_dir).await? {
-        let restore_manifest = manifest
-            .as_ref()
-            .ok_or("实例清单不可读取，已保留中断的快照还原现场")?;
-        crate::instances::snapshot::recover_interrupted_restore(instance_dir, restore_manifest)
-            .await?;
-    }
+    crate::instances::snapshot::ensure_no_pending_restore(instance_dir).await?;
     let dsh_home = match &manifest {
         Some(m) => crate::instances::home_of(instance_dir, m),
         None => instance_dir.join("dsh-home"),

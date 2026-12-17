@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::instances::{instance_dir, read_manifest, scan_plugins, writable_profile_dir};
+use crate::instances::{
+    instance_dir, profile_dir, read_manifest, reject_external_write, scan_plugins,
+};
 use crate::launch::{ensure_launch_available, probe_process, Processes, Registry};
 use crate::paths::{ensure_under_root, sanitize_segment, write_durable, PhlState};
 use crate::resources::{guarded, next_task_id, Resource, ResourceLocks, Tasks};
@@ -63,13 +65,20 @@ pub(crate) async fn affected_instances(root: &Path) -> Result<HashSet<String>, S
         .collect())
 }
 
-pub(crate) async fn ensure_launch_ready(root: &Path, instance_id: &str) -> Result<(), String> {
+pub(crate) fn ensure_no_pending_batch(root: &Path) -> Result<(), String> {
+    if pending(root)? {
+        return Err("数据目录有待恢复的插件批量操作，请先从相关实例详情重试恢复".into());
+    }
+    Ok(())
+}
+
+pub(crate) async fn ensure_no_pending(root: &Path, instance_id: &str) -> Result<(), String> {
     if read_journal(root)
         .await?
         .iter()
         .any(|change| change.instance_id == instance_id)
     {
-        return Err("此实例有待恢复的插件批量操作，请在实例详情中重试恢复后再启动。".into());
+        return Err("此实例有待恢复的插件批量操作，请在实例详情中重试恢复。".into());
     }
     Ok(())
 }
@@ -127,7 +136,8 @@ async fn patch_file(root: &Path, id: &str, expected_profile: &str) -> Result<Pat
     if manifest.profile != expected_profile {
         return Err(format!("实例 {id} 的 profile 已改变"));
     }
-    let profile = writable_profile_dir(root, id, "批量修改插件于").await?;
+    reject_external_write(&manifest, id, "批量修改插件于")?;
+    let profile = profile_dir(root, id).await?;
     ensure_under_root(&dir, &profile)?;
     let path = super::cordis::patch_path(&profile);
     if let Ok(metadata) = tokio::fs::symlink_metadata(&path).await {
@@ -165,6 +175,13 @@ async fn rollback_changes(
     let mut paths = Vec::with_capacity(changes.len());
     for change in &changes {
         ensure_launch_available(processes, registry, &change.instance_id, probe_process)?;
+        // An older build may have left both records. Never use a matrix
+        // journal to modify a home during an unresolved snapshot swap.
+        crate::instances::snapshot::ensure_no_pending_restore(&instance_dir(
+            root,
+            &change.instance_id,
+        )?)
+        .await?;
         let path = patch_file(root, &change.instance_id, &change.profile_name).await?;
         let current = read_patch(&path).await?;
         if current != change.before && current.as_deref() != Some(change.after.as_str()) {
@@ -202,9 +219,10 @@ pub(crate) async fn recover_pending(
     processes: &Processes,
     registry: &Registry,
     locks: &ResourceLocks,
+    instance_id: &str,
 ) -> Result<(), String> {
     let affected = affected_instances(root).await?;
-    if affected.is_empty() {
+    if !affected.contains(instance_id) {
         return Ok(());
     }
     let resources: Vec<_> = affected.iter().cloned().map(Resource::Instance).collect();
@@ -214,9 +232,11 @@ pub(crate) async fn recover_pending(
     // A bulk operation may have finished between the first read and the lock.
     // Only recover a journal for which every instance is now locked.
     let changes = read_journal(root).await?;
-    if changes
-        .iter()
-        .any(|change| !affected.contains(&change.instance_id))
+    if !changes.is_empty()
+        && (changes.len() != affected.len()
+            || changes
+                .iter()
+                .any(|change| !affected.contains(&change.instance_id)))
     {
         return Err("插件批量操作记录已更新，请重试恢复。".into());
     }
@@ -265,7 +285,9 @@ pub async fn toggle_plugin_matrix(
         &tasks,
         |_| async {
             let root = phl.root();
-            rollback(&root, &processes, &registry).await?;
+            if pending(&root)? {
+                return Err("已有待恢复的插件批量操作，请在相关实例详情中重试恢复".into());
+            }
             let mut seen = HashSet::new();
             let mut paths = Vec::new();
             let mut changes = Vec::new();
@@ -276,6 +298,7 @@ pub async fn toggle_plugin_matrix(
                 }
                 ensure_launch_available(&processes, &registry, &id, probe_process)?;
                 let dir = instance_dir(&root, &id)?;
+                crate::instances::snapshot::ensure_no_pending_restore(&dir).await?;
                 let manifest = read_manifest(&dir).await.ok_or("无法读取实例清单")?;
                 let file = patch_file(&root, &id, &manifest.profile).await?;
                 let profile = file.parent().ok_or("插件目录不可用")?;
@@ -484,19 +507,13 @@ mod tests {
         let _unrelated = locks
             .acquire(&[Resource::Instance("matrix-unaffected".into())])
             .unwrap();
-        let listed = crate::instances::list_with_recovery(root, &processes, &registry, &locks)
-            .await
-            .unwrap();
+        let listed = crate::instances::recovery::list(root).await.unwrap();
         assert_eq!(listed.len(), 3);
         for record in listed {
             let id = &record.manifest.id;
             let involved = id != "matrix-unaffected";
             assert_eq!(record.plugin_matrix_recovery.is_some(), involved, "{id}");
-            assert_eq!(
-                ensure_launch_ready(root, id).await.is_err(),
-                involved,
-                "{id}"
-            );
+            assert_eq!(ensure_no_pending(root, id).await.is_err(), involved, "{id}");
         }
         assert_eq!(std::fs::read_to_string(&a).unwrap(), after);
         assert_eq!(
@@ -505,14 +522,38 @@ mod tests {
         );
         assert!(journal.is_file());
 
+        let failed =
+            crate::instances::recovery::recover(root, &processes, &registry, &locks, "matrix-a")
+                .await
+                .unwrap();
+        assert!(failed
+            .iter()
+            .find(|r| r.manifest.id == "matrix-a")
+            .unwrap()
+            .plugin_matrix_recovery
+            .as_deref()
+            .unwrap()
+            .contains("已另行修改"));
         write_durable(&b, before.as_bytes()).unwrap();
-        let listed = crate::instances::list_with_recovery(root, &processes, &registry, &locks)
-            .await
-            .unwrap();
+        crate::instances::recovery::recover(
+            root,
+            &processes,
+            &registry,
+            &locks,
+            "matrix-unaffected",
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), after);
+        assert!(journal.is_file());
+        let listed =
+            crate::instances::recovery::recover(root, &processes, &registry, &locks, "matrix-a")
+                .await
+                .unwrap();
         assert!(listed
             .iter()
             .all(|record| record.plugin_matrix_recovery.is_none()));
-        assert!(ensure_launch_ready(root, "matrix-a").await.is_ok());
+        assert!(ensure_no_pending(root, "matrix-a").await.is_ok());
         assert_eq!(std::fs::read_to_string(&a).unwrap(), before);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), before);
         assert!(!journal.exists());
