@@ -1,5 +1,40 @@
 import type { InstalledPlugin, Plugin } from '@/types'
 
+export type InstalledPluginSelection = Pick<InstalledPlugin, 'pluginId' | 'registryId' | 'version'>
+
+export function installedPluginRowKey(instanceId: string, plugin: InstalledPluginSelection): string {
+  return JSON.stringify([instanceId, plugin.registryId || null, plugin.pluginId])
+}
+
+export function installedPluginConfirmationKey(instanceId: string, plugin: InstalledPluginSelection): string {
+  return JSON.stringify([installedPluginRowKey(instanceId, plugin), plugin.version])
+}
+
+export function uninstallPluginTransferId(plugin: InstalledPluginSelection): string {
+  return `uninstall:${JSON.stringify([plugin.registryId || null, plugin.pluginId])}`
+}
+
+/** One disk slot per registry ID. A missing or ambiguous row is never destructive. */
+export function findUninstallSelection(
+  plugins: readonly InstalledPlugin[],
+  selection: InstalledPluginSelection,
+  requiresRegistry: boolean,
+): InstalledPlugin | undefined {
+  const registryId = selection.registryId
+  if (requiresRegistry && !registryId) return undefined
+  const candidates = registryId
+    ? plugins.filter((row) => row.registryId === registryId)
+    : plugins.filter((row) => row.pluginId === selection.pluginId)
+  const [row] = candidates
+  return candidates.length === 1
+    && row.pluginId === selection.pluginId
+    && (row.registryId || null) === (registryId || null)
+    && row.version === selection.version
+    && row.manageable !== false && !row.linked
+    ? row
+    : undefined
+}
+
 /** npm packages keep their Cordis id even when an older catalog used a repo URL as the plugin id. */
 export function matchesInstalledPlugin(plugin: Plugin, installed: InstalledPlugin): boolean {
   if (plugin.source.kind === 'npm' && installed.registryId) {

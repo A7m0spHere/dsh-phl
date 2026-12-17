@@ -2,7 +2,7 @@ import { Cancelled, repository } from '@/services'
 import { isInstanceLiveForSnapshot, type InstalledPlugin } from '@/types'
 import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
-import { catalogPluginForInstall, matchesInstalledPlugin } from '@/lib/pluginIdentity'
+import { catalogPluginForInstall, findUninstallSelection, matchesInstalledPlugin, uninstallPluginTransferId } from '@/lib/pluginIdentity'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
 import { instanceState } from './storeRefs'
 import { useUIStore } from './uiStore'
@@ -232,37 +232,41 @@ export function createPluginActions(
       }
     },
 
-    async uninstallPlugin(instanceId, pluginId) {
+    async uninstallPlugin(instanceId, selection) {
       const instance = instanceState().byId(instanceId)
       if (!instance) return
-      const removed = instance.plugins.find((plugin) => plugin.pluginId === pluginId)
-      if (!removed) return
-      const label = catalogPluginForInstall(get().plugins, removed)?.name ?? pluginId
-      if (!removed.linked) {
-        // Pending on the card while the tree walk runs: before this the row
-        // sat unchanged (or vanished, for pinned rows) until the command
-        // resolved, and a second click hit the backend busy lock.
-        const key = pluginKey(instanceId, pluginId)
-        if (get().pluginTransfers[key]) return
-        const patch = (transfer: import('./catalogTypes').PluginTransferState) =>
-          set((current) => ({ pluginTransfers: { ...current.pluginTransfers, [key]: transfer } }))
-        const clear = () =>
-          set((current) => {
-            const transfers = { ...current.pluginTransfers }
-            delete transfers[key]
-            return { pluginTransfers: transfers }
-          })
-        patch({ stage: 'removing', progress: 0, bytesDone: 0, bytesPerSec: 0 })
-        try {
-          await repository.uninstallPlugin(instance, removed)
-        } catch (err) {
-          clear()
-          useUIStore.getState().toast({ kind: 'error', title: `${label} 卸载失败`, message: parseThrownError(err).message })
-          return
-        }
-        clear()
+      const removed = findUninstallSelection(instance.plugins, selection, isDesktop)
+      if (!removed || instance.managementMode === 'external') {
+        useUIStore.getState().toast({ kind: 'warn', title: '无法确认选中的已装插件', message: '退出并重新打开 PHL 后再选中该插件。' })
+        return
       }
-      patchInstancePlugins(instanceId, (plugins) => plugins.filter((plugin) => plugin.pluginId !== pluginId))
+      const label = catalogPluginForInstall(get().plugins, removed)?.name ?? removed.registryId ?? removed.pluginId
+      // Uninstall progress belongs to the exact installed row, not the
+      // catalog id that two legacy rows can share.
+      const key = pluginKey(instanceId, uninstallPluginTransferId(removed))
+      if (get().pluginTransfers[key]) return
+      set((current) => ({
+        pluginTransfers: {
+          ...current.pluginTransfers,
+          [key]: { stage: 'removing', progress: 0, bytesDone: 0, bytesPerSec: 0 },
+        },
+      }))
+      try {
+        await repository.uninstallPlugin(instance, removed)
+        patchInstancePlugins(instanceId, (plugins) => {
+          const selected = findUninstallSelection(plugins, removed, isDesktop)
+          return selected ? plugins.filter((plugin) => plugin !== selected) : plugins
+        })
+      } catch (err) {
+        useUIStore.getState().toast({ kind: 'error', title: `${label} 卸载失败`, message: parseThrownError(err).message })
+        return
+      } finally {
+        set((current) => {
+          const transfers = { ...current.pluginTransfers }
+          delete transfers[key]
+          return { pluginTransfers: transfers }
+        })
+      }
       const live = processLive(instanceId)
       useUIStore.getState().toast({
         kind: 'info',
