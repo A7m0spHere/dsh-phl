@@ -12,9 +12,9 @@
 //! - **Sessions are excluded by default** (spec §11); including them requires an
 //!   explicit acknowledgement, and the plan carries the count so the UI can show
 //!   the privacy warning (spec §33) before the choice is honoured.
-//! - **Secrets never ship**: the environment section is the same
-//!   credential-stripped `InstanceBundle` the Bundle exporter produces, so an
-//!   exported pack is no more leaky than an exported bundle (spec §12).
+//! - The environment filter strips recognized credential values and payload
+//!   files with known secret-shaped names (spec §12). It does not detect
+//!   credentials written into the body of an otherwise ordinary file.
 //! - Every payload file is integrity-hashed by the builder, and the finished pack
 //!   is re-opened through the validator so we never emit something our own
 //!   installer would refuse.
@@ -33,10 +33,16 @@ use crate::api_config::credential_env_names;
 use crate::errors;
 use crate::instances::{
     bundle::InstanceBundle, env_policy::partition_env, home_of, instance_dir, load_manifest,
-    profile_root_of, scan_plugins, InstanceManifest,
+    profile_root_of, scan_plugins, InstanceManifest, ManagementMode,
 };
-use crate::paths::PhlState;
+use crate::paths::{sanitize_segment, PhlState};
 use crate::versions::{now_iso, Transfers};
+
+mod local;
+use local::{
+    add_local_payload, guard_inventory, local_session_count, plain_export_path, registry_name,
+    scan_payload_dir, sessions_root, PayloadScan,
+};
 
 /// One plugin as the export plan presents it: everything the UI needs to let
 /// the user decide remote-vs-embedded, and to warn about redistribution.
@@ -53,9 +59,9 @@ pub struct ExportPluginPlan {
     pub license_unknown: bool,
     /// A plugin already re-downloadable from a registry (has a registryId).
     /// Even these the user may choose to embed (offline transfer), so the UI
-    /// exposes the toggle; the default embed set is the non-registry ones.
+    /// exposes the toggle but never preselects any plugin files.
     pub registry_available: bool,
-    /// Suggested default: embed when there is no registry id to re-download
+    /// Suggest embedding when there is no registry id to re-download
     /// from (a local/unverified plugin).
     pub embed_recommended: bool,
 }
@@ -85,8 +91,6 @@ pub struct PackExportPlan {
     pub secret_files: Vec<String>,
     pub warnings: Vec<String>,
 }
-
-type PayloadScan = (u64, Vec<String>, Vec<String>);
 
 /// The export command's result (mirrors BundleExportReport's shape + the pack
 /// path so the UI can reveal it).
@@ -136,7 +140,12 @@ pub(crate) struct ResolvedInstance {
 
 async fn resolve(root: &Path, id: &str) -> Result<ResolvedInstance, String> {
     let dir = instance_dir(root, id)?;
+    plain_export_path(root, &dir.join("instance.json"), false)?;
     let manifest = load_manifest(&dir, id).await?;
+    if manifest.management_mode == ManagementMode::External {
+        return Err("只可从本地受管实例导出整合包；请先复制或接入外部环境".into());
+    }
+    sanitize_segment(&manifest.profile, "Profile")?;
     // The pack format requires a `dsh.version`; an unbound instance (empty or
     // path-unsafe binding) has no version to promise the recipient. Fail with
     // the actionable next step rather than an invalid archive the core
@@ -149,6 +158,7 @@ async fn resolve(root: &Path, id: &str) -> Result<ResolvedInstance, String> {
     }
     let home = home_of(&dir, &manifest);
     let profile_root = profile_root_of(&dir, &manifest);
+    plain_export_path(root, &profile_root, true)?;
     Ok(ResolvedInstance {
         manifest,
         home,
@@ -196,71 +206,6 @@ fn plugin_license(node_modules: &Path, registry_id: &str) -> (Option<String>, bo
     (None, true)
 }
 
-/// One pass over a plugin's directory yields BOTH the uncompressed size
-/// estimate and the §12 secret-bearing files (§R7: the preview used to run two
-/// separate recursive walks — `estimate_dir_size` + `collect_secret_files` —
-/// over the same tree, and they disagreed on symlinks: the size walker followed
-/// them while the secret walker skipped them, so the reported byte estimate and
-/// the reported exclusions didn't describe the same set of files).
-///
-/// Now both are computed from a single walk that *skips symlinks* — matching
-/// what `add_tree` actually packs (a pack is a data container; links are
-/// excluded) — so "estimated N bytes" and "these files excluded" describe the
-/// identical payload set. Scan errors are surfaced, not swallowed: a directory
-/// we couldn't read contributes no bytes and reports an error, rather than
-/// silently reading as "zero bytes, no secrets".
-///
-/// Returns `(total_regular_bytes, secret_paths_relative_to_dir, scan_errors)`.
-fn scan_payload_dir(
-    dir: &Path,
-    cancel: &(impl Fn() -> bool + ?Sized),
-) -> Result<(u64, Vec<String>, Vec<String>), String> {
-    let mut bytes = 0u64;
-    let mut secrets = Vec::new();
-    let mut errors = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        if cancel() {
-            return Err("cancelled".into());
-        }
-        let Ok(entries) = std::fs::read_dir(&current) else {
-            errors.push(format!("{}", current.display()));
-            continue;
-        };
-        for entry in entries.flatten() {
-            if cancel() {
-                return Err("cancelled".into());
-            }
-            let path = entry.path();
-            // Skip symlinks (never packed), exactly as the core tree-walker does.
-            if path
-                .symlink_metadata()
-                .map(|m| m.file_type().is_symlink())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            match path.metadata() {
-                Ok(m) if m.is_dir() => stack.push(path),
-                Ok(m) => {
-                    bytes += m.len();
-                    // `is_secret_entry_name` judges the basename, so passing the
-                    // file name is enough — but a nested `config/.env` must count
-                    // too, which the shared rule already guarantees.
-                    if super::is_secret_entry_name(&name) {
-                        if let Ok(rel) = path.strip_prefix(dir) {
-                            secrets.push(rel.to_string_lossy().replace('\\', "/"));
-                        }
-                    }
-                }
-                Err(_) => errors.push(format!("{}", path.display())),
-            }
-        }
-    }
-    Ok((bytes, secrets, errors))
-}
-
 /// Build the export plan (no files written). Read-only over the instance.
 pub(crate) async fn build_plan(root: &Path, id: &str) -> Result<PackExportPlan, String> {
     build_plan_with_cancel(root, id, Arc::new(AtomicBool::new(false))).await
@@ -274,6 +219,11 @@ async fn build_plan_with_cancel(
     let inst = resolve(root, id).await?;
     let credential_envs = credential_env_names(root).await;
     let partition = partition_env(inst.manifest.env.clone(), &credential_envs);
+    let check_root = root.to_path_buf();
+    let check_profile = inst.profile_root.clone();
+    tokio::task::spawn_blocking(move || guard_inventory(&check_root, &check_profile))
+        .await
+        .map_err(|_| "无法校验导出插件目录")??;
     let plugins = scan_plugins(&inst.profile_root).await;
     let node_modules = inst.profile_root.join("node_modules");
     // §R7: the whole-tree filesystem scan (size + secrets together) runs in ONE
@@ -282,6 +232,7 @@ async fn build_plan_with_cancel(
     // with `plugins` by index.
     let registry_ids: Vec<String> = plugins.iter().map(|p| p.registry_id.clone()).collect();
     let scan_root = node_modules.clone();
+    let local_root = root.to_path_buf();
     let scan_cancel = cancel.clone();
     let scans = tokio::task::spawn_blocking(move || -> Result<Vec<PayloadScan>, String> {
         registry_ids
@@ -290,21 +241,18 @@ async fn build_plan_with_cancel(
                 if scan_cancel.load(Ordering::SeqCst) {
                     return Err("cancelled".into());
                 }
-                if rid.trim().is_empty() {
-                    return Ok((0u64, Vec::new(), Vec::new()));
+                if !registry_name(&rid) {
+                    return Err("插件安装目录名不是可识别的包名，无法导出".into());
                 }
                 let dir = scan_root.join(&rid);
-                if !dir.is_dir() {
-                    return Ok((0u64, Vec::new(), Vec::new()));
-                }
-                let (bytes, secrets, errors) =
-                    scan_payload_dir(&dir, &|| scan_cancel.load(Ordering::SeqCst))?;
+                let (bytes, secrets) =
+                    scan_payload_dir(&local_root, &dir, &|| scan_cancel.load(Ordering::SeqCst))?;
                 let namespaced = secrets
                     .into_iter()
                     // Namespace by plugin so the user knows WHICH plugin carries it.
                     .map(|rel| format!("{rid}/{rel}"))
                     .collect();
-                Ok((bytes, namespaced, errors))
+                Ok((bytes, namespaced))
             })
             .collect()
     })
@@ -315,7 +263,7 @@ async fn build_plan_with_cancel(
     let mut estimated = 0u64;
     let mut warnings = Vec::new();
     let mut secret_files = Vec::new();
-    for (p, (bytes, secrets, errors)) in plugins.iter().zip(scans) {
+    for (p, (bytes, secrets)) in plugins.iter().zip(scans) {
         let (license, license_unknown) = plugin_license(&node_modules, &p.registry_id);
         if license_unknown {
             warnings.push(format!(
@@ -333,13 +281,6 @@ async fn build_plan_with_cancel(
         let embed_recommended = !registry_available;
         estimated += bytes;
         secret_files.extend(secrets);
-        if !errors.is_empty() {
-            warnings.push(format!(
-                "插件 {} 有 {} 处文件预览时无法读取；导出会跳过读不到的内容，估算未计入这些",
-                p.plugin_id,
-                errors.len()
-            ));
-        }
         plugin_plans.push(ExportPluginPlan {
             plugin_id: p.plugin_id.clone(),
             version: p.version.clone(),
@@ -352,17 +293,21 @@ async fn build_plan_with_cancel(
     }
     let session_count = tokio::task::spawn_blocking({
         let home = inst.home.clone();
-        move || crate::discovery::inspect::count_sessions(&home)
+        let root = root.to_path_buf();
+        move || match sessions_root(&root, &home)? {
+            Some(path) => local_session_count(&path),
+            None => Ok(0),
+        }
     })
     .await
-    .unwrap_or(0);
+    .map_err(|_| "无法预览历史对话")??;
     if session_count > 0 {
         warnings.push(format!(
-            "包含 {session_count} 条历史对话会被打包；会话可能含用户输入、文件内容与敏感信息"
+            "勾选包含历史对话后，{session_count} 条对话将被打包，可能含用户输入、文件内容与敏感信息"
         ));
     }
     warnings.push(format!(
-        "凭据不会写入整合包，安装后需重新配置：{}",
+        "已识别的凭据环境变量值会被排除，对方安装后需单独配置：{}",
         if partition.credentials.is_empty() {
             "（无）".into()
         } else {
@@ -455,8 +400,8 @@ async fn export_pack_inner_with_cancel(
     cancel: Arc<AtomicBool>,
 ) -> Result<PackExportReport, String> {
     let inst = resolve(root, &id).await?;
-    // Guard the only genuinely unsafe default: shipping sessions without the
-    // explicit privacy acknowledgement the spec requires (part 11).
+    // Do not accept a session export request without the explicit privacy
+    // acknowledgement, even if the selection came from outside the UI.
     let plan = build_plan_with_cancel(root, &id, cancel.clone()).await?;
     if options.include_sessions && !options.sessions_privacy_ack {
         return Err(errors::coded(
@@ -464,8 +409,12 @@ async fn export_pack_inner_with_cancel(
             "导出历史对话需要先确认隐私风险警告",
         ));
     }
-    if options.include_sessions && plan.session_count == 0 {
-        // Nothing to include; not an error, just don't claim sessions.
+    if options
+        .embed_registry_ids
+        .iter()
+        .any(|id| !registry_name(id) || !plan.plugins.iter().any(|p| &p.registry_id == id))
+    {
+        return Err("所选插件与当前安装清单不一致，请重新预览".into());
     }
 
     let credential_envs = credential_env_names(root).await;
@@ -478,17 +427,15 @@ async fn export_pack_inner_with_cancel(
             env: partition.env.clone(),
             ..inst.manifest.clone()
         },
-        plugins: {
-            let plugins = scan_plugins(&inst.profile_root).await;
-            plugins
-                .into_iter()
-                .map(|p| crate::instances::bundle::BundlePluginEntry {
-                    plugin_id: p.plugin_id,
-                    version: p.version,
-                    registry_id: p.registry_id,
-                })
-                .collect()
-        },
+        plugins: plan
+            .plugins
+            .iter()
+            .map(|p| crate::instances::bundle::BundlePluginEntry {
+                plugin_id: p.plugin_id.clone(),
+                version: p.version.clone(),
+                registry_id: p.registry_id.clone(),
+            })
+            .collect(),
         credentials: partition.credentials.clone(),
     };
 
@@ -499,6 +446,7 @@ async fn export_pack_inner_with_cancel(
     // surfaces through the `?` here, and `write_pack_archive` deletes the
     // partial archive it created before returning the error.
     let build = PackBuild {
+        local_root: root.to_path_buf(),
         dest,
         id,
         manifest: inst.manifest.clone(),
@@ -532,6 +480,7 @@ async fn export_pack_inner_with_cancel(
 /// one `Send + 'static` argument (no borrow of the async scope) and stays under
 /// clippy's arity limit (§R7).
 struct PackBuild {
+    local_root: PathBuf,
     dest: String,
     id: String,
     manifest: InstanceManifest,
@@ -551,6 +500,7 @@ fn write_pack_archive(
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<(usize, bool, Vec<String>, Vec<String>), String> {
     let PackBuild {
+        local_root,
         dest,
         id,
         manifest: inst_manifest,
@@ -584,22 +534,17 @@ fn write_pack_archive(
             }
             let embed = embed_set.contains(p.registry_id.as_str());
             let source = if embed {
-                // The embedded archive path mirrors the install folder exactly
-                // (`embedded/plugins/<registryId>`), so the installer can map it
-                // back to `node_modules/<registryId>` — including scoped npm
-                // names, which are two path segments. Falls back to a sanitised
-                // single segment only when the raw id could escape the archive.
-                let pack_dir = format!("embedded/plugins/{}", embed_dir_name(&p.registry_id));
+                let pack_dir = format!("embedded/plugins/{}", p.registry_id);
                 let from = node_modules.join(&p.registry_id);
-                if !from.is_dir() {
-                    return Err(errors::coded(
-                        errors::ErrCode::NotFound,
-                        format!("无法打包插件目录：{}", p.registry_id),
-                    ));
-                }
-                let report = builder.add_tree_with_cancel(&from, &pack_dir, &cancelled)?;
-                withheld.extend(report.withheld_secrets);
-                links_skipped.extend(report.skipped_links);
+                add_local_payload(
+                    &mut builder,
+                    &local_root,
+                    &from,
+                    &pack_dir,
+                    &mut withheld,
+                    &mut links_skipped,
+                    &cancelled,
+                )?;
                 embedded_count += 1;
                 PluginSource::Embedded { path: pack_dir }
             } else {
@@ -628,11 +573,16 @@ fn write_pack_archive(
 
         let mut sessions_included = false;
         if options.include_sessions && session_count > 0 {
-            let sessions = sessions_home.join("sessions");
-            if sessions.is_dir() {
-                let report = builder.add_tree_with_cancel(&sessions, "sessions", &cancelled)?;
-                withheld.extend(report.withheld_secrets);
-                links_skipped.extend(report.skipped_links);
+            if let Some(sessions) = sessions_root(&local_root, &sessions_home)? {
+                add_local_payload(
+                    &mut builder,
+                    &local_root,
+                    &sessions,
+                    "sessions",
+                    &mut withheld,
+                    &mut links_skipped,
+                    &cancelled,
+                )?;
                 sessions_included = true;
             }
         }
@@ -711,21 +661,6 @@ fn sanitize_pack_id(id: &str) -> String {
         })
         .collect();
     cleaned.trim_matches('-').to_string()
-}
-
-/// The embedded-plugin archive segment mirrors the npm install folder. A
-/// registry id is already filesystem-safe (`@scope/name`, `solo`); keep it
-/// verbatim so scoped packages map back correctly, but refuse anything that
-/// could escape (traversal, leading slash, drive prefix) by flattening it.
-fn embed_dir_name(registry_id: &str) -> String {
-    let r = registry_id.replace('\\', "/");
-    let unsafe_segment =
-        r.is_empty() || r.starts_with('/') || r.split('/').any(|c| c == ".." || c.is_empty());
-    if unsafe_segment {
-        sanitize_pack_id(registry_id)
-    } else {
-        r
-    }
 }
 
 fn current_arch() -> String {

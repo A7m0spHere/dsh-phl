@@ -156,5 +156,15 @@ describe('summarizeTrialChanges & apiSourceLabel', () => {
     expect(summary.apiSource).toBe('继承全局默认供应商')
     expect(summary.scopeLabel).toBe('环境配置＋会话')
     expect(summary.workspaceLabel).toBe('新建副本专用空目录')
+    expect(summary.workspaceWarning).toBeNull()
+  })
+
+  it('warns that removing a shared-workspace copy does not roll back project files', () => {
+    const summary = summarizeTrialChanges({
+      source: undefined, targetVersion: '0.3.0-rc.2', targetRuntimeId: 'node-24',
+      scope: 'config', workspace: 'shared', versions: [], runtimes: [],
+    })
+    expect(summary.workspaceLabel).toBe('共用原工作目录')
+    expect(summary.workspaceWarning).toContain('删除副本不会撤销')
   })
 })

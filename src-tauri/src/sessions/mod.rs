@@ -23,6 +23,7 @@
 //! - the write is staged (`copy.rs`), validated by re-decoding, then published
 //!   with a rename so a crash leaves either nothing or a complete session.
 
+pub(crate) mod browser;
 pub(crate) mod codec;
 
 use std::path::{Path, PathBuf};

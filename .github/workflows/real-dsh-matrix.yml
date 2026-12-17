@@ -73,7 +73,8 @@ jobs:
         working-directory: .
 
       - if: runner.os == 'Linux'
-        run: cargo test --locked --lib launch::
+        run: |
+          cargo test --locked --lib launch::
 
       - name: Real-DSH compatibility lane (opt-in; not a gate)
         env:

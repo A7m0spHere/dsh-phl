@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   previewPack: vi.fn(),
   previewCommunityPack: vi.fn(),
   installPack: vi.fn(),
+  stagePackMarket: vi.fn(),
+  installCommunityPack: vi.fn(),
   admit: vi.fn(),
   load: vi.fn(),
   toast: vi.fn(),
@@ -18,6 +20,11 @@ vi.mock('@/lib/desktop', () => ({
   installPack: mocks.installPack,
 }))
 vi.mock('@/lib/desktopCore', () => ({ isDesktop: true }))
+vi.mock('@/lib/desktopPackMarket', () => ({ stagePackMarket: mocks.stagePackMarket }))
+vi.mock('@/lib/desktopPack', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/desktopPack')>(),
+  installCommunityPack: mocks.installCommunityPack,
+}))
 vi.mock('./instanceStore', () => ({
   useInstanceStore: { getState: () => ({ admitInstance: mocks.admit, load: mocks.load, suggestPort: () => 6100 }) },
 }))
@@ -210,4 +217,48 @@ it('cancelInstall aborts the live IPC attempt and reports a cancelled rollback (
   expect(usePackStore.getState().installing).toBe(false)
   expect(usePackStore.getState().installError).toBe('安装已取消')
   expect(mocks.admit).not.toHaveBeenCalled()
+})
+
+
+const marketPack = {
+  id: 'test.example',
+  displayName: 'Example',
+  publisher: 'test/example',
+  version: '1.0.0',
+  dshVersion: '0.1.7-rc.2',
+  sha256: 'a'.repeat(64),
+  size: 375,
+}
+
+it('staging a market selection does not install it', async () => {
+  mocks.stagePackMarket.mockResolvedValue({
+    path: '/tmp/example.dspack',
+    preview: { name: 'example', displayName: 'Example', blocked: [] },
+  })
+  await usePackStore.getState().pickMarketPack(marketPack)
+  expect(mocks.stagePackMarket).toHaveBeenCalledWith(marketPack)
+  expect(usePackStore.getState()).toMatchObject({
+    step: 'preview',
+    mode: 'community',
+    previewState: 'ready',
+    name: 'Example',
+  })
+  expect(mocks.installCommunityPack).not.toHaveBeenCalled()
+  expect(mocks.admit).not.toHaveBeenCalled()
+})
+
+it('a failed or discarded market transfer does not leave an installable path', async () => {
+  mocks.stagePackMarket.mockRejectedValueOnce(new Error('目录不一致'))
+  await usePackStore.getState().pickMarketPack(marketPack)
+  expect(usePackStore.getState().previewError).toContain('目录不一致')
+  expect(usePackStore.getState().path).toBeNull()
+  usePackStore.getState().back()
+  let resolve!: (value: { path: string }) => void
+  mocks.stagePackMarket.mockImplementationOnce(() => new Promise((finish) => { resolve = finish }))
+  const pending = usePackStore.getState().pickMarketPack(marketPack)
+  usePackStore.getState().back()
+  resolve({ path: '/tmp/example.dspack' })
+  await pending
+  expect(usePackStore.getState()).toMatchObject({ step: 'pick', path: null })
+  expect(mocks.installCommunityPack).not.toHaveBeenCalled()
 })

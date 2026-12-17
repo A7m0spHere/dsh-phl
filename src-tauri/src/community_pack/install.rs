@@ -37,8 +37,7 @@ pub struct CommunityInstallRequest {
     /// instance needsDependencies and `prepare` finishes it later.
     #[serde(default = "default_true")]
     pub install_dependencies: bool,
-    /// Ignore missing/blocking diagnostics after they were shown? Never:
-    /// community packs install only through a clean plan.
+    /// Legacy IPC input. Cannot override blocked community-pack previews.
     #[serde(default)]
     pub allow_missing: bool,
 }
@@ -162,11 +161,13 @@ pub(crate) async fn install_inner(
     if preview.pack_sha256 != req.pack_sha256 {
         return Err("包内容与预览时不一致（哈希不同）：请重新预览后再安装".into());
     }
-    if !preview.blocked.is_empty() && !req.allow_missing {
-        return Err(format!(
-            "该包存在无法支持的项，拒绝导入：{}",
-            preview.blocked.join("；")
-        ));
+    if !preview.blocked.is_empty() {
+        let reason = if req.allow_missing {
+            "社区整合包的阻断项不能跳过"
+        } else {
+            "该包存在无法支持的项，拒绝导入"
+        };
+        return Err(format!("{reason}：{}", preview.blocked.join("；")));
     }
     if req.dsh_version.trim().is_empty() {
         return Err("未指定目标 DSH 版本（包未固定版本时必须显式选择）".into());
@@ -184,26 +185,32 @@ pub(crate) async fn install_inner(
     }
 
     let id = sanitize_segment(&req.instance.id, "实例 id")?;
+    let parent = crate::instances::instances_root(root);
     let dest = crate::instances::instance_dir(root, &id)?;
-    if dest.exists() {
-        return Err(format!("实例目录已存在: {id}"));
-    }
-    let staging = crate::instances::instances_root(root).join(format!(".phl-packc-{id}"));
-    let _ = tokio::fs::remove_dir_all(&staging).await;
+    require_new_instance_path(&dest, &id)?;
+    crate::paths::ensure_under_root(root, &parent)?;
+    std::fs::create_dir_all(&parent).map_err(|e| format!("无法打开实例目录: {e}"))?;
+    crate::paths::ensure_under_root(root, &parent)?;
+    // The unique staging directory cleans up on any pre-commit error. The
+    // worker owns it while writing, even if its async caller is dropped.
+    let staging = tempfile::Builder::new()
+        .prefix(".phl-packc-")
+        .tempdir_in(&parent)
+        .map_err(|e| format!("无法暂存社区整合包: {e}"))?;
 
     task.set_phase("extracting");
-    let extract_report = tokio::task::spawn_blocking({
+    let staging = tokio::task::spawn_blocking({
         let pack_path = pack_path.clone();
-        let staging = staging.clone();
         let preview = preview.clone();
         let flag = Arc::clone(flag);
-        move || -> Result<(usize, usize), String> {
-            let (mut archive, manifest, _cv, _hash, _sz) = super::plan::open_pack(&pack_path)?;
-            let home = staging.join("dsh-home");
+        move || -> Result<tempfile::TempDir, String> {
+            let (mut archive, manifest, _cv, hash, _sz) = super::plan::open_pack(&pack_path)?;
+            if hash != preview.pack_sha256 {
+                return Err("包内容在提取前发生变化：请重新预览后再安装".into());
+            }
+            let home = staging.path().join("dsh-home");
             let profile = home.join("profiles").join("web");
             let mut running = 0u64;
-            let mut overrides = 0usize;
-            let mut home_n = 0usize;
             let mut claimed_targets: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
             for i in 0..archive.len() {
@@ -249,11 +256,6 @@ pub(crate) async fn install_inner(
                 }
                 let dest = home.join(&target_rel);
                 extract_entry(&mut archive, i, &dest, &mut running)?;
-                if namespace == "overrides" {
-                    overrides += 1;
-                } else {
-                    home_n += 1;
-                }
             }
 
             // The authoritative machine files, rebuilt unconditionally:
@@ -273,12 +275,11 @@ pub(crate) async fn install_inner(
                 serde_json::to_vec_pretty(&package_json).map_err(|e| e.to_string())?,
             )
             .map_err(|e| format!("无法写入 package.json: {e}"))?;
-            Ok((overrides, home_n))
+            Ok(staging)
         }
     })
     .await
     .map_err(|e| e.to_string())??;
-    let _ = extract_report;
 
     // The copy's manifest: pack provenance, PHL bindings.
     let mut manifest = req.instance.clone();
@@ -312,17 +313,18 @@ pub(crate) async fn install_inner(
         stage: "needsDependencies".into(),
     };
     std::fs::write(
-        staging.join("phl-import.json"),
+        staging.path().join("phl-import.json"),
         serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    if let Err(e) = crate::instances::manifest::write_manifest(&staging, &manifest).await {
-        let _ = tokio::fs::remove_dir_all(&staging).await;
-        return Err(e);
+    crate::instances::manifest::write_manifest(staging.path(), &manifest).await?;
+    if flag.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("cancelled".into());
     }
-    tokio::fs::rename(&staging, &dest)
-        .await
-        .map_err(|e| format!("无法放置实例目录: {e}"))?;
+    // The command holds the instance-id lock; recheck at the commit point.
+    require_new_instance_path(&dest, &id)?;
+    std::fs::rename(staging.path(), &dest).map_err(|e| format!("无法放置实例目录: {e}"))?;
+    let _ = staging.keep();
 
     // COMMIT POINT — the instance exists from here on. Phase-B failures do
     // not delete it; they leave it needsDependencies and retriable in place.
@@ -348,6 +350,14 @@ pub(crate) async fn install_inner(
         }
     }
     Ok(outcome)
+}
+
+fn require_new_instance_path(dest: &Path, id: &str) -> Result<(), String> {
+    match std::fs::symlink_metadata(dest) {
+        Ok(_) => Err(format!("实例目录已存在: {id}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("无法核对目标实例目录: {e}")),
+    }
 }
 
 /// The dependency map exactly as the rebuilt package.json carries it — the

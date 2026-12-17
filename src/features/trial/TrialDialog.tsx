@@ -77,6 +77,7 @@ export function TrialDialog() {
   const [reportError, setReportError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [stopping, setStopping] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
   const requestRef = useRef(0)
   /** Kept alive so the progress step's 取消 button can actually abort. */
   const createControllerRef = useRef<AbortController | null>(null)
@@ -103,6 +104,7 @@ export function TrialDialog() {
     setReportError(null)
     setError(null)
     setStopping(false)
+    setCancelling(false)
   }, [sourceId])
 
   /**
@@ -252,7 +254,7 @@ export function TrialDialog() {
   const sourceName = source?.name ?? sourceId
 
   const create = async () => {
-    if (!source) return
+    if (!source || createControllerRef.current) return
     // The plan gate, in the UI: without a plan that belongs to the options on
     // screen there is nothing the backend would accept (R3-01).
     if (!plan || plan.key !== planKey) {
@@ -305,6 +307,7 @@ export function TrialDialog() {
       }
     } finally {
       createControllerRef.current = null
+      setCancelling(false)
     }
   }
 
@@ -348,10 +351,12 @@ export function TrialDialog() {
   }
 
   const onCancelCreate = () => {
-    createControllerRef.current?.abort()
-    setStep('configure')
-    setProgress(null)
-    useUIStore.getState().toast({ kind: 'info', title: '正在取消…', message: '取消前完成的复制不会保留半个实例' })
+    const controller = createControllerRef.current
+    if (!controller || controller.signal.aborted) return
+    // Only the backend knows whether the staging rename already committed.
+    // Keep the wizard on this step until it returns cancellation or a copy.
+    setCancelling(true)
+    controller.abort()
   }
 
   const onStopSource = async () => {
@@ -641,7 +646,10 @@ export function TrialDialog() {
             {step === 'progress' && (
               <div className="space-y-2 py-6">
                 <p className="flex items-center gap-2 text-sm text-ink-muted">
-                  <Spinner size={14} /> 正在复制环境（源已锁定，复制完成前不会修改）…
+                  <Spinner size={14} />
+                  <span role="status">
+                    {cancelling ? '正在确认取消结果；若副本已经创建，会保留完整副本。' : '正在复制环境，源实例保持锁定…'}
+                  </span>
                 </p>
                 <div className="h-1.5 overflow-hidden rounded-full bg-surface-sunken">
                   <div
@@ -653,8 +661,8 @@ export function TrialDialog() {
                   {formatBytes(progress?.bytesDone ?? 0)}{progress?.bytesTotal ? ` / ${formatBytes(progress.bytesTotal)}` : ''}
                 </p>
                 <div className="flex justify-end">
-                  <Button variant="secondary" onClick={onCancelCreate}>
-                    取消
+                  <Button variant="secondary" onClick={onCancelCreate} disabled={cancelling}>
+                    {cancelling ? '正在取消…' : '取消'}
                   </Button>
                 </div>
               </div>

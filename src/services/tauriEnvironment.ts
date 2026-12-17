@@ -34,8 +34,11 @@ async function createTrial(
   try {
     return await desktop.createTrial(transferId, req, onProgress)
   } catch (err) {
-    if (signal.aborted) throw new Cancelled()
-    throw err instanceof Error ? err : new Error(String(err))
+    const error = err instanceof Error ? err : new Error(String(err))
+    // A request to cancel does not prove the operation was cancelled.
+    // Surface unexpected backend failures even if the user pressed Cancel.
+    if (error.message === 'cancelled') throw new Cancelled()
+    throw error
   } finally {
     signal.removeEventListener('abort', onAbort)
   }
