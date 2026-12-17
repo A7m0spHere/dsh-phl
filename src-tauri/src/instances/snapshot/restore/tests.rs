@@ -234,6 +234,26 @@ async fn promoted_rollback_recovers_version_bindings_and_preserves_live_conversa
     crate::instances::manifest::write_manifest(&f.dir(), &current)
         .await
         .unwrap();
+    // Targets verified by the original restore can be removed before the
+    // manual replay. Each missing target must leave the backup and bindings
+    // intact so the user can install that dependency and retry.
+    for path in [
+        f.root.join("versions/0.1.0/lib/bin.js"),
+        crate::launch::runtime_bin_dir(&f.root, "node-22").join(crate::launch::node_binary()),
+    ] {
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            super::super::recover_instance_restore(&f.root, &processes, &registry, &locks, ID)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            load_manifest(&f.dir(), ID).await.unwrap().version_id,
+            current.version_id
+        );
+        assert!(f.stage().join(JOURNAL).is_file() && f.backup().exists());
+        write(&path, b"fixture");
+    }
     let recovered = crate::instances::recovery::recover(&f.root, &processes, &registry, &locks, ID)
         .await
         .unwrap();

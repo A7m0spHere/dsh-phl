@@ -905,6 +905,7 @@ pub(crate) async fn prepare_pack_dependencies_inner(
                 // that slipped in before locking, or a source that stopped
                 // being a community import, refuses here.
                 crate::instances::snapshot::ensure_not_running(processes, &instance_id_owned)?;
+                crate::instances::recovery::ensure_writable(&root, &instance_id_owned).await?;
                 let fresh = crate::instances::read_manifest(&dir)
                     .await
                     .ok_or_else(|| "实例清单在操作期间不可读".to_string())?;
