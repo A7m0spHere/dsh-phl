@@ -344,27 +344,23 @@ async fn install_inner_with_node(
     // not delete it; they leave it needsDependencies and retriable in place.
     crate::instances::invalidate_disk_usage(&dest);
 
-    let mut outcome = CommunityInstallOutcome {
-        record: crate::instances::build_record(&dest, manifest).await,
-        readiness: "needsDependencies".into(),
-        dependencies_installed: 0,
-        dependency_failures: Vec::new(),
-        sessions_imported: 0,
-    };
-
-    if req.install_dependencies {
+    let (readiness, dependencies_installed, dependency_failures) = if req.install_dependencies {
         match prepare_dependencies_for_selected_node(task, flag, &dest, on_progress, npm_node).await
         {
-            Ok(count) => {
-                outcome.dependencies_installed = count;
-                outcome.readiness = "readyToLaunch".into();
-            }
-            Err(failures) => {
-                outcome.dependency_failures = failures;
-            }
+            Ok(count) => ("readyToLaunch", count, Vec::new()),
+            Err(failures) => ("needsDependencies", 0, failures),
         }
-    }
-    Ok(outcome)
+    } else {
+        ("needsDependencies", 0, Vec::new())
+    };
+    // Phase B updates the import marker read by build_record.
+    Ok(CommunityInstallOutcome {
+        record: crate::instances::build_record(&dest, manifest).await,
+        readiness: readiness.into(),
+        dependencies_installed,
+        dependency_failures,
+        sessions_imported: 0,
+    })
 }
 
 fn require_new_instance_path(dest: &Path, id: &str) -> Result<(), String> {

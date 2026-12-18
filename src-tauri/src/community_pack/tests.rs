@@ -456,6 +456,7 @@ async fn install_maps_overrides_and_home_without_dependencies() {
     // Dependency-free pack: nothing to install, ready.
     assert_eq!(outcome.dependencies_installed, 0);
     assert_eq!(outcome.readiness, "readyToLaunch");
+    assert_eq!(outcome.record.readiness.as_deref(), Some("readyToLaunch"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
