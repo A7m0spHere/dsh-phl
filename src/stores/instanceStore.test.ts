@@ -173,6 +173,21 @@ describe('process panel controls', () => {
     expect(useInstanceStore.getState().stoppingAll).toBe(false)
   })
 
+  it('shares one stop-all operation and final result across callers', async () => {
+    let finishStop!: () => void
+    mocks.stop.mockImplementation(() => new Promise<void>((resolve) => { finishStop = resolve }))
+    const store = useInstanceStore.getState()
+    const first = store.stopAll()
+    const second = store.stopAll()
+    await vi.waitFor(() => expect(mocks.stop).toHaveBeenCalledTimes(1))
+    finishStop()
+
+    expect(await Promise.all([first, second])).toEqual([[], []])
+    expect(second).toBe(first)
+    expect(mocks.stop).toHaveBeenCalledTimes(1)
+    expect(useInstanceStore.getState().stoppingAll).toBe(false)
+  })
+
   it('reports partial stop-all failure without clearing the surviving process', async () => {
     useInstanceStore.setState({ instances: [instance, { ...instance, id: 'mate' }], states: { test: running, mate: { ...running, pid: 222 } } })
     mocks.stop.mockImplementation(async (target: Instance) => {
@@ -185,6 +200,25 @@ describe('process panel controls', () => {
 })
 
 describe('instance lifecycle', () => {
+  it('keeps process exits received while reloading instances', async () => {
+    const mate = { ...instance, id: 'mate', port: 3081 }
+    useInstanceStore.setState({
+      instances: [instance, mate],
+      states: { test: { ...running, startedAt: undefined }, mate: { ...running, pid: 222 } },
+    })
+    let finishList!: (rows: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise<Instance[]>((resolve) => { finishList = resolve }))
+    const store = useInstanceStore.getState()
+    const reloading = store.reload()
+    mocks.onExit!({ instanceId: 'test', pid: 123, code: 7 })
+    finishList([instance, mate])
+    await reloading
+
+    expect(store.stateOf('test')).toMatchObject({ status: 'stopped', lastExit: { code: 7 } })
+    expect(store.portsInUse().has(instance.port)).toBe(false)
+    expect(store.stateOf('mate')).toMatchObject({ status: 'running', pid: 222 })
+  })
+
   it('keeps a failed stop tracked with its URL, port and original start time', async () => {
     mocks.stop.mockRejectedValue(new Error('access denied'))
     expect(await useInstanceStore.getState().stop('test')).toBe(false)
