@@ -426,6 +426,44 @@ describe('instance lifecycle', () => {
 describe('snapshot copy operations', () => {
   const stopped = () => useInstanceStore.setState({ states: { test: { status: 'stopped' } } })
 
+  it('surfaces pending recovery after a failed restore without retrying it', async () => {
+    stopped()
+    mocks.listInstances.mockClear()
+    mocks.listInstances.mockResolvedValueOnce([{ ...instance, snapshotRecovery: 'pending cleanup' }])
+    mocks.restoreSnapshot.mockRejectedValueOnce(new Error('restore cleanup failed'))
+
+    await useInstanceStore.getState().restoreSnapshot(instance.id, 'snap-1')
+
+    expect(mocks.listInstances).toHaveBeenCalledOnce()
+    expect(useInstanceStore.getState().byId(instance.id)?.snapshotRecovery).toBe('pending cleanup')
+    expect(mocks.recoverInstanceTransactions).not.toHaveBeenCalled()
+    expect(mocks.saveInstance).not.toHaveBeenCalled()
+    expect(mocks.toast).toHaveBeenCalledWith({
+      kind: 'error', title: '还原快照失败', message: 'restore cleanup failed',
+    })
+  })
+
+  it('keeps the restore error when refreshing recovery status also fails', async () => {
+    stopped()
+    mocks.listInstances.mockClear()
+    const readError = new Error('status read failed')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mocks.listInstances.mockRejectedValueOnce(readError)
+    mocks.restoreSnapshot.mockRejectedValueOnce(new Error('restore failed'))
+    try {
+      await useInstanceStore.getState().restoreSnapshot(instance.id, 'snap-1')
+      expect(mocks.listInstances).toHaveBeenCalledOnce()
+      expect(mocks.recoverInstanceTransactions).not.toHaveBeenCalled()
+      expect(useInstanceStore.getState().snapshotOps[instance.id]).toBeUndefined()
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({
+        kind: 'error', title: '还原快照失败', message: 'restore failed',
+      })
+      expect(warn).toHaveBeenCalledWith('[phl] snapshot status refresh failed', readError)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('restore marks itself busy, streams progress, and blocks a second copy', async () => {
     stopped()
     let release!: () => void
