@@ -51,6 +51,7 @@ export function createLifecycleActions(
   const pendingStops = new Map<string, Promise<boolean>>()
   const pendingRestarts = new Map<string, Promise<boolean>>()
   let stopGeneration = 0
+  let pendingStopAll: Promise<string[]> | undefined
   const exitedDuringStop = new Set<string>()
   const exitedDuringLaunch = new Map<string, { pid: number; code: number | null }>()
   let exitListenerBound = false
@@ -367,14 +368,11 @@ export function createLifecycleActions(
       }
     },
 
-    async stopAll(): Promise<string[]> {
-      if (get().stoppingAll) return get().instances.filter((instance) => {
-        const status = get().stateOf(instance.id).status
-        return status === 'running' || status === 'starting' || status === 'stopping'
-      }).map((instance) => instance.id)
-      set({ stoppingAll: true })
+    stopAll(): Promise<string[]> {
+      if (pendingStopAll) return pendingStopAll
       stopGeneration += 1
-      try {
+      // Publish the shared operation before notifying store subscribers.
+      pendingStopAll = Promise.resolve().then(async () => {
         for (const controller of launchControllers.values()) controller.abort()
         await Promise.allSettled([...pendingLaunches.values(), ...pendingRestarts.values(), ...pendingStops.values()])
         const running = get().instances.filter((instance) => get().stateOf(instance.id).status === 'running')
@@ -383,9 +381,12 @@ export function createLifecycleActions(
           const status = get().stateOf(instance.id).status
           return status === 'running' || status === 'starting' || status === 'stopping'
         }).map((instance) => instance.id)
-      } finally {
+      }).finally(() => {
+        pendingStopAll = undefined
         set({ stoppingAll: false })
-      }
+      })
+      set({ stoppingAll: true })
+      return pendingStopAll
     },
 
     /** Called from `load()`; the latches make repeat calls no-ops. */

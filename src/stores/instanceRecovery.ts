@@ -24,9 +24,12 @@ export async function retryInstanceRecovery(id: string): Promise<'recovered' | '
 }
 
 /** Refresh information after another operation fails, without ever recovering. */
-export async function refreshInstanceRecoveries(): Promise<void> {
+export async function refreshInstanceRecoveries(instanceId?: string): Promise<void> {
   const root = useSettingsStore.getState().root
-  const records = new Map((await repository.listInstances()).map((instance) => [instance.id, instance]))
+  const instances = await repository.listInstances()
+  const records = new Map(instances
+    .filter((instance) => instanceId === undefined || instance.id === instanceId)
+    .map((instance) => [instance.id, instance]))
   if (useSettingsStore.getState().root === root) applyRecoveryRecords(records)
 }
 

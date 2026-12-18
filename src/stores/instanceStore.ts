@@ -163,9 +163,13 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     lifecycle.ensureExitListener()
     try {
       const instances = await repository.listInstances()
-      const states: Record<string, InstanceRuntimeState> = {}
-      for (const i of instances) states[i.id] = { status: 'stopped' }
-      set({ instances, states, loaded: true })
+      // A process can exit while the list request is in flight. Merge the
+      // current runtime states at commit, in the same update as the rows.
+      set((current) => {
+        const states: Record<string, InstanceRuntimeState> = {}
+        for (const i of instances) states[i.id] = current.states[i.id] ?? STOPPED
+        return { instances, states, loaded: true }
+      })
     } catch (err) {
       // Leaving the latch set would wedge instance loading for the rest of
       // the session with no way back — a retry has to remain possible.
@@ -194,14 +198,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
   async reload() {
     loadStarted = false
     set({ loaded: false })
-    const previous = get().states
     await get().load()
-    const instances = get().instances
-    const merged: Record<string, InstanceRuntimeState> = {}
-    for (const i of instances) {
-      merged[i.id] = previous[i.id] ?? { status: 'stopped' }
-    }
-    set({ states: merged })
   },
 
   async adoptPreviousSession() {

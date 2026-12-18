@@ -173,6 +173,21 @@ describe('process panel controls', () => {
     expect(useInstanceStore.getState().stoppingAll).toBe(false)
   })
 
+  it('shares one stop-all operation and final result across callers', async () => {
+    let finishStop!: () => void
+    mocks.stop.mockImplementation(() => new Promise<void>((resolve) => { finishStop = resolve }))
+    const store = useInstanceStore.getState()
+    const first = store.stopAll()
+    const second = store.stopAll()
+    await vi.waitFor(() => expect(mocks.stop).toHaveBeenCalledTimes(1))
+    finishStop()
+
+    expect(await Promise.all([first, second])).toEqual([[], []])
+    expect(second).toBe(first)
+    expect(mocks.stop).toHaveBeenCalledTimes(1)
+    expect(useInstanceStore.getState().stoppingAll).toBe(false)
+  })
+
   it('reports partial stop-all failure without clearing the surviving process', async () => {
     useInstanceStore.setState({ instances: [instance, { ...instance, id: 'mate' }], states: { test: running, mate: { ...running, pid: 222 } } })
     mocks.stop.mockImplementation(async (target: Instance) => {
@@ -185,6 +200,25 @@ describe('process panel controls', () => {
 })
 
 describe('instance lifecycle', () => {
+  it('keeps process exits received while reloading instances', async () => {
+    const mate = { ...instance, id: 'mate', port: 3081 }
+    useInstanceStore.setState({
+      instances: [instance, mate],
+      states: { test: { ...running, startedAt: undefined }, mate: { ...running, pid: 222 } },
+    })
+    let finishList!: (rows: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise<Instance[]>((resolve) => { finishList = resolve }))
+    const store = useInstanceStore.getState()
+    const reloading = store.reload()
+    mocks.onExit!({ instanceId: 'test', pid: 123, code: 7 })
+    finishList([instance, mate])
+    await reloading
+
+    expect(store.stateOf('test')).toMatchObject({ status: 'stopped', lastExit: { code: 7 } })
+    expect(store.portsInUse().has(instance.port)).toBe(false)
+    expect(store.stateOf('mate')).toMatchObject({ status: 'running', pid: 222 })
+  })
+
   it('keeps a failed stop tracked with its URL, port and original start time', async () => {
     mocks.stop.mockRejectedValue(new Error('access denied'))
     expect(await useInstanceStore.getState().stop('test')).toBe(false)
@@ -425,6 +459,69 @@ describe('instance lifecycle', () => {
 
 describe('snapshot copy operations', () => {
   const stopped = () => useInstanceStore.setState({ states: { test: { status: 'stopped' } } })
+
+  it('does not overwrite a peer recovered while the failed restore refresh is in flight', async () => {
+    stopped()
+    const peer = { ...instance, id: 'peer', port: 3081, snapshotRecovery: 'pending peer cleanup' }
+    const recoveredPeer = { ...peer, snapshotRecovery: undefined, versionId: 'dsh-2' }
+    useInstanceStore.setState({ instances: [instance, peer] })
+    mocks.listInstances.mockClear()
+    let finishList!: (rows: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise<Instance[]>((resolve) => { finishList = resolve }))
+    mocks.restoreSnapshot.mockRejectedValueOnce(new Error('restore cleanup failed'))
+    mocks.recoverInstanceTransactions.mockResolvedValueOnce([recoveredPeer])
+
+    const restore = useInstanceStore.getState().restoreSnapshot(instance.id, 'snap-1')
+    await vi.waitFor(() => expect(mocks.listInstances).toHaveBeenCalledOnce())
+    const recovery = await retryInstanceRecovery(peer.id)
+    finishList([{ ...instance, snapshotRecovery: 'pending cleanup' }, peer])
+    await restore
+
+    expect(recovery).toBe('recovered')
+    expect(mocks.recoverInstanceTransactions).toHaveBeenCalledExactlyOnceWith(peer.id)
+    expect(useInstanceStore.getState().byId(instance.id)?.snapshotRecovery).toBe('pending cleanup')
+    expect(useInstanceStore.getState().byId(peer.id)).toMatchObject({
+      snapshotRecovery: undefined, versionId: recoveredPeer.versionId,
+    })
+  })
+
+  it('surfaces pending recovery after a failed restore without retrying it', async () => {
+    stopped()
+    mocks.listInstances.mockClear()
+    mocks.listInstances.mockResolvedValueOnce([{ ...instance, snapshotRecovery: 'pending cleanup' }])
+    mocks.restoreSnapshot.mockRejectedValueOnce(new Error('restore cleanup failed'))
+
+    await useInstanceStore.getState().restoreSnapshot(instance.id, 'snap-1')
+
+    expect(mocks.listInstances).toHaveBeenCalledOnce()
+    expect(useInstanceStore.getState().byId(instance.id)?.snapshotRecovery).toBe('pending cleanup')
+    expect(mocks.recoverInstanceTransactions).not.toHaveBeenCalled()
+    expect(mocks.saveInstance).not.toHaveBeenCalled()
+    expect(mocks.toast).toHaveBeenCalledWith({
+      kind: 'error', title: '还原快照失败', message: 'restore cleanup failed',
+    })
+  })
+
+  it('keeps the restore error when refreshing recovery status also fails', async () => {
+    stopped()
+    mocks.listInstances.mockClear()
+    const readError = new Error('status read failed')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mocks.listInstances.mockRejectedValueOnce(readError)
+    mocks.restoreSnapshot.mockRejectedValueOnce(new Error('restore failed'))
+    try {
+      await useInstanceStore.getState().restoreSnapshot(instance.id, 'snap-1')
+      expect(mocks.listInstances).toHaveBeenCalledOnce()
+      expect(mocks.recoverInstanceTransactions).not.toHaveBeenCalled()
+      expect(useInstanceStore.getState().snapshotOps[instance.id]).toBeUndefined()
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({
+        kind: 'error', title: '还原快照失败', message: 'restore failed',
+      })
+      expect(warn).toHaveBeenCalledWith('[phl] snapshot status refresh failed', readError)
+    } finally {
+      warn.mockRestore()
+    }
+  })
 
   it('restore marks itself busy, streams progress, and blocks a second copy', async () => {
     stopped()

@@ -158,6 +158,11 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
           useUIStore
             .getState()
             .toast({ kind: 'error', title: '还原快照失败', message: parseThrownError(err).message })
+          // A failed restore may leave a pending transaction. Refresh status
+          // without performing recovery; the user still chooses whether to retry.
+          await import('./instanceRecovery')
+            .then(({ refreshInstanceRecoveries }) => refreshInstanceRecoveries(id))
+            .catch((error: unknown) => console.warn('[phl] snapshot status refresh failed', error))
         }
       } finally {
         snapshotControllers.delete(id)
