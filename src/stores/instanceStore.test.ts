@@ -460,6 +460,31 @@ describe('instance lifecycle', () => {
 describe('snapshot copy operations', () => {
   const stopped = () => useInstanceStore.setState({ states: { test: { status: 'stopped' } } })
 
+  it('does not overwrite a peer recovered while the failed restore refresh is in flight', async () => {
+    stopped()
+    const peer = { ...instance, id: 'peer', port: 3081, snapshotRecovery: 'pending peer cleanup' }
+    const recoveredPeer = { ...peer, snapshotRecovery: undefined, versionId: 'dsh-2' }
+    useInstanceStore.setState({ instances: [instance, peer] })
+    mocks.listInstances.mockClear()
+    let finishList!: (rows: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise<Instance[]>((resolve) => { finishList = resolve }))
+    mocks.restoreSnapshot.mockRejectedValueOnce(new Error('restore cleanup failed'))
+    mocks.recoverInstanceTransactions.mockResolvedValueOnce([recoveredPeer])
+
+    const restore = useInstanceStore.getState().restoreSnapshot(instance.id, 'snap-1')
+    await vi.waitFor(() => expect(mocks.listInstances).toHaveBeenCalledOnce())
+    const recovery = await retryInstanceRecovery(peer.id)
+    finishList([{ ...instance, snapshotRecovery: 'pending cleanup' }, peer])
+    await restore
+
+    expect(recovery).toBe('recovered')
+    expect(mocks.recoverInstanceTransactions).toHaveBeenCalledExactlyOnceWith(peer.id)
+    expect(useInstanceStore.getState().byId(instance.id)?.snapshotRecovery).toBe('pending cleanup')
+    expect(useInstanceStore.getState().byId(peer.id)).toMatchObject({
+      snapshotRecovery: undefined, versionId: recoveredPeer.versionId,
+    })
+  })
+
   it('surfaces pending recovery after a failed restore without retrying it', async () => {
     stopped()
     mocks.listInstances.mockClear()

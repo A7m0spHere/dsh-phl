@@ -161,7 +161,7 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
           // A failed restore may leave a pending transaction. Refresh status
           // without performing recovery; the user still chooses whether to retry.
           await import('./instanceRecovery')
-            .then(({ refreshInstanceRecoveries }) => refreshInstanceRecoveries())
+            .then(({ refreshInstanceRecoveries }) => refreshInstanceRecoveries(id))
             .catch((error: unknown) => console.warn('[phl] snapshot status refresh failed', error))
         }
       } finally {
