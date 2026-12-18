@@ -141,13 +141,24 @@ pub async fn preview_community_pack(
         .map_err(|e| e.to_string())?
 }
 
-#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) async fn install_inner(
     root: &Path,
     task: &crate::resources::Task,
     flag: &Arc<AtomicBool>,
     req: CommunityInstallRequest,
     on_progress: &(dyn Fn(f64) + Send + Sync),
+) -> Result<CommunityInstallOutcome, String> {
+    install_inner_with_node(root, task, flag, req, on_progress, None).await
+}
+
+async fn install_inner_with_node(
+    root: &Path,
+    task: &crate::resources::Task,
+    flag: &Arc<AtomicBool>,
+    req: CommunityInstallRequest,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+    npm_node: Option<&Path>,
 ) -> Result<CommunityInstallOutcome, String> {
     let pack_path = PathBuf::from(&req.path);
     // Re-validate against the previewed bytes first: anything else would be
@@ -219,6 +230,9 @@ pub(crate) async fn install_inner(
                 }
                 let name = {
                     let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                    if entry.is_dir() {
+                        continue; // Parent paths are created only for validated files.
+                    }
                     entry.name().map_err(|e| e.to_string())?.into_owned()
                 };
                 let namespace = if name.starts_with("overrides/") {
@@ -249,7 +263,7 @@ pub(crate) async fn install_inner(
                 };
                 // CR-03: live re-check — the preview already blocked known
                 // collisions, but the plan is only as good as its re-check.
-                if !claimed_targets.insert(target_rel.clone()) {
+                if !claimed_targets.insert(super::archive_target_key(&target_rel)) {
                     return Err(format!(
                         "多个归档条目映射到同一目标文件 {target_rel}：拒绝导入"
                     ));
@@ -330,26 +344,23 @@ pub(crate) async fn install_inner(
     // not delete it; they leave it needsDependencies and retriable in place.
     crate::instances::invalidate_disk_usage(&dest);
 
-    let mut outcome = CommunityInstallOutcome {
-        record: crate::instances::build_record(&dest, manifest).await,
-        readiness: "needsDependencies".into(),
-        dependencies_installed: 0,
-        dependency_failures: Vec::new(),
-        sessions_imported: 0,
-    };
-
-    if req.install_dependencies {
-        match prepare_dependencies(root, task, flag, &dest, on_progress).await {
-            Ok(count) => {
-                outcome.dependencies_installed = count;
-                outcome.readiness = "readyToLaunch".into();
-            }
-            Err(failures) => {
-                outcome.dependency_failures = failures;
-            }
+    let (readiness, dependencies_installed, dependency_failures) = if req.install_dependencies {
+        match prepare_dependencies_for_selected_node(task, flag, &dest, on_progress, npm_node).await
+        {
+            Ok(count) => ("readyToLaunch", count, Vec::new()),
+            Err(failures) => ("needsDependencies", 0, failures),
         }
-    }
-    Ok(outcome)
+    } else {
+        ("needsDependencies", 0, Vec::new())
+    };
+    // Phase B updates the import marker read by build_record.
+    Ok(CommunityInstallOutcome {
+        record: crate::instances::build_record(&dest, manifest).await,
+        readiness: readiness.into(),
+        dependencies_installed,
+        dependency_failures,
+        sessions_imported: 0,
+    })
 }
 
 fn require_new_instance_path(dest: &Path, id: &str) -> Result<(), String> {
@@ -378,100 +389,26 @@ fn planned_dependencies_map(
     deps
 }
 
-/// Phase B: materialise the profile's pinned dependencies with the version
-/// pipeline's npm (fixed argv, --ignore-scripts). Runs against an *existing*
+/// Phase B: prepare the profile's pinned registry dependencies with the
+/// community npm runner (fixed sources and no lifecycle scripts). Runs against an *existing*
 /// instance directory and is retriable in place; it never creates anything.
 ///
 /// Before npm runs, the on-disk package.json is verified against the plan
 /// recorded in `phl-import.json` — a file that drifted from the approved
 /// dependency set fails here instead of executing an unplanned install
 /// (CR-02/D15).
-async fn prepare_dependencies(
-    root: &Path,
+async fn prepare_dependencies_for_selected_node(
     task: &crate::resources::Task,
     flag: &Arc<AtomicBool>,
     instance_dir: &Path,
     on_progress: &(dyn Fn(f64) + Send + Sync),
-) -> Result<usize, Vec<String>> {
-    prepare_dependencies_with_resolver(
-        root,
-        task,
-        flag,
-        instance_dir,
-        on_progress,
-        &GithubShortShaResolver,
-    )
-    .await
-}
-
-/// The git short-SHA resolver, as a trait so tests can stub it (R2-01).
-pub(crate) trait ShortShaResolver: Send + Sync {
-    fn resolve<'a>(
-        &'a self,
-        repo: &'a str,
-        pin: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>>;
-}
-
-struct GithubShortShaResolver;
-
-impl ShortShaResolver for GithubShortShaResolver {
-    fn resolve<'a>(
-        &'a self,
-        repo: &'a str,
-        pin: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>> {
-        Box::pin(async move { resolve_short_commit_via_api(repo, pin).await })
-    }
-}
-
-/// Phase B with an injectable git short-SHA resolver: production uses the
-/// GitHub API, tests use controlled stubs (R2-01).
-async fn prepare_dependencies_with_resolver(
-    root: &Path,
-    task: &crate::resources::Task,
-    flag: &Arc<AtomicBool>,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-    resolver: &dyn ShortShaResolver,
-) -> Result<usize, Vec<String>> {
-    prepare_dependencies_full(root, task, flag, instance_dir, on_progress, resolver, None).await
-}
-
-/// Variant used by the retry command with a PRE-RESOLVED npm node — the
-/// runtime that node belongs to is what the command locked (R2-06).
-async fn prepare_dependencies_with_node(
-    root: &Path,
-    task: &crate::resources::Task,
-    flag: &Arc<AtomicBool>,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-    node: Option<&Path>,
-) -> Result<usize, Vec<String>> {
-    prepare_dependencies_full(
-        root,
-        task,
-        flag,
-        instance_dir,
-        on_progress,
-        &GithubShortShaResolver,
-        node,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn prepare_dependencies_full(
-    root: &Path,
-    task: &crate::resources::Task,
-    flag: &Arc<AtomicBool>,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-    resolver: &dyn ShortShaResolver,
     pre_resolved_node: Option<&Path>,
 ) -> Result<usize, Vec<String>> {
-    let profile = instance_dir.join("dsh-home").join("profiles").join("web");
+    let home = instance_dir.join("dsh-home");
+    let profile = home.join("profiles").join("web");
     let package_json = profile.join("package.json");
+
+    super::validation::reject_local_npm_policy(&home, &profile).await?;
 
     // The import marker is the authority for what phase B may do. A
     // missing or CORRUPT marker is an explicit failure — never an empty
@@ -483,6 +420,11 @@ async fn prepare_dependencies_full(
         Err(e) => return Err(vec![format!("导入记录不可读取: {e}")]),
     };
     let planned = marker.planned_dependencies.clone();
+    if !super::validation::valid_stored_dependency_plan(&planned) {
+        return Err(vec![
+            "导入记录含未经支持的来源或未固定版本，未运行 npm；请重新导入新版整合包".into(),
+        ]);
+    }
 
     let body = match tokio::fs::read_to_string(&package_json).await {
         Ok(body) => body,
@@ -518,11 +460,16 @@ async fn prepare_dependencies_full(
     };
     let parsed: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| vec![format!("profile package.json 解析失败: {e}")])?;
-    let on_disk = parsed
-        .get("dependencies")
-        .and_then(|d| d.as_object())
-        .cloned()
-        .unwrap_or_default();
+    // The profile file is PHL-generated. npm can read other dependency and
+    // policy fields too; an unchanged dependencies map is not enough.
+    let on_disk = match super::validation::approved_profile_dependencies(&parsed, &marker) {
+        Some(dependencies) => dependencies.clone(),
+        None => {
+            return Err(vec![
+                "profile package.json 的字段或 bundle 栈与导入记录不一致，未运行 npm；请核对来源后重新导入".into(),
+            ]);
+        }
+    };
 
     // Verify against the plan recorded at install time.
     if on_disk != planned {
@@ -537,65 +484,22 @@ async fn prepare_dependencies_full(
             .map_err(|m| vec![m]);
     }
 
-    // Brief §10.4: a git pin may be a SHORT commit SHA — resolve it to the
-    // unique full commit before npm runs. The RESOLVED set is written to
-    // package.json AND synced into the marker, so a retry after a network
-    // failure never mistakes its own resolution for user drift (R2-01).
-    let mut resolved = on_disk.clone();
-    for (name, value) in resolved.iter_mut() {
-        let Some(spec) = value.as_str() else { continue };
-        let Some(rest) = spec.strip_prefix("github:") else {
-            continue;
-        };
-        let Some((repo, pin)) = rest.rsplit_once('#') else {
-            continue;
-        };
-        let hex_only = !pin.is_empty() && pin.chars().all(|c| c.is_ascii_hexdigit());
-        if pin.len() < 40 && hex_only {
-            match resolver.resolve(repo, pin).await {
-                Some(full) => *value = serde_json::Value::String(format!("github:{repo}#{full}")),
-                None => {
-                    let failures = vec![format!(
-                        "git 依赖 {name} 的短 SHA {pin} 无法解析为唯一完整 commit，已阻止"
-                    )];
-                    let _ = update_stage(instance_dir, failures.clone(), false);
-                    return Err(failures);
-                }
-            }
-        }
-    }
-    if resolved != on_disk {
-        let mut updated = parsed.clone();
-        if let Some(deps) = updated
-            .get_mut("dependencies")
-            .and_then(|d| d.as_object_mut())
-        {
-            *deps = resolved.clone();
-        }
-        write_json_atomic(
-            &package_json,
-            &serde_json::to_vec_pretty(&updated)
-                .map_err(|e| vec![format!("无法序列化解析后的 package.json: {e}")])?,
-        )?;
-        // Keep the plan in step with the resolution.
-        let mut sync_marker = marker.clone();
-        sync_marker.planned_dependencies = resolved.clone();
-        write_json_atomic(
-            &marker_path,
-            &serde_json::to_vec_pretty(&sync_marker).map_err(|e| vec![e.to_string()])?,
-        )?;
+    if on_disk
+        .values()
+        .any(|v| v.as_str().is_some_and(|s| s.starts_with("github:")))
+    {
+        return Err(vec![
+            "此社区包包含直接 Git 依赖。本版不自动下载或准备 Git 包；请向作者索取仅使用 npm 注册表的版本".into(),
+        ]);
     }
 
     task.set_phase("installingDeps");
-    let node = match pre_resolved_node {
-        Some(node) => node.to_path_buf(),
-        None => crate::versions::dependencies::pick_npm_capable_node(root).ok_or_else(|| {
-            vec!["未找到可用的 npm（需要 PHL 安装的 Runtime 或系统 Node）".to_string()]
-        })?,
-    };
+    let node = pre_resolved_node.ok_or_else(|| {
+        vec![crate::versions::dependencies::COMMUNITY_NPM_RUNTIME_HINT.to_string()]
+    })?;
     let registry_base = "https://registry.npmjs.org";
     let failures: Vec<String> = match crate::versions::dependencies::run_profile_npm_install(
-        &node,
+        node,
         &profile,
         registry_base,
         flag,
@@ -610,7 +514,7 @@ async fn prepare_dependencies_full(
     let stage_ready = failures.is_empty();
     update_stage(instance_dir, failures.clone(), stage_ready).map_err(|e| vec![e])?;
     if failures.is_empty() {
-        Ok(resolved.len())
+        Ok(on_disk.len())
     } else {
         Err(failures)
     }
@@ -628,59 +532,13 @@ fn write_json_atomic(path: &Path, bytes: &[u8]) -> Result<(), Vec<String>> {
 /// command wrapper (the command path is covered by the E2E gate).
 #[cfg(test)]
 pub(crate) async fn prepare_dependencies_for_test(
-    root: &Path,
+    _root: &Path,
     instance_dir: &Path,
     on_progress: &(dyn Fn(f64) + Send + Sync),
 ) -> Result<usize, Vec<String>> {
     let task = crate::instances::trial::tests::task();
     let flag = Arc::new(AtomicBool::new(false));
-    prepare_dependencies(root, &task, &flag, instance_dir, on_progress).await
-}
-
-/// Test hook with a controlled short-SHA resolver (R2-01).
-#[cfg(test)]
-pub(crate) async fn prepare_dependencies_for_test_with(
-    root: &Path,
-    instance_dir: &Path,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-    resolver: &dyn ShortShaResolver,
-) -> Result<usize, Vec<String>> {
-    let task = crate::instances::trial::tests::task();
-    let flag = Arc::new(AtomicBool::new(false));
-    prepare_dependencies_with_resolver(root, &task, &flag, instance_dir, on_progress, resolver)
-        .await
-}
-
-/// Resolves a short commit SHA to the unique full commit via the GitHub
-/// API. `None` = network failure, unknown SHA or ambiguity — the caller
-/// blocks rather than floats (brief §10.4).
-///
-/// Bounded by a TOTAL request timeout, not just the client's connect
-/// timeout: a server that accepts the connection and then stalls the body
-/// would otherwise hold the dependency-prepare task — and its instance
-/// resource lock — forever, with the cancel flag never consulted inside
-/// this await.
-async fn resolve_short_commit_via_api(repo: &str, short: &str) -> Option<String> {
-    let request = async {
-        let client = crate::versions::http_client();
-        let url = format!("https://api.github.com/repos/{repo}/commits/{short}");
-        let value: serde_json::Value = client
-            .get(&url)
-            .header("Accept", "application/vnd.github+json")
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        value.get("sha")?.as_str().map(str::to_string)
-    };
-    tokio::time::timeout(std::time::Duration::from_secs(20), request)
-        .await
-        .ok()
-        .flatten()
+    prepare_dependencies_for_selected_node(&task, &flag, instance_dir, on_progress, None).await
 }
 
 /// Atomically rewrites the import marker's stage/failure fields.
@@ -753,15 +611,21 @@ pub async fn install_community_pack(
             retry_of: None,
         },
     );
+    let runner = req
+        .install_dependencies
+        .then(|| crate::versions::dependencies::pick_community_npm(&root, &req.instance.runtime_id))
+        .flatten();
+    let resources = pack_resources(
+        &id,
+        &req.dsh_version,
+        &req.instance.runtime_id,
+        runner.as_ref().map(|r| r.runtime_id.as_str()),
+    );
     let result = crate::resources::guarded(
         transfer_id.clone(),
         "community-pack-install",
         format!("安装社区整合包 → 实例 {id}"),
-        vec![
-            crate::resources::Resource::Instance(id.clone()),
-            crate::resources::Resource::Version(req.dsh_version.clone()),
-            crate::resources::Resource::Runtime(req.instance.runtime_id.clone()),
-        ],
+        resources,
         Some(flag.clone()),
         &locks,
         &tasks,
@@ -771,7 +635,17 @@ pub async fn install_community_pack(
                 let _ = on_progress
                     .send(crate::versions::ProgressEvent::Extracting { progress: fraction });
             };
-            async move { install_inner(&root, &task, &flag, req, &on_progress).await }
+            async move {
+                install_inner_with_node(
+                    &root,
+                    &task,
+                    &flag,
+                    req,
+                    &on_progress,
+                    runner.as_ref().map(|r| r.node.as_path()),
+                )
+                .await
+            }
         },
     )
     .await;
@@ -803,6 +677,25 @@ pub async fn install_community_pack(
         }
     }
     result
+}
+
+/// Both branches lock the instance, its binding, and the actual separate runner.
+pub(super) fn pack_resources(
+    instance: &str,
+    version: &str,
+    bound: &str,
+    runner: Option<&str>,
+) -> Vec<crate::resources::Resource> {
+    use crate::resources::Resource;
+    let mut resources = vec![
+        Resource::Instance(instance.into()),
+        Resource::Version(version.into()),
+        Resource::Runtime(bound.into()),
+    ];
+    if let Some(runner) = runner.filter(|chosen| *chosen != bound) {
+        resources.push(Resource::Runtime(runner.into()));
+    }
+    resources
 }
 
 /// Retriable phase B for an instance that already exists as
@@ -863,39 +756,30 @@ pub(crate) async fn prepare_pack_dependencies_inner(
     {
         return Err("该实例不是社区整合包导入目标（无导入记录），不能执行依赖安装".into());
     }
-    // The runtime the npm phase will actually use: the instance's own when
-    // it can run npm, otherwise the general pick — locked either way so a
-    // concurrent runtime removal cannot interleave (R2-06).
-    let npm_node = npm_node_for(&root, &manifest.runtime_id);
-    let npm_runtime = npm_node
-        .as_deref()
-        .and_then(|node| runtime_name_of_node(&root, node))
-        .unwrap_or_else(|| manifest.runtime_id.clone());
+    // Protect the exact receiver under the same operation as instance and
+    // bound runtime. No selector runs after this resource list is assembled.
+    let runner = crate::versions::dependencies::pick_community_npm(&root, &manifest.runtime_id);
+    let resources = pack_resources(
+        &instance_id,
+        manifest
+            .version_id
+            .strip_prefix("dsh-")
+            .unwrap_or(&manifest.version_id),
+        &manifest.runtime_id,
+        runner.as_ref().map(|r| r.runtime_id.as_str()),
+    );
 
     let flag = transfers.take(&transfer_id);
     let result = crate::resources::guarded(
         transfer_id.clone(),
         "pack-dependencies",
         format!("安装整合包依赖 {instance_id}"),
-        vec![
-            crate::resources::Resource::Instance(instance_id.clone()),
-            crate::resources::Resource::Version(
-                manifest
-                    .version_id
-                    .strip_prefix("dsh-")
-                    .unwrap_or(&manifest.version_id)
-                    .to_string(),
-            ),
-            crate::resources::Resource::Runtime(manifest.runtime_id.clone()),
-            crate::resources::Resource::Runtime(npm_runtime.clone()),
-        ],
+        resources,
         Some(flag.clone()),
         locks,
         tasks,
         |task| {
-            let root = root.clone();
             let instance_id_owned = instance_id.clone();
-            let npm_node = npm_node.clone();
             let on_progress = move |fraction: f64| {
                 let _ = on_progress
                     .send(crate::versions::ProgressEvent::Extracting { progress: fraction });
@@ -919,13 +803,12 @@ pub(crate) async fn prepare_pack_dependencies_inner(
                     return Err("该实例不是社区整合包导入目标，不能执行依赖安装".into());
                 }
                 Ok(
-                    match prepare_dependencies_with_node(
-                        &root,
+                    match prepare_dependencies_for_selected_node(
                         &task,
                         &flag,
                         &dir,
                         &on_progress,
-                        npm_node.as_deref(),
+                        runner.as_ref().map(|r| r.node.as_path()),
                     )
                     .await
                     {
@@ -951,26 +834,4 @@ pub(crate) async fn prepare_pack_dependencies_inner(
     .await;
     transfers.release(&transfer_id);
     result
-}
-
-/// The node program the npm phase should use: the instance's bound runtime
-/// when it ships npm, the general pick otherwise (R2-06).
-fn npm_node_for(root: &Path, runtime_id: &str) -> Option<PathBuf> {
-    if runtime_id != "node-system" {
-        let bin =
-            crate::launch::runtime_bin_dir(root, runtime_id).join(crate::launch::node_binary());
-        if bin.exists() && crate::versions::dependencies::find_npm_cli(&bin).is_some() {
-            return Some(bin);
-        }
-    }
-    crate::versions::dependencies::pick_npm_capable_node(root)
-}
-
-/// The runtime directory name a node program lives under, when it is one.
-fn runtime_name_of_node(root: &Path, node: &Path) -> Option<String> {
-    let runtimes = root.join("runtimes");
-    let rel = node.strip_prefix(&runtimes).ok()?;
-    rel.components()
-        .next()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
 }

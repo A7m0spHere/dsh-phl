@@ -91,11 +91,6 @@ pub(crate) fn find_npm_cli(node_program: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-/// Community packs without a DSH requirement can use the newest managed Node.
-pub(crate) fn pick_npm_capable_node(root: &Path) -> Option<PathBuf> {
-    npm_candidates(root).next()
-}
-
 pub(super) fn npm_candidates(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     let dir = root.join("runtimes");
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -705,31 +700,8 @@ fn cancelled_flag(flag: &AtomicBool) -> bool {
     flag.load(Ordering::SeqCst)
 }
 
-/// One `npm install` against an arbitrary directory that already carries a
-/// `package.json` (the community-pack profile rebuild). Same fixed argv as
-/// the version pipeline — `--ignore-scripts` is the standing policy, a pack
-/// field never gets to interpolate a shell.
-pub(crate) async fn run_profile_npm_install(
-    node_program: &Path,
-    install_dir: &Path,
-    registry_base: &str,
-    flag: &AtomicBool,
-    on_progress: &(dyn Fn(f64) + Send + Sync),
-) -> Result<(), String> {
-    let npm_cli = find_npm_cli(node_program)
-        .ok_or("未找到 Node 自带的 npm-cli.js，无法安装整合包依赖。请安装一个 Runtime 后重试。")?;
-    on_progress(0.0);
-    run_npm_install(
-        node_program,
-        &npm_cli,
-        install_dir,
-        registry_base,
-        None,
-        flag,
-        on_progress,
-    )
-    .await
-}
+mod profile;
+pub(crate) use profile::{pick_community_npm, run_profile_npm_install, COMMUNITY_NPM_RUNTIME_HINT};
 
 #[cfg(test)]
 mod tests {

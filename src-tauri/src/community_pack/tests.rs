@@ -31,22 +31,26 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// Builds a synthetic pack in memory: root marker + manifest + arbitrary
 /// extra entries.
-fn build_zip(entries: Vec<(&str, Vec<u8>)>) -> Vec<u8> {
+pub(super) fn build_zip(entries: Vec<(&str, Vec<u8>)>) -> Vec<u8> {
     use std::io::Write as _;
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut zip = zip::ZipWriter::new(&mut buf);
         let opts = zip::write::SimpleFileOptions::default();
         for (name, body) in &entries {
-            zip.start_file((*name).to_string(), opts).unwrap();
-            zip.write_all(body).unwrap();
+            if name.ends_with('/') {
+                zip.add_directory((*name).to_string(), opts).unwrap();
+            } else {
+                zip.start_file((*name).to_string(), opts).unwrap();
+                zip.write_all(body).unwrap();
+            }
         }
         zip.finish().unwrap();
     }
     buf.into_inner()
 }
 
-fn marker_json(version: u32) -> Vec<u8> {
+pub(super) fn marker_json(version: u32) -> Vec<u8> {
     format!(r#"{{"format":"dspack","version":{version}}}"#).into_bytes()
 }
 
@@ -68,7 +72,7 @@ fn profile_manifest(version: u32) -> Vec<u8> {
 
 /// A profile manifest with no dependencies: exercises the install path
 /// offline (no npm solve needed).
-fn profile_manifest_no_deps(version: u32) -> Vec<u8> {
+pub(super) fn profile_manifest_no_deps(version: u32) -> Vec<u8> {
     serde_json::json!({
         "manifestVersion": version,
         "type": "profile",
@@ -452,6 +456,7 @@ async fn install_maps_overrides_and_home_without_dependencies() {
     // Dependency-free pack: nothing to install, ready.
     assert_eq!(outcome.dependencies_installed, 0);
     assert_eq!(outcome.readiness, "readyToLaunch");
+    assert_eq!(outcome.record.readiness.as_deref(), Some("readyToLaunch"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -692,7 +697,7 @@ async fn prepare_dependencies_rejects_a_drifted_package_json() {
 }
 
 /// Shared fixtures for the promoted probes.
-fn seed_version_marker(root: &Path, bare: &str) {
+pub(super) fn seed_version_marker(root: &Path, bare: &str) {
     let vdir = root.join("versions").join(bare);
     std::fs::create_dir_all(&vdir).unwrap();
     std::fs::write(
@@ -702,7 +707,7 @@ fn seed_version_marker(root: &Path, bare: &str) {
     .unwrap();
 }
 
-fn request_for(
+pub(super) fn request_for(
     pack: &Path,
     preview: &super::CommunityPackPreview,
     id: &str,
@@ -732,7 +737,7 @@ fn request_for(
 
 /* ------------------- R2-01/02 promotion tests ------------------- */
 
-const FULL_SHA: &str = "a2c7df00b27c2de9f2b0915d3bd5f1acc4d02c68";
+pub(super) const FULL_SHA: &str = "a2c7df00b27c2de9f2b0915d3bd5f1acc4d02c68";
 const SHORT_SHA: &str = "a2c7df0";
 
 fn git_pack(tag: &str, pin: &str) -> PathBuf {
@@ -806,116 +811,40 @@ async fn git_dependency_spec_is_the_npm_git_form() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-struct StubResolver {
-    full: Option<String>,
-    calls: std::sync::Mutex<u32>,
-}
-
-impl super::install::ShortShaResolver for StubResolver {
-    fn resolve<'a>(
-        &'a self,
-        _repo: &'a str,
-        _pin: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>> {
-        let full = self.full.clone();
-        *self.calls.lock().unwrap() += 1;
-        Box::pin(async move { full })
-    }
-}
-
-/// R2-01: a short SHA resolves to the unique full commit, the resolution
-/// lands in package.json AND the marker, and a retry after a failed npm
-/// install does not mistake its own resolution for user drift.
+/// A data-only copy can retain either form of Git pin. Dependency
+/// preparation never resolves or fetches it, or changes the prior plan.
 #[tokio::test]
-async fn short_sha_resolution_syncs_the_marker_and_survives_retry() {
-    let root = scratch("shortsha");
-    let pack = git_pack("shortsha", SHORT_SHA);
-    let preview = build_preview(&pack).unwrap();
-    seed_version_marker(&root, "0.1.7-rc.2");
-
-    install_inner(
-        &root,
-        &crate::instances::trial::tests::task(),
-        &Arc::new(AtomicBool::new(false)),
-        git_install_request(&pack, &preview, "packc-short"),
-        &|_| {},
-    )
-    .await
-    .unwrap();
-
-    let dest = crate::instances::instance_dir(&root, "packc-short").unwrap();
-    let resolver = StubResolver {
-        full: Some(FULL_SHA.into()),
-        calls: std::sync::Mutex::new(0),
-    };
-
-    // First prepare: resolves the short SHA, then npm fails offline — the
-    // failure must be the npm one, not a drift refusal.
-    let first =
-        super::install::prepare_dependencies_for_test_with(&root, &dest, &|_| {}, &resolver).await;
-    let marker_raw = std::fs::read_to_string(dest.join("phl-import.json")).unwrap();
-    // The SHORT pin (as a complete pin, delimited by the closing quote)
-    // must be gone; the full commit recorded in its place.
-    let short_pin = format!("#{SHORT_SHA}\"");
-    let full_pin = format!("#{FULL_SHA}\"");
-    assert!(
-        marker_raw.contains(&full_pin) && !marker_raw.contains(&short_pin),
-        "the resolved full commit is recorded in the marker: {marker_raw}"
-    );
-    // The failure must be environmental (npm), never a drift refusal: the
-    // resolver's own output must not be mistaken for user tampering.
-    assert!(
-        matches!(&first, Err(f) if !f.iter().any(|e| e.contains("不一致"))),
-        "first prepare fails at npm, not drift: {first:?}"
-    );
-
-    // Second prepare: pins are already full — the resolver must NOT be
-    // called again, and the same npm failure repeats (a retry, not drift).
-    let second =
-        super::install::prepare_dependencies_for_test_with(&root, &dest, &|_| {}, &resolver).await;
-    assert_eq!(
-        *resolver.calls.lock().unwrap(),
-        1,
-        "resolution happens once"
-    );
-    assert!(
-        matches!(&second, Err(f) if !f.iter().any(|e| e.contains("不一致"))),
-        "retry is a plain npm retry, not a drift refusal: {second:?}"
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// R2-01: an unresolvable short SHA blocks phase B and leaves the instance
-/// needsDependencies.
-#[tokio::test]
-async fn unresolvable_short_sha_blocks_and_stays_pending() {
-    let root = scratch("sha-fail");
-    let pack = git_pack("sha-fail", SHORT_SHA);
-    let preview = build_preview(&pack).unwrap();
-    seed_version_marker(&root, "0.1.7-rc.2");
-
-    install_inner(
-        &root,
-        &crate::instances::trial::tests::task(),
-        &Arc::new(AtomicBool::new(false)),
-        git_install_request(&pack, &preview, "packc-shafail"),
-        &|_| {},
-    )
-    .await
-    .unwrap();
-
-    let dest = crate::instances::instance_dir(&root, "packc-shafail").unwrap();
-    let resolver = StubResolver {
-        full: None,
-        calls: std::sync::Mutex::new(0),
-    };
-    let err = super::install::prepare_dependencies_for_test_with(&root, &dest, &|_| {}, &resolver)
+async fn community_pack_direct_git_is_preserved_without_preparation() {
+    for (tag, pin) in [("short", SHORT_SHA), ("full", FULL_SHA)] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let pack = git_pack(tag, pin);
+        let preview = build_preview(&pack).unwrap();
+        assert!(preview.blocked.is_empty());
+        assert!(preview.warnings.iter().any(|v| v.contains("Git 依赖")));
+        seed_version_marker(root, "0.1.7-rc.2");
+        install_inner(
+            root,
+            &crate::instances::trial::tests::task(),
+            &Arc::new(AtomicBool::new(false)),
+            git_install_request(&pack, &preview, "git-pack"),
+            &|_| {},
+        )
         .await
-        .unwrap_err();
-    assert!(err.iter().any(|e| e.contains("无法解析")), "{err:?}");
-    let marker = std::fs::read_to_string(dest.join("phl-import.json")).unwrap();
-    assert!(marker.contains("needsDependencies"));
-    let _ = std::fs::remove_dir_all(&root);
+        .unwrap();
+        let dest = crate::instances::instance_dir(root, "git-pack").unwrap();
+        let marker = dest.join("phl-import.json");
+        let package = dest.join("dsh-home/profiles/web/package.json");
+        let before = std::fs::read(&marker).unwrap();
+        let pkg_before = std::fs::read(&package).unwrap();
+        let err = super::install::prepare_dependencies_for_test(root, &dest, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(err.iter().any(|v| v.contains("直接 Git 依赖")), "{err:?}");
+        assert_eq!(std::fs::read(&marker).unwrap(), before);
+        assert_eq!(std::fs::read(&package).unwrap(), pkg_before);
+        let _ = std::fs::remove_dir_all(pack.parent().unwrap());
+    }
 }
 
 /// R2-02: deleting the machine file when the plan HAS dependencies is an
