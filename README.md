@@ -114,9 +114,7 @@ DSH 0.3.0-rc.2 会在启动时自行停用不兼容的插件条目。PHL 保留�
 
 打开「插件库」中的插件详情，展开「跨实例安装情况」，勾选已停止的受管实例，再点击「批量更新到」。确认框汇总将更新和暂缓的实例，列出暂缓原因及未验证项。已知与目标版本冲突的实例保留旧插件，写入前还会核对实际下载包的声明及适用的精确版本豁免。
 
-每个实例更新前都会创建快照，插件原来的启停状态会保留。某个实例下载失败时，它会继续使用旧版本，其他实例仍可完成更新。[更新结果与快照回退](./docs/adoption-and-migration.md#跨实例更新插件与回退)
-
-批量更新已合入源码主线，可从源码构建使用。公开安装包的功能见对应版本的发布说明。[插件批量更新 PR](https://github.com/A7m0spHere/dsh-phl/pull/38) · [发布记录](https://github.com/A7m0spHere/dsh-phl/releases)
+每个实例更新前都会创建快照，插件原来的启停状态会保留。某个实例下载失败时，它会继续使用旧版本，其他实例仍可完成更新，详见[跨实例更新插件与回退](./docs/adoption-and-migration.md#跨实例更新插件与回退)。
 
 ## 隔离如何工作
 
@@ -208,7 +206,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace
 |---|---|
 | 安装、版本与更新 | [安装说明](./docs/install-note.md) · [发布记录](https://github.com/A7m0spHere/dsh-phl/releases) · [应用内更新](./docs/auto-update.md) |
 | 接入已有环境、迁移对话 | [本机 DSH 接入与会话/整合包迁移](./docs/adoption-and-migration.md) |
-| 集成整合包能力 | [Pack Core、CLI 与导出 Skill](./docs/adoption-and-migration.md#4-pack-corecli-与导出-skill原-p2) |
+| 集成整合包能力 | [Pack Core、CLI 与导出 Skill](./docs/adoption-and-migration.md#4-pack-corecli-与导出-skill) |
 | 安全与数据处理 | [安全说明](./SECURITY.md) · [隐私说明](./docs/privacy.md) |
 
 遇到问题或有建议，请[提交 Issue](https://github.com/A7m0spHere/dsh-phl/issues)，附上 PHL 版本、复现步骤与相关日志（移除凭据后）。

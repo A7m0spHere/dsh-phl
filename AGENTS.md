@@ -125,21 +125,18 @@ TypeScript 开启了 `noUnusedLocals` / `noUnusedParameters`，提交前请确�
 文件路径、代码标识符与约定俗成的英文技术名词保持原样，不必翻译。适用于工作区与
 发布副本两条历史，`sync(public)` 镜像提交的描述同样用中文。
 
-## 文档分工（O-15）
+## 文档分工
 
 - `AGENTS.md`（本文件）是开发约定的唯一权威来源；仓库根目录的 `CLAUDE.md` 只是指向它的兼容入口，
-  仅存在于本地工作区（发布副本 `.gitignore` 排除，公开树不含此文件）。
-- 规划、评审与真机验收记录统一放在 **`internal/`**（本地专用，不随本仓库发布）：
-  `internal/planning/`（路线图与计划）、`internal/reviews/`（评审快照，含 `2026-09-09-preview-release/`）、
-  `internal/acceptance/`（各版本发布验收）、`internal/gates/`（E2E 门禁说明与真机报告）、
-  `internal/checklists/`（手测清单）、`internal/ops/`（发布副本规程）；`internal/README.md` 是索引。
-- 本仓库只保留与代码同生的文档（2026-09-27 整理后 docs/ 收敛为 7 篇 + research/skills 两目录）：
-  `README.md`、`docs/release-notes.md`（发布说明）、`docs/install-note.md`（下载与 SmartScreen 处置）、
-  `docs/auto-update.md`（更新器原理与密钥）、`docs/code-signing.md`（签名现状/政策/SignPath 申请，
-  三篇合一）、`docs/adoption-and-migration.md`（本机 DSH 接入、会话迁移、`.phlpack` 与 Pack Core/CLI，
-  四篇合一）、`docs/model-metadata-enrichment.md`（模型信息补全）、`docs/privacy.md`、
-  `docs/research/dsh-session-integration.md`（DSH 会话格式 spike，仍是事实源）、
-  `docs/research/official-desktop-boundary.md`（官方桌面端安全接口边界矩阵，Issue #14 研究交付）、
-  `docs/skills/phl-export/SKILL.md`（面向 DSH 用户的导出 Skill）与本文件。
-  `scripts/check-public-boundary.mjs` 以单条 `internal/**` 规则
-  在发布副本与 CI 上拦住误入库的内部文档。
+  仅存在于本地工作区（`.gitignore` 排除，公开树不含此文件）。
+- 公开文档只记录**当前事实、接口契约与已知边界**，不记按日期追加的开发/测试流水账，不在文末堆砌
+  「变更记录」；变更历史以 Git 提交记录为准。
+- 规划、评审与各轮真机验收记录统一放在 **`internal/`**（本地专用，不随本仓库发布）：
+  `internal/planning/`、`internal/reviews/`、`internal/acceptance/`、`internal/gates/`、
+  `internal/checklists/`、`internal/ops/`；`internal/README.md` 是索引。
+- 本仓库只保留与代码同生的公开文档：`README.md`、`SECURITY.md`、`PERF_BASELINE.md`、
+  `docs/release-notes.md`、`docs/install-note.md`、`docs/auto-update.md`、`docs/code-signing.md`、
+  `docs/adoption-and-migration.md`、`docs/model-metadata-enrichment.md`、`docs/privacy.md`、
+  `docs/research/dsh-session-integration.md`、`docs/research/official-desktop-boundary.md`、
+  `docs/skills/phl-export/SKILL.md`、`e2e/README.md` 与本文件。
+  `scripts/check-public-boundary.mjs` 以单条 `internal/**` 规则在发布副本与 CI 上拦住误入库的内部文档。
