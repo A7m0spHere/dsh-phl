@@ -95,3 +95,33 @@
 - 运行 `node scripts/plugin-lookup-benchmark.mjs` 复测查找。npm 和 GitHub 来源各占一半，两版返回同一对象。预热后各取 60 组，每组 20 次遍历，索引构建成本不计入热查询。
 - 搜索测试采用 Vite 生产构建的临时副本，向浏览器模拟数据注入 500 个 npm 条目。关闭首次引导，固定 1440 × 900 和减少动效，交替输入两个仅命中一行的完整包名。预热 10 次，采样 60 次，用动画帧近似呈现时间。50 项两版均无长任务，200 项由 0 次变为 1 次。保留首次引导的探索轮中，两版 p50 均约 47 至 48 毫秒。页面响应暂未见稳定提速。
 - Windows 与 macOS 的桌面冷启动、完整列表首屏、真实 WebView 绘制和 macOS 多进程采样仍待真机验证。
+
+## 2026-12-19 · macOS 真机基线与全链路验收
+
+基线提交：`06eb4a7`（合并 #36–#44 后，含托盘、进程采样、自启、DSH 0.3 适配与整合包市场），并附带修复 `src-tauri/src/acceptance/real_runtime.rs` 在 Unix 下的进程路径探测与 `bin/node` 路径比对。采集环境：macOS 27.2（`26B123`，`arm64`，Apple A18 Pro），主机系统 Node `v26.3.0`（fnm），Rust `1.95.0`。
+
+### 构建与离线单测
+
+| 项 | 命令 | 结果 | 耗时 |
+|---|---|---|---:|
+| 前端类型检查与构建 | `npm run typecheck && npm run build` | 通过（主 JS 652.74 kB / gzip 204.57 kB，CSS 48.55 kB / gzip 9.67 kB） | vite 2.53 s |
+| 前端单测 | `NODE_OPTIONS=--localstorage-file=… npm test` | 50 文件 / 351 项通过 | 3.02 s |
+| Rust 静态门禁 | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 零警告通过 | 18.56 s |
+| Rust workspace 单测 | `cargo test --workspace` | 主 crate 688 通过 / 16 忽略；`phl-pack-cli` 4 通过；`phl-pack-core` 39 通过（含 `process_monitor` 与 macOS `libproc` 真实进程探针） | 4.78 s |
+| 仓库守卫 | `npm run check:size` / `npm run bridge:check` / `node scripts/check-public-boundary.mjs` | 全部通过（104 IPC 调用 / 111 注册 / 0 缺失） | — |
+
+### 隔离临时目录真实链路验收（无真实用户数据写入）
+
+| 验收项 | 覆盖链路 | 结果 | 耗时 |
+|---|---|---|---:|
+| `real_https_catalogs_and_updater_feed` | GitHub Releases API、npm registry、Tauri updater `latest.json`（`0.1.1-alpha.2`）HTTPS 校验 | 通过 | 1.77 s |
+| `plugins::deps::tests::dependencies_stay_inside_the_plugin_and_scripts_do_not_run` | 真实插件依赖安装目录隔离与禁止执行安装脚本 | 通过 | 1.52 s |
+| `finder_launch_still_resolves_the_system_node` | 模拟 Finder/launchd 窄 PATH 下发现 fnm 系统 Node `v26.3.0` | 通过 | 0.03 s |
+| `real_dsh_02x_compatibility_matrix` | 真实 DSH `0.2.1-rc.5` 9 步矩阵：目录 → 安装/依赖树 → 创建实例 → 启动与 token URL 握手（`303 → 200`，无 Cookie `401`）→ 会话读取 → 插件扫描与启停往返 → 试升级预览 → macOS `libproc` 接管身份判定 → 停止与端口 `:1024` 释放 | 9/9 通过 | 70.44 s |
+| `real_runtimes_host_real_dsh_side_by_side` | 从 `nodejs.org/dist` 真实下载校验并安装 `node-22.24.0` 与 `node-24.24.0`，分别托管真实 DSH `0.1.7-rc.2` 同时监听 `:1024` / `:1025`，macOS `libproc` 验证独立 Node 可执行路径并优雅停止释放端口 | 通过 | 104.12 s |
+| 桌面 UI 启动（`npm run app:dev`） | Tauri debug 窗口拉起、单实例 Unix socket 创建、托盘初始化、UI 常规交互与实例删除任务，退出码 0 | 通过 | — |
+
+### 本轮未覆盖边界
+
+- 主机系统 Node 为 `v26.3.0`，不满足 DSH `0.3.0-rc.2` 的 `^24.22.3 || >=26.13.1` 约束，因此本轮未在主机系统 Node 下执行 `real_dsh_03x_compatibility_matrix`。
+- 本轮未执行 `.app` / `.dmg` 正式打包、macOS 签名/公证、开机自启真机重启验证与官方桌面端 macOS 全链路验收；冷启动与大列表帧率采点仍待补齐。

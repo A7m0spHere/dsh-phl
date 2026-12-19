@@ -56,7 +56,11 @@ async fn install_runtime(session: &Session, version_name: &str, version: &str) {
     result.unwrap_or_else(|e| panic!("runtime {version_name} install failed: {e}"));
 }
 
-/// The executable a live pid is actually running (Windows: the image path).
+/// The executable a live pid is actually running.
+///
+/// Windows queries the OS process table via PowerShell; Unix uses PHL's own
+/// kernel process probe (`libproc` on macOS, `/proc/<pid>/exe` on Linux).
+#[cfg(windows)]
 fn process_image(pid: u32) -> String {
     let out = std::process::Command::new("powershell")
         .args([
@@ -67,6 +71,28 @@ fn process_image(pid: u32) -> String {
         .output()
         .expect("powershell");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[cfg(not(windows))]
+fn process_image(pid: u32) -> String {
+    crate::launch::probe_process(pid)
+        .exe_path
+        .unwrap_or_else(|| panic!("cannot resolve executable path for pid {pid}"))
+}
+
+fn same_executable(actual: &str, expected: &std::path::Path) -> bool {
+    let actual_path = std::fs::canonicalize(actual).unwrap_or_else(|_| actual.into());
+    let expected_path = std::fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
+    #[cfg(windows)]
+    {
+        actual_path
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&expected_path.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        actual_path == expected_path
+    }
 }
 
 #[tokio::test]
@@ -103,13 +129,12 @@ async fn real_runtimes_host_real_dsh_side_by_side() {
         for (name, version) in &chosen {
             install_runtime(&session, name, version).await;
             let dir = session.root().join("runtimes").join(name);
-            assert!(
-                dir.join(crate::launch::node_binary()).exists(),
-                "{name}: binary"
-            );
+            let node_bin = crate::launch::runtime_bin_dir(&session.root(), name)
+                .join(crate::launch::node_binary());
+            assert!(node_bin.exists(), "{name}: binary ({})", node_bin.display());
             assert!(dir.join("phl-runtime.json").exists(), "{name}: marker");
             // The installed tree really reports its own version.
-            let out = std::process::Command::new(dir.join(crate::launch::node_binary()))
+            let out = std::process::Command::new(&node_bin)
                 .arg("--version")
                 .output()
                 .expect("installed node runs");
@@ -186,14 +211,12 @@ async fn real_runtimes_host_real_dsh_side_by_side() {
         //    table is the proof, not PHL's own bookkeeping.
         for (id, runtime, pid, port) in &launched {
             let image = process_image(*pid);
-            let expected = session
-                .root()
-                .join("runtimes")
-                .join(runtime)
+            let expected = crate::launch::runtime_bin_dir(&session.root(), runtime)
                 .join(crate::launch::node_binary());
             assert!(
-                image.eq_ignore_ascii_case(&expected.to_string_lossy()),
-                "{id} (pid {pid}) must run {runtime}'s node, got {image}"
+                same_executable(&image, &expected),
+                "{id} (pid {pid}) must run {runtime}'s node ({}), got {image}",
+                expected.display()
             );
             assert!(
                 crate::release_e2e::port_listening(*port).await,
