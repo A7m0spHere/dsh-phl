@@ -3,7 +3,6 @@ import type {
   InstalledPlugin,
   Instance,
   InstanceDraft,
-  InstanceTemplate,
   LaunchPhase,
   OfficialDesktopInfo,
   Plugin,
@@ -159,7 +158,7 @@ export interface CopyProgress {
 }
 
 export interface CreateProgress {
-  step: 'create' | 'environment' | 'configure' | 'plugins' | 'done'
+  step: 'create' | 'environment' | 'configure' | 'done'
   progress: number
   detail?: string
 }
@@ -206,11 +205,9 @@ export interface PhlRepository {
    * cache was missing.
    */
   listPlugins(): Promise<PluginCatalog>
-  listTemplates(): Promise<InstanceTemplate[]>
 
   createInstance(
     draft: InstanceDraft,
-    template: InstanceTemplate | undefined,
     onProgress: (p: CreateProgress) => void,
     signal: AbortSignal,
   ): Promise<Instance>

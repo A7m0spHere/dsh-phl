@@ -28,7 +28,7 @@ PHL 内置 Rust 模型元数据解析器（灵感参考 [dsh-model-info-fill](ht
 
 ## 缓存与降级
 
-- **主目录（models.dev）**：请求公开地址 `https://models.dev/api.json`（不发送 API Key、Base URL 或用户配置，超时 12 秒，上限 32 MiB），按数据根独立缓存在 `cache/models-dev.json`（TTL 24 小时，刷新失败退避 5 分钟，解析通过后原子替换）。打开「API」页会惰性触发一次到期刷新。
+- **主目录（models.dev）**：请求公开地址 `https://models.dev/api.json`（不发送 API Key、Base URL 或用户配置，超时 12 秒，上限 32 MiB），按数据根独立缓存在 `cache/models-dev.json`（TTL 24 小时，刷新失败退避 5 分钟，解析通过后原子替换）。打开「模型」页会惰性触发一次到期刷新。
 - **第二目录（OpenRouter）**：仅当模型 ID 含 `/` 或 `baseURL` 主机为 `openrouter.ai` 时请求公开 `https://openrouter.ai/api/v1/models`（只读、无密钥、≤16 MiB、内存日缓存），仅补齐 `models.dev` 缺失的 `contextWindow` 与 `input`，可在「设置 → 下载」关闭。
 - **降级默认值**：无缓存且网络失败、未命中或歧义时，仅补默认兼容值 `contextWindow = 262144`、`maxTokens = 32768`、`input = ["text"]` 并标记为 `fallback`，不编造显示名与 `reasoningEfforts`。
 

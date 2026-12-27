@@ -1,3 +1,4 @@
+import { useSetupStore } from '@/features/setup/setupStore'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -5,6 +6,7 @@ import {
   Boxes,
   CornerDownLeft,
   Cpu,
+  KeyRound,
   Package,
   Play,
   Plus,
@@ -64,10 +66,10 @@ function QuickSwitcherContent() {
   }, [])
 
   const commands = useMemo<Command[]>(() => {
-    // Instance/create targets are drill-ins (they own a history entry);
+    // Instance targets own a history entry.
     // everything else is a lateral jump that should not pollute the stack.
     const go = (route: Route) => () => {
-      if (route.name === 'instance' || route.name === 'create') push(route)
+      if (route.name === 'instance') push(route)
       else navigate(route)
       setOpen(false)
     }
@@ -109,7 +111,10 @@ function QuickSwitcherContent() {
         label: '新建实例',
         group: '操作',
         icon: <Plus size={13} className="text-ink-faint" />,
-        run: go({ name: 'create' }),
+        run: () => {
+          setOpen(false)
+          useSetupStore.getState().show()
+        },
       },
       {
         id: 'p-instances',
@@ -121,6 +126,7 @@ function QuickSwitcherContent() {
       {
         id: 'p-versions',
         label: 'DSH 版本',
+        hint: '环境',
         group: '页面',
         icon: <Package size={13} className="text-ink-faint" />,
         run: go({ name: 'versions' }),
@@ -134,10 +140,18 @@ function QuickSwitcherContent() {
       },
       {
         id: 'p-runtimes',
-        label: '运行时',
+        label: 'Node 运行时',
+        hint: '环境',
         group: '页面',
         icon: <Cpu size={13} className="text-ink-faint" />,
         run: go({ name: 'runtimes' }),
+      },
+      {
+        id: 'p-api',
+        label: '模型与 API',
+        group: '页面',
+        icon: <KeyRound size={13} className="text-ink-faint" />,
+        run: go({ name: 'apiConfig' }),
       },
       {
         id: 'p-settings',

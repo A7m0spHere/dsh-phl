@@ -8,7 +8,7 @@ import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
 import type { RuntimeTransferProgress } from '@/stores/catalogTypes'
 import { Badge, Button, Notice, ProgressBar, SectionCard, Skeleton, Spinner, Tooltip } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
-import { PanelDivider, PanelGroup, PanelShell, PanelStat } from '@/components/layout/Panel'
+import { EnvironmentTabs, PanelDivider, PanelGroup, PanelShell, PanelStat } from '@/components/layout/Panel'
 import { isRuntimeBusy, isRuntimeBusyKind, type Runtime } from '@/types/runtime'
 import { Cancelled, repository } from '@/services'
 import { parseThrownError } from '@/lib/errorCodes'
@@ -20,6 +20,7 @@ export function RuntimesPanel() {
 
   return (
     <PanelShell>
+      <EnvironmentTabs />
       <PanelGroup title="概览">
         <PanelStat label="已安装" value={`${installed.length} 个`} />
         <PanelStat
@@ -211,7 +212,7 @@ export function RuntimesPage() {
 
   return (
     <PageShell
-      title="Node Runtime"
+      title="Node 运行时"
       subtitle="每个实例绑定自己的 Node 版本，与 DSH 版本解耦，互不影响。"
     >
       <Notice tone="info" className="mb-4">

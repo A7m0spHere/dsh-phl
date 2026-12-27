@@ -519,7 +519,7 @@ export function TrialDialog() {
                       ))}
                   </select>
                 </label>
-                {nodeConflict && <p className="text-sm text-warn">{nodeConflict}请选择匹配的 Node，或先前往运行时页面安装。</p>}
+                {nodeConflict && <p className="text-sm text-warn">{nodeConflict}请选择匹配的 Node，或先前往「环境 → Node 运行时」安装。</p>}
                 {target && selectedNode && nodeVerdict(selectedNode, target) === 'unknown' && (
                   <p className="text-xs text-ink-muted">Node 兼容性未验证，请在启动副本时确认。</p>
                 )}

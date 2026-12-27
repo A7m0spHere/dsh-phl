@@ -1,8 +1,11 @@
+import { useSetupStore } from '@/features/setup/setupStore'
 import { parseThrownError } from '@/lib/errorCodes'
 import { useMemo, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  ArrowLeft,
   Boxes,
+  FileInput,
   Activity,
   ChevronDown,
   CirclePause,
@@ -11,7 +14,6 @@ import {
   FolderInput,
   LayoutGrid,
   History,
-  Workflow,
   Package,
   Plus,
   Rows3,
@@ -19,7 +21,6 @@ import {
   Star,
   X,
 } from 'lucide-react'
-import { formatBytes } from '@/lib/format'
 import { useMotion } from '@/lib/motion'
 import { chooseBundleFile } from '@/lib/desktop'
 import { importBundleAsInstance, readBundle, type BundlePreview } from '@/services/bundles'
@@ -33,7 +34,7 @@ import {
 } from '@/stores'
 import { Button, EmptyState, Input, Menu, Segmented, Skeleton } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
-import { PanelDivider, PanelGroup, PanelItem, PanelShell, PanelStat } from '@/components/layout/Panel'
+import { PanelDivider, PanelGroup, PanelItem, PanelShell } from '@/components/layout/Panel'
 import { InstanceCard } from '@/components/instance/InstanceCard'
 import { InstanceWelcome } from '@/components/instance/InstanceWelcome'
 import { LaunchDock } from '@/components/instance/LaunchDock'
@@ -44,10 +45,24 @@ import { InstanceProcessPanel } from '@/features/processes/InstanceProcessPanel'
  * context panel
  * ------------------------------------------------------------------ */
 
+export function InstanceToolPanel() {
+  const navigate = useUIStore((s) => s.navigate)
+  const route = useUIStore((s) => s.route.name)
+  return (
+    <PanelShell>
+      <PanelGroup>
+        <PanelItem icon={<ArrowLeft size={14} />} label="返回实例" onClick={() => navigate({ name: 'instances' })} />
+        {route === 'sessionBrowser'
+          ? <PanelItem icon={<History size={14} />} label="会话与用量" active />
+          : <PanelItem icon={<FileInput size={14} />} label="导入模板" active />}
+      </PanelGroup>
+    </PanelShell>
+  )
+}
+
 export function InstancesPanel() {
   const instances = useInstanceStore((s) => s.instances)
   const states = useInstanceStore((s) => s.states)
-  const versions = useCatalogStore((s) => s.versions)
   const query = useViewStore((s) => s.instanceQuery)
   const setQuery = useViewStore((s) => s.setInstanceQuery)
   const filter = useViewStore((s) => s.instanceFilter)
@@ -67,8 +82,6 @@ export function InstancesPanel() {
     }
   }, [instances, states])
 
-  const disk = instances.reduce((sum, i) => sum + i.diskUsage, 0)
-  const installedVersions = versions.filter((v) => v.state.kind === 'installed').length
 
   const filters: { id: InstanceFilter; label: string; icon: ReactNode; count: number }[] = [
     { id: 'all', label: '全部实例', icon: <Boxes size={14} />, count: counts.all },
@@ -127,18 +140,9 @@ export function InstancesPanel() {
 
       <PanelDivider />
 
-      <PanelGroup title="本地记录">
+      <PanelGroup title="工具">
         <PanelItem icon={<History size={14} />} label="会话与用量" onClick={() => push({ name: 'sessionBrowser' })} />
-        <PanelItem icon={<Workflow size={14} />} label="本地编排" onClick={() => push({ name: 'localWorkflow' })} />
       </PanelGroup>
-
-      <PanelGroup title="概览">
-        <PanelStat label="实例" value={counts.all} />
-        <PanelStat label="运行中" value={counts.running} tone={counts.running ? 'ok' : 'default'} />
-        <PanelStat label="已安装版本" value={installedVersions} />
-        <PanelStat label="占用空间" value={formatBytes(disk)} />
-      </PanelGroup>
-
     </PanelShell>
   )
 }
@@ -279,6 +283,7 @@ export function InstancesPage() {
           actions={
             <>
               <Menu
+                width={224}
                 align="start"
                 trigger={({ toggle, menuProps }) => (
                   <Button variant="secondary" onClick={toggle} {...menuProps}>
@@ -289,15 +294,20 @@ export function InstancesPage() {
                   { id: 'adopt', label: '接入本机 DSH', icon: <FolderInput size={13} />, onSelect: () => push({ name: 'adopt' }) },
                   { id: 'pack', label: '安装整合包', icon: <Package size={13} />, onSelect: () => push({ name: 'installPack' }) },
                   {
+                    id: 'template',
+                    label: '导入模板',
+                    icon: <FileInput size={13} />,
+                    onSelect: () => push({ name: 'importTemplate' }),
+                  },
+                  {
                     id: 'bundle',
-                    separated: true,
-                    label: '导入 Bundle',
+                    label: '导入配置（Bundle）',
                     icon: <FileUp size={13} />,
                     onSelect: () => void importBundle(),
                   },
                 ]}
               />
-              {instances.length > 0 && <Button variant="primary" onClick={() => push({ name: 'create' })}>
+              {instances.length > 0 && <Button variant="primary" onClick={() => useSetupStore.getState().show()}>
                 <Plus size={13} />
                 新建实例
               </Button>}

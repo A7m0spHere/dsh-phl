@@ -51,7 +51,7 @@ async function launch(
       throw new LaunchError(
         '尚未选择 DSH 版本',
         '这个实例还没有绑定 DSH 版本。',
-        '在「运行环境」里选择一个已安装版本，或到「版本」页面先下载。',
+        '在「运行环境」里选择一个已安装版本，或到「环境 → DSH 版本」页面先下载。',
       )
     }
     // A version that is mid-install is not "未安装": telling the user to go
@@ -61,20 +61,20 @@ async function launch(
       throw new LaunchError(
         'DSH 版本正在安装',
         `实例绑定的 ${ctx.version.name} 正在安装中，还不能用于启动。`,
-        '等「版本」页面的安装进度完成后重试。',
+        '等「环境 → DSH 版本」页面的安装进度完成后重试。',
       )
     }
     throw new LaunchError(
       'DSH 版本未安装',
       `实例固定使用 ${ctx.version?.name ?? instance.versionId}，但它还没有安装到本机。`,
-      '前往「版本」页面安装该版本后重试。',
+      '前往「环境 → DSH 版本」页面安装该版本后重试。',
     )
   }
   if (!ctx.runtime || ctx.runtime.state.kind !== 'installed') {
     throw new LaunchError(
       'Runtime 未安装',
       `实例需要 ${ctx.runtime?.name ?? instance.runtimeId}，但它还没有安装。`,
-      '前往「运行时」页面安装后重试。',
+      '前往「环境 → Node 运行时」页面安装后重试。',
     )
   }
   // A system path may now resolve a different binary. Let Rust re-probe it.

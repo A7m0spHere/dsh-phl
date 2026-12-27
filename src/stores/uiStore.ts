@@ -5,7 +5,7 @@ import { persist, createJSONStorage } from 'zustand/middleware'
  * routing
  * ------------------------------------------------------------------ */
 
-export type Tab = 'instances' | 'versions' | 'plugins' | 'apiConfig' | 'runtimes' | 'settings'
+export type Tab = 'instances' | 'versions' | 'plugins' | 'apiConfig' | 'settings'
 
 export type Route =
   | { name: 'instances' }
@@ -13,7 +13,7 @@ export type Route =
   | { name: 'create'; cloneFrom?: string }
   | { name: 'adopt' }
   | { name: 'sessionBrowser' }
-  | { name: 'localWorkflow' }
+  | { name: 'importTemplate' }
   | { name: 'installPack' }
   | { name: 'exportPack'; id: string }
   | { name: 'versions' }
@@ -28,11 +28,13 @@ export const routeTab = (r: Route): Tab => {
     case 'instance':
     case 'create':
     case 'adopt':
+    case 'importTemplate':
     case 'installPack':
     case 'sessionBrowser':
-    case 'localWorkflow':
     case 'exportPack':
       return 'instances'
+    case 'runtimes':
+      return 'versions'
     default:
       return r.name
   }
@@ -65,12 +67,12 @@ export const routePath = (r: Route): string => {
       return r.cloneFrom ? `/create/${encodeURIComponent(r.cloneFrom)}` : '/create'
     case 'sessionBrowser':
       return '/sessions'
-    case 'localWorkflow':
-      return '/local-workflows'
     case 'adopt':
       return '/adopt'
     case 'installPack':
       return '/install-pack'
+    case 'importTemplate':
+      return '/import-template'
     case 'exportPack':
       return `/export-pack/${encodeURIComponent(r.id)}`
     case 'apiConfig':
@@ -95,7 +97,9 @@ export const parseRoute = (path: string): Route | null => {
     case 'sessions':
       return { name: 'sessionBrowser' }
     case 'local-workflows':
-      return { name: 'localWorkflow' }
+      return { name: 'instances' }
+    case 'import-template':
+      return { name: 'importTemplate' }
     case 'install-pack':
       return { name: 'installPack' }
     case 'export-pack':
@@ -170,9 +174,9 @@ const isAncestor = (ancestor: Route, to: Route): boolean => {
     to.name === 'instance' ||
     to.name === 'create' ||
     to.name === 'adopt' ||
+    to.name === 'importTemplate' ||
     to.name === 'installPack' ||
     to.name === 'sessionBrowser' ||
-    to.name === 'localWorkflow' ||
     to.name === 'exportPack'
   )
 }
@@ -407,7 +411,7 @@ export const useUIStore = create<UIState>()(
       scale: 100,
       motion: 'full',
       layout: 'grid',
-      showLaunchDock: true,
+      showLaunchDock: false,
       confirmDelete: true,
       isDark: resolveDark('system'),
 

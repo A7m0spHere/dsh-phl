@@ -196,7 +196,7 @@ function CommunityPreviewStep() {
         {preview.dshVersion ? (
           <p className="text-sm text-ink">
             包固定为 <span className="font-mono">{preview.dshVersion}</span>
-            。若本机未安装，请先在版本页安装该精确版本。
+            。若本机未安装，请先在「环境 → DSH 版本」安装该精确版本。
           </p>
         ) : (
           <select

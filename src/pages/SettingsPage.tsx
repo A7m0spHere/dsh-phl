@@ -5,7 +5,6 @@ import { motion } from 'motion/react'
 import {
   BookOpen,
   FolderOpen,
-  Sparkles,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import {
@@ -130,7 +129,6 @@ export function SettingsPage() {
       pendingReleaseAlerts: s.pendingReleaseAlerts,
       enrichFromOpenRouter: s.enrichFromOpenRouter,
       portStart: s.portStart,
-      logLevel: s.logLevel,
       set: s.set,
     })),
   )
@@ -751,24 +749,6 @@ export function SettingsPage() {
                     />
                   }
                 />
-                <SettingRow
-                  title="日志级别"
-                  description="日志分级尚未接入后端；诊断与实例日志始终完整记录"
-                  control={
-                    <Select
-                      disabled
-                      value={settings.logLevel}
-                      onChange={(e) => settings.set('logLevel', e.target.value as never)}
-                      className="w-[130px]"
-                    >
-                      {['error', 'warn', 'info', 'debug', 'trace'].map((l) => (
-                        <option key={l} value={l}>
-                          {l}
-                        </option>
-                      ))}
-                    </Select>
-                  }
-                />
               </div>
             </PageSection>
 
@@ -811,8 +791,6 @@ export function SettingsPage() {
                   </div>
                   <div className="num mt-1.5 flex items-center gap-2 text-sm text-ink-faint">
                     <span>{__PHL_VERSION__}</span>
-                    <span className="text-ink-faint/50">·</span>
-                    <span>核心链路已真实接入（含启动）</span>
                   </div>
                 </div>
               </div>
@@ -820,41 +798,17 @@ export function SettingsPage() {
 
             <UpdateSection />
 
-            <PageSection title="当前阶段">
-              <div className="rounded-lg bg-surface p-3 text-sm leading-relaxed text-ink-muted ring-1 ring-inset ring-line">
-                <p>
-                  桌面端里，版本、插件、实例、Runtime 与启动进程都已是真实实现：下载落盘并校验完整性，
-                  实例是磁盘上的目录，启动会以实例自己的 DSH_HOME 拉起真实的 DSH 进程并探测端口就绪。
-                </p>
-                <p className="mt-2">
-                  浏览器模式（<code className="font-mono text-sm">npm run dev</code>）下一切数据来自
-                  Mock Repository，仅用于纯 UI 开发。
-                </p>
-                <div className="mt-3">
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      ui.setGuideOpen(true)
-                      ui.navigate({ name: 'instances' })
-                    }}
-                  >
-                    <BookOpen size={12} />
-                    重新查看入门指引
-                  </Button>
-                </div>
-              </div>
-            </PageSection>
-
-            <PageSection title="参考与边界">
-              <div className="rounded-lg bg-surface p-4 text-base leading-relaxed text-ink-muted ring-1 ring-inset ring-line">
-                <p className="flex items-start gap-2">
-                  <Sparkles size={14} className="mt-1 shrink-0 text-accent" />
-                  <span>
-                    PHL 在交互质量上参考了 PCL、Prism Launcher 等成熟启动器所验证过的产品模式与体验节奏，
-                    但代码、组件、视觉细节与资源均为独立实现，未复制或移植任何上述项目的源码与素材。
-                  </span>
-                </p>
-              </div>
+            <PageSection>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  ui.setGuideOpen(true)
+                  ui.navigate({ name: 'instances' })
+                }}
+              >
+                <BookOpen size={12} />
+                重新查看入门指引
+              </Button>
             </PageSection>
           </>
         )}

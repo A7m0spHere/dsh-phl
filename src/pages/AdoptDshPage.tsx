@@ -436,7 +436,7 @@ function DSHVersionCard({ candidate }: { candidate: RemoteDshCandidate }) {
   const hint = matched
     ? `检测到源环境使用 DSH ${detected}，已为你预选。`
     : detected
-      ? `检测到版本 ${detected}，但它不在 PHL 版本库中——上方所选版本将运行这份环境；想保持一致可先到「版本」页下载。`
+      ? `检测到版本 ${detected}，但它不在 PHL 版本库中——上方所选版本将运行这份环境；想保持一致可先到「环境 → DSH 版本」页下载。`
       : '未能检测到源环境的版本，请选择一个用于运行的版本。'
 
   return (
@@ -444,7 +444,7 @@ function DSHVersionCard({ candidate }: { candidate: RemoteDshCandidate }) {
       {installed.length === 0 ? (
         <div className="flex items-start justify-between gap-3 rounded-lg bg-sunken p-2.5">
           <span className="text-xs text-ink-muted">
-            版本库里还没有已安装的 DSH 版本。先到「版本」页下载一个，再回来继续接入。
+            版本库里还没有已安装的 DSH 版本。先到「环境 → DSH 版本」页下载一个，再回来继续接入。
           </span>
           <Button size="sm" variant="secondary" onClick={() => navigate({ name: 'versions' })}>
             <HardDriveDownload size={13} />

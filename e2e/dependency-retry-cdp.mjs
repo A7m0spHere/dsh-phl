@@ -208,9 +208,7 @@ async function main() {
     await waitForText(cdp, [SCENARIO === 'corrupt' ? '记录损坏实例' : '依赖待补实例'], 30000, 'R2')
     step('R2', 'the pending-import instance is on the instances page', 'PASS')
 
-    // Open its detail page through the real menu.
-    await clickText(cdp, '更多操作')
-    await waitForText(cdp, ['查看详情'], 10000, 'R3')
+    // The card exposes details directly.
     await clickText(cdp, '查看详情')
     const cardState =
       SCENARIO === 'corrupt'

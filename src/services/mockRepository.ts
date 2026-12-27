@@ -1,5 +1,5 @@
 import { runtimeConflict } from '@/lib/nodeCompatibility'
-import { instanceSeed, templateSeed } from '@/data/instances'
+import { instanceSeed } from '@/data/instances'
 import { pluginSeed } from '@/data/plugins'
 import { runtimeSeed } from '@/data/runtimes'
 import { versionSeed } from '@/data/versions'
@@ -10,7 +10,6 @@ import type {
   InstalledPlugin,
   Instance,
   InstanceDraft,
-  InstanceTemplate,
   LaunchPhase,
   OfficialDesktopInfo,
   Plugin,
@@ -135,16 +134,11 @@ class MockRepository implements PhlRepository {
     await sleep(110)
     return { plugins: structuredClone(pluginSeed) }
   }
-  async listTemplates() {
-    await sleep(40)
-    return structuredClone(templateSeed)
-  }
 
   /* ---------------- instance lifecycle ---------------- */
 
   async createInstance(
     draft: InstanceDraft,
-    template: InstanceTemplate | undefined,
     onProgress: (p: CreateProgress) => void,
     signal: AbortSignal,
   ): Promise<Instance> {
@@ -153,9 +147,8 @@ class MockRepository implements PhlRepository {
 
     const steps: [CreateProgress['step'], number, string][] = [
       ['create', 380, '写入 instance.json'],
-      ['environment', 900, '解压 DSH 与 Runtime 到实例目录'],
+      ['environment', 900, '关联 DSH 版本与 Node'],
       ['configure', 620, '写入 DSH_HOME 与端口配置'],
-      ['plugins', template && template.plugins.length ? 780 : 240, '安装模板插件'],
     ]
 
     const total = steps.reduce((a, s) => a + s[1], 0)
@@ -188,13 +181,11 @@ class MockRepository implements PhlRepository {
       profile: 'web',
       createdAt: new Date().toISOString(),
       totalRuntime: 0,
-      diskUsage: 24_000_000 + (template?.plugins.length ?? 0) * 8_400_000,
-      env: {},
-      args: [],
-      plugins: (template?.plugins ?? []).map((pluginId) => {
-        const plugin = pluginSeed.find((p) => p.id === pluginId)
-        return { pluginId, version: plugin?.releases[0].version ?? '1.0.0', enabled: true }
-      }),
+      diskUsage: 24_000_000,
+      api: { inheritance: draft.apiInheritance, providerIds: [] },
+      env: draft.env ?? {},
+      args: draft.args ?? [],
+      plugins: [],
       snapshots: [],
     }
   }
@@ -331,14 +322,14 @@ class MockRepository implements PhlRepository {
             throw new LaunchError(
               'DSH 版本正在安装',
               `实例绑定的 ${ctx.version.name} 正在安装中，还不能用于启动。`,
-              '等「版本」页面的安装进度完成后重试。',
+              '等「环境 → DSH 版本」页面的安装进度完成后重试。',
             )
           }
           await sleep(340, signal)
           throw new LaunchError(
             'DSH 版本未安装',
             `实例固定使用 ${ctx.version?.name ?? instance.versionId}，但它还没有安装到本机。`,
-            '前往「版本」页面安装该版本后重试。',
+            '前往「环境 → DSH 版本」页面安装该版本后重试。',
           )
         }
       }
@@ -348,7 +339,7 @@ class MockRepository implements PhlRepository {
           throw new LaunchError(
             'Runtime 未安装',
             `实例需要 ${ctx.runtime?.name ?? instance.runtimeId}，但它还没有安装。`,
-            '前往「运行时」页面安装后重试。',
+            '前往「环境 → Node 运行时」页面安装后重试。',
           )
         }
         const conflict = runtimeConflict(ctx.runtime, ctx.version)

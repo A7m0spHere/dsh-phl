@@ -1,40 +1,33 @@
 import { parseThrownError } from '@/lib/errorCodes'
 import { useCallback, useMemo } from 'react'
 import {
-  ArrowUpRight,
   Copy,
   FileOutput,
   FolderOpen,
   FlaskConical,
-  GitCompare,
+  MoreHorizontal,
   Package,
   Pencil,
-  Play,
   Shield,
-  Square,
   Camera,
   Download,
-  Globe,
   Star,
   Trash2,
-  ExternalLink,
 } from 'lucide-react'
-import type { MenuItem } from '@/components/ui'
+import { IconButton, Menu, Tooltip, type MenuItem } from '@/components/ui'
 import {
   chooseSaveFile,
   exportInstanceBundle,
   exportInstanceTemplate,
   isDesktop,
-
   openExternal,
   previewInstanceExport,
   revealPath,
 } from '@/lib/desktop'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useInstanceStore, useUIStore } from '@/stores'
-import { useEnvCompareStore } from '@/features/environment/compareStore'
 import { useTrialWizardStore } from '@/features/trial/trialStore'
-import type { Instance } from '@/types'
+import { isInstanceLiveForSnapshot, type Instance } from '@/types/instance'
 
 /**
  * Every surface that can act on an instance — card, detail header, quick
@@ -44,11 +37,6 @@ import type { Instance } from '@/types'
 export function useInstanceActions(instance: Instance | undefined) {
   const id = instance?.id
   const status = useInstanceStore((s) => (id ? (s.states[id]?.status ?? 'stopped') : 'stopped'))
-  // Card and detail page share this menu. The route subscription is what
-  // re-renders the card list when navigation happens, so the 查看详情 entry
-  // can hide itself on the page that already *is* the detail.
-  const onDetailPage = useUIStore((s) => s.route.name === 'instance' && s.route.id === id)
-
   const startSafeMode = useCallback(async () => {
     if (!id || !isDesktop) return
     const lifecycle = useInstanceStore.getState()
@@ -66,11 +54,11 @@ export function useInstanceActions(instance: Instance | undefined) {
     const store = useInstanceStore.getState()
     const ui = useUIStore.getState()
     const name = await ui.prompt({
-      title: '克隆实例',
+      title: '复制当前环境',
       label: '新实例名称',
-      defaultValue: `${instance.name} Copy`,
+      defaultValue: `${instance.name} 副本`,
       helper: '版本、Runtime、插件与配置会被完整复制，端口自动分配。',
-      confirmLabel: '克隆',
+      confirmLabel: '复制',
       validate: (v) =>
         !v.trim()
           ? '名称不能为空'
@@ -274,89 +262,50 @@ export function useInstanceActions(instance: Instance | undefined) {
 
   const menuItems = useMemo<MenuItem[]>(() => {
     if (!instance || !id) return []
-    const running = status === 'running'
     // The backend gates these too (clone of an external home, snapshot
     // restore, plugin writes); the menu explains instead of letting the user
     // click into an error.
     const external = instance.managementMode === 'external'
     return [
       {
-        id: 'toggle',
-        label: running ? '停止实例' : '启动实例',
-        icon: running ? <Square size={13} /> : <Play size={13} />,
-        onSelect: () => useInstanceStore.getState().toggle(id),
-      },
-      {
-        id: 'open',
-        label: '打开 WebUI',
-        icon: <ExternalLink size={13} />,
-        disabled: !running,
-        onSelect: openWebUI,
-      },
-      {
-        id: 'open-browser',
-        label: '在浏览器中打开',
-        icon: <Globe size={13} />,
-        disabled: !running,
-        onSelect: openWebUIInBrowser,
-      },
-      ...(onDetailPage
-        ? []
-        : [
-            {
-              id: 'detail',
-              label: '查看详情',
-              icon: <ArrowUpRight size={13} />,
-              onSelect: () => useUIStore.getState().push({ name: 'instance', id }),
-            },
-          ]),
-      {
         id: 'favorite',
         label: instance.favorite ? '取消置顶' : '置顶',
         icon: <Star size={13} />,
-        separated: true,
         onSelect: () => useInstanceStore.getState().toggleFavorite(id),
       },
       { id: 'rename', label: '重命名', icon: <Pencil size={13} />, onSelect: rename },
       {
-        id: 'clone',
-        label: external ? '克隆实例（原地接入不支持）' : '克隆实例',
+        id: 'copy',
+        label: external ? '复制实例（原地接入不支持）' : '复制实例',
         icon: <Copy size={13} />,
         disabled: external,
-        onSelect: clone,
-      },
-      {
-        id: 'trial',
-        label: '复制并试用新版',
-        icon: <FlaskConical size={13} />,
-        disabled: external,
-        onSelect: () => useTrialWizardStore.getState().open(id),
-      },
-      {
-        id: 'compare-env',
-        label: '比较环境',
-        icon: <GitCompare size={13} />,
-        onSelect: () => useEnvCompareStore.getState().open(id),
-      },
-      { id: 'export', label: '导出 Bundle', icon: <Package size={13} />, onSelect: exportBundle },
-      {
-        id: 'export-template',
-        label: '导出实例模板',
-        icon: <FileOutput size={13} />,
-        onSelect: exportTemplate,
-      },
-      {
-        id: 'export-pack',
-        label: '导出整合包',
-        icon: <Download size={13} />,
-        onSelect: () => useUIStore.getState().push({ name: 'exportPack', id }),
+        children: [
+          { id: 'clone', label: '复制当前环境', icon: <Copy size={13} />, onSelect: clone },
+          {
+            id: 'trial', label: '复制并试用新版', icon: <FlaskConical size={13} />,
+            onSelect: () => useTrialWizardStore.getState().open(id),
+          },
+        ],
       },
       {
         id: 'snapshot',
         label: external ? '创建快照（原地接入不支持）' : '创建快照',
         icon: <Camera size={13} />,
-        disabled: external,
+        disabled: external || isInstanceLiveForSnapshot(status),
         onSelect: snapshot,
+      },
+      {
+        id: 'export',
+        label: '导出实例',
+        icon: <FileOutput size={13} />,
+        children: [
+          { id: 'bundle', label: '配置与插件记录（Bundle）', icon: <Package size={13} />, onSelect: exportBundle },
+          { id: 'template', label: '可复用模板', icon: <FileOutput size={13} />, onSelect: exportTemplate },
+          {
+            id: 'pack', label: '整合包（可选会话）', icon: <Download size={13} />,
+            onSelect: () => useUIStore.getState().push({ name: 'exportPack', id }),
+          },
+        ],
       },
       {
         id: 'folder',
@@ -382,26 +331,45 @@ export function useInstanceActions(instance: Instance | undefined) {
       }] : []),
       {
         id: 'delete',
-        label: '删除实例',
+        label: external ? '移除实例登记' : '删除实例',
+        disabled: status !== 'stopped' && status !== 'error',
         icon: <Trash2 size={13} />,
         danger: true,
         separated: true,
         onSelect: remove,
       },
     ]
-  }, [instance, id, status, onDetailPage, rename, clone, snapshot, remove, revealFolder, openWebUI, openWebUIInBrowser, exportBundle, exportTemplate, startSafeMode])
+  }, [instance, id, status, rename, clone, snapshot, remove, revealFolder, exportBundle, exportTemplate, startSafeMode])
 
   return {
-    clone,
-    rename,
-    remove,
     snapshot,
     copyPort,
     revealFolder,
     openWebUI,
     openWebUIInBrowser,
     startSafeMode,
-    exportBundle,
     menuItems,
   }
+}
+
+export function InstanceMenu({ items, detail = false }: { items: MenuItem[]; detail?: boolean }) {
+  return (
+    <Menu
+      width={224}
+      items={items}
+      trigger={({ toggle, menuProps }) => (
+        <Tooltip content="更多操作" side={detail ? 'bottom' : 'top'}>
+          <IconButton
+            label="更多操作"
+            size={detail ? 'lg' : 'sm'}
+            variant={detail ? 'secondary' : 'ghost'}
+            onClick={toggle}
+            {...menuProps}
+          >
+            <MoreHorizontal size={detail ? 15 : 14} />
+          </IconButton>
+        </Tooltip>
+      )}
+    />
+  )
 }

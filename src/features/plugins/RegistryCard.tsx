@@ -1,3 +1,4 @@
+import { useSetupStore } from '@/features/setup/setupStore'
 /** One market row: catalog entry + install state for the selected instance. */
 import { Fragment, memo } from 'react'
 import { ArrowUp, Download, Star } from 'lucide-react'
@@ -43,7 +44,7 @@ export const RegistryCard = memo(function RegistryCard({
         message: '插件安装在实例内部；创建后即可一键安装。',
         action: {
           label: '新建实例',
-          run: () => useUIStore.getState().push({ name: 'create' }),
+          run: () => useSetupStore.getState().show(),
         },
       })
       return

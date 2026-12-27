@@ -1,17 +1,19 @@
 import { nodeRequirement, nodeVerdict } from '@/lib/nodeCompatibility'
-import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowRight, Check, Download, RefreshCw, X } from 'lucide-react'
-import { Badge, Button, Field, Input, ProgressBar, Select, Spinner } from '@/components/ui'
+import { ArrowRight, Check, Plus, RefreshCw, X } from 'lucide-react'
+import { Badge, Button, Field, Input, ProgressBar, Select, Spinner, Switch } from '@/components/ui'
 import { Logo } from '@/components/layout/Logo'
 import { cn } from '@/lib/cn'
-import { isDesktop } from '@/lib/desktop'
+import { freeSpace, isDesktop } from '@/lib/desktop'
+import { MIN_WEB_PORT } from '@/lib/ports'
 import { formatBytes } from '@/lib/format'
 import { MODAL_SCRIM, MODAL_Z, useMotion } from '@/lib/motion'
 import { isRuntimeCompatible, pickDefaultRuntime, pickSetupVersion } from '@/lib/wizardDefaults'
 import { useCatalogStore } from '@/stores/catalogStore'
 import { useInstanceStore } from '@/stores/instanceStore'
-import { useUIStore } from '@/stores/uiStore'
+import { HUES, hueTone } from '@/lib/hue'
+import { useIsDark, useUIStore } from '@/stores/uiStore'
 import { LAUNCH_PHASE_LABEL } from '@/types'
 import { setupIsBusy, useSetupStore, type SetupStep } from './setupStore'
 
@@ -39,6 +41,7 @@ export function SetupDialog() {
 
 function SetupDialogContent() {
   const setup = useSetupStore()
+  const dark = useIsDark()
   const versions = useCatalogStore((state) => state.versions)
   const runtimes = useCatalogStore((state) => state.runtimes)
   const loading = useCatalogStore((state) => state.loading)
@@ -55,7 +58,17 @@ function SetupDialogContent() {
   const locked = busy || !!setup.instanceId
   const version = versions.find((candidate) => candidate.id === setup.versionId)
   const runtime = runtimes.find((candidate) => candidate.id === setup.runtimeId)
-  const runtimeOptions = runtimes.filter((item) => !item.legacy && item.state.kind !== 'removing' && !!version && isRuntimeCompatible(item, version))
+  const [free, setFree] = useState<number | null>(null)
+  useEffect(() => {
+    let active = true
+    void freeSpace(setup.root).then((bytes) => {
+      if (active) setFree(bytes)
+    })
+    return () => { active = false }
+  }, [setup.root])
+  const downloadSize = (version && version.state.kind !== 'installed' ? version.size : 0)
+    + (runtime && !runtime.system && runtime.state.kind !== 'installed' ? runtime.size : 0)
+  const runtimeOptions = runtimes.filter((item) => item.state.kind !== 'removing' && !!version && isRuntimeCompatible(item, version))
 
   useEffect(() => {
     if (!setup.open) return
@@ -86,7 +99,7 @@ function SetupDialogContent() {
     }
     if (event.key !== 'Tab') return
     const controls = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]',
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex="0"]',
     ) ?? []).filter((element) => element.offsetParent !== null)
     const first = controls[0]
     const last = controls[controls.length - 1]
@@ -136,7 +149,7 @@ function SetupDialogContent() {
     progress = launch?.progress ?? null
   }
   const stepIndex = STEPS.findIndex((step) => step.id === setup.step)
-  const canRun = !!version && !!runtime && !!setup.name.trim() && isRuntimeCompatible(runtime, version)
+  const canRun = !!version && !version.pendingPublish && !!runtime && !!setup.name.trim() && isRuntimeCompatible(runtime, version)
 
   return (
     <motion.div className={`fixed inset-0 ${MODAL_Z} flex items-center justify-center p-4 sm:p-6`}>
@@ -150,54 +163,103 @@ function SetupDialogContent() {
             <header className="flex items-center gap-3 border-b border-line px-5 py-4">
               <Logo size={28} />
               <div className="min-w-0 flex-1">
-                <h2 id="setup-title" className="text-lg font-semibold text-ink">一键装好，开始使用 DSH</h2>
-                <p id="setup-description" className="mt-1 text-sm text-ink-muted">确认版本和名称，PHL 会准备环境并打开首个实例。</p>
+                <h2 id="setup-title" className="text-lg font-semibold text-ink">新建实例</h2>
+                <p id="setup-description" className="mt-1 text-sm text-ink-muted">自动匹配 Node，缺少的组件会在创建时下载。</p>
               </div>
-              <Button variant="ghost" aria-label={busy ? '取消一键装好' : '关闭一键装好'} disabled={setup.status === 'cancelling'} onClick={busy ? setup.cancel : setup.close}>
+              <Button variant="ghost" aria-label={busy ? '取消创建' : '关闭新建实例'} disabled={setup.status === 'cancelling'} onClick={busy ? setup.cancel : setup.close}>
                 <X size={16} />
               </Button>
             </header>
 
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
               {!isDesktop && <Badge tone="warn">浏览器预览 · 下载与启动使用模拟数据</Badge>}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="DSH 版本" hint={version ? `Node ${nodeRequirement(version)}` : '优先复用已安装版本，支持改选。'}>
-                  <Select value={setup.versionId} disabled={locked} onChange={(event) => setup.configure({ versionId: event.target.value })}>
-                    <option value="">请选择 DSH 版本</option>
-                    {versions.filter((item) => !item.pendingPublish && !item.legacy && item.state.kind !== 'removing').map((item) => (
-                      <option key={item.id} value={item.id}>{item.name} · {item.state.kind === 'installed' ? '已安装' : '需准备'}</option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Node 运行时" hint={version && !runtimeOptions.length ? '此版本没有可用的匹配 Node，请改选 DSH 版本或手动配置。' : version && runtime && nodeVerdict(runtime, version) === 'unknown' ? '兼容性未验证，请在启动时确认。' : '优先复用符合要求的已安装 Node。'}>
-                  <Select value={setup.runtimeId} disabled={locked} onChange={(event) => setup.configure({ runtimeId: event.target.value })}>
-                    <option value="">请选择 Node</option>
-                    {runtimeOptions.map((item) => (
-                      <option key={item.id} value={item.id}>{item.system ? '系统 ' : ''}Node {item.version}{item.lts ? ' LTS' : ''} · {item.state.kind === 'installed' ? '已安装' : '需准备'}</option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="实例名称" className="sm:col-span-2">
-                  <Input value={setup.name} disabled={locked} onChange={(event) => setup.configure({ name: event.target.value })} />
-                </Field>
-              </div>
-
-              <div className="rounded-lg bg-surface-sunken p-3 text-sm leading-relaxed text-ink-muted ring-1 ring-inset ring-line">
-                <p className="break-all">数据目录 {setup.root}</p>
-                <p className="mt-1">实例使用独立目录和自动端口，模型配置继承全局 API 设置。首次打开 WebUI 后可继续配置模型。</p>
-              </div>
-
               {!locked && (
-                <div className="flex items-center justify-between gap-3 text-sm text-ink-faint">
-                  <span>{loading ? '正在加载版本与运行时目录' : !canRun ? '选择可用组件后即可开始' : '下载完成后创建实例，已装好的组件会保留供重试使用'}</span>
-                  <Button size="sm" disabled={loading} onClick={() => void useCatalogStore.getState().load()}>
-                    <RefreshCw size={12} />重新加载
-                  </Button>
-                </div>
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="实例名称">
+                      <Input aria-label="实例名称" value={setup.name} onChange={(e) => setup.configure({ name: e.target.value })} />
+                    </Field>
+                    <Field label="DSH 版本">
+                      <Select aria-label="DSH 版本" value={setup.versionId} onChange={(e) => setup.configure({ versionId: e.target.value })}>
+                        <option disabled value="">请选择 DSH 版本</option>
+                        {versions.filter((item) => !item.pendingPublish && item.state.kind !== 'removing').map((item) => (
+                          <option key={item.id} value={item.id}>{item.name} · {item.state.kind === 'installed' ? '已安装' : '需下载'}</option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-sm text-ink-muted" aria-live="polite">
+                    <span>
+                      {loading ? '正在加载版本和运行时…' : !version || version.pendingPublish ? '请选择可用的 DSH 版本。'
+                        : !runtime ? runtimeOptions.length ? '请在高级设置中选择 Node。' : `需要 Node ${nodeRequirement(version)}，请改选 DSH 版本。`
+                        : `${runtime.system ? '系统 ' : ''}Node ${runtime.version}${runtime.state.kind === 'installed' ? '（已安装）' : '（需下载）'}${nodeVerdict(runtime, version) === 'unknown' ? ' · 兼容性未验证' : ''}`}
+                    </span>
+                    {(!version || !runtime || version.pendingPublish) && (
+                      <Button size="sm" disabled={loading} onClick={() => void useCatalogStore.getState().load()}>
+                        <RefreshCw size={12} />重新加载
+                      </Button>
+                    )}
+                  </div>
+
+                  {free !== null && free < downloadSize && (
+                    <p role="alert" className="text-sm text-warn">
+                      所在盘只剩 {formatBytes(free)}，待下载组件约 {formatBytes(downloadSize)}。请先清理空间或在「设置 → 存储」更换目录。
+                    </p>
+                  )}
+                  <details className="rounded-lg bg-surface-sunken p-3 text-sm text-ink-muted ring-1 ring-inset ring-line">
+                    <summary className="cursor-pointer font-medium text-ink">
+                      <span>高级设置</span>
+                      <span className="ml-2 font-normal text-ink-faint">
+                        {setup.autoPort ? '自动端口' : `端口 ${setup.port || '未填写'}`}
+                        {setup.apiInheritance === 'default' ? ' · 继承全局模型配置' : ' · 自行配置模型'}
+                      </span>
+                    </summary>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <Field label="Node 运行时">
+                        <Select aria-label="Node 运行时" value={setup.runtimeId} onChange={(e) => setup.configure({ runtimeId: e.target.value })}>
+                          <option disabled value="">请选择 Node</option>
+                          {runtimeOptions.map((item) => (
+                            <option key={item.id} value={item.id}>{item.system ? '系统 ' : ''}Node {item.version}{item.lts ? ' LTS' : ''} · {item.state.kind === 'installed' ? '已安装' : '需下载'}</option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <Field label="备注">
+                        <Input aria-label="备注" value={setup.note} onChange={(e) => setup.configure({ note: e.target.value })} />
+                      </Field>
+                      <div className="flex items-center gap-2">
+                        <Switch label="自动分配端口" checked={setup.autoPort} onChange={(autoPort) => setup.configure({ autoPort })} />
+                        自动分配端口
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Switch label="继承全局模型配置" checked={setup.apiInheritance === 'default'} onChange={(v) => setup.configure({ apiInheritance: v ? 'default' : 'none' })} />
+                        继承全局模型配置
+                      </div>
+                      {!setup.autoPort && (
+                        <Field label="固定端口" className="sm:col-span-2">
+                          <Input aria-label="固定端口" type="number" min={MIN_WEB_PORT} max={65535} value={setup.port || ''} onChange={(e) => setup.configure({ port: Number(e.target.value) })} />
+                        </Field>
+                      )}
+                      <div className="flex items-center gap-2 sm:col-span-2">
+                        标识色
+                        {HUES.map(({ id, label }) => (
+                          <button key={id} aria-label={label} aria-pressed={id === setup.hue}
+                            onClick={() => setup.configure({ hue: id })}
+                            className="flex h-5 w-5 items-center justify-center rounded-full text-white"
+                            style={{ background: hueTone(id, dark).solid }}>
+                            {id === setup.hue && <Check size={13} />}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="break-all sm:col-span-2">数据目录 {setup.root}</p>
+                    </div>
+                  </details>
+                </>
               )}
 
-              <ol aria-label="准备步骤" className="space-y-2">
-                {STEPS.map((step, index) => {
+              {locked && <p className="truncate text-sm font-medium text-ink">{setup.name} · DSH {version?.name} · Node {runtime?.version}</p>}
+              {(busy || setup.instanceId) && <ol aria-label="准备步骤" className="space-y-2">
+                {STEPS.filter(({ id }) => setup.launchAfter || (id !== 'launch' && id !== 'open')).map((step, index) => {
                   const done = setup.status === 'complete' || (setup.status !== 'idle' && index < stepIndex)
                   const active = busy && index === stepIndex
                   return (
@@ -210,27 +272,27 @@ function SetupDialogContent() {
                     </li>
                   )
                 })}
-              </ol>
+              </ol>}
               {busy && <ProgressBar value={progress ?? 0} indeterminate={progress === null} />}
 
-              <div aria-live="polite" aria-atomic="true">
+              <div aria-live="polite" aria-atomic="true" className="empty:hidden">
                 {setup.error && <p role="alert" className="whitespace-pre-wrap rounded bg-danger/10 p-3 text-sm leading-relaxed text-danger">{setup.error}</p>}
                 {setup.status === 'cancelled' && <p className="text-sm text-ink-muted">已取消。{setup.instanceId ? '已创建的实例已停止并保留，可继续启动同一个实例。' : '已安装的共享组件已保留，可继续准备。'}</p>}
                 {setup.status === 'cancelling' && <p className="text-sm text-ink-muted">正在取消当前操作并确认进程退出…</p>}
-                {setup.status === 'complete' && <p className="rounded bg-ok/10 p-3 text-sm text-ok">{isDesktop ? '实例已就绪，WebUI 已打开。' : '模拟流程已完成，可在桌面版中准备真实环境。'}</p>}
+                {setup.status === 'complete' && <p className="rounded bg-ok/10 p-3 text-sm text-ok">{!setup.launchAfter ? '实例已创建，可随时从实例页启动。' : isDesktop ? '实例已就绪，WebUI 已打开。' : '模拟流程已完成，可在桌面版中准备真实环境。'}</p>}
               </div>
             </div>
 
             <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-sunken/60 px-5 py-3">
               {!busy && !setup.instanceId && (
-                <Button variant="ghost" onClick={() => { setup.close(); useUIStore.getState().push({ name: 'create' }) }}>跳过，手动配置</Button>
+                <Button variant="secondary" disabled={!canRun || loading} onClick={() => void setup.run(false)}>仅创建</Button>
               )}
               {!busy && setup.instanceId && <Button onClick={goToInstance}>查看实例<ArrowRight size={12} /></Button>}
               {busy ? (
                 <Button disabled={setup.status === 'cancelling'} onClick={setup.cancel}>取消准备</Button>
               ) : setup.status !== 'complete' ? (
                 <Button variant="primary" disabled={!canRun || loading} onClick={() => void setup.run()}>
-                  <Download size={13} />{setup.status === 'idle' ? '一键装好并打开' : '继续 / 重试'}
+                  <Plus size={13} />{setup.instanceId ? '继续启动并打开' : '创建并启动'}
                 </Button>
               ) : <Button variant="primary" onClick={setup.close}>完成</Button>}
             </footer>

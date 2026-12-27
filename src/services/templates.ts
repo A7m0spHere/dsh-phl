@@ -21,7 +21,6 @@ export function templateToDraft(tpl: InstanceTemplateFile, name: string): Instan
     hue: 0,
     versionId: tpl.dshVersion ? `dsh-${tpl.dshVersion}` : null,
     runtimeId: tpl.runtimeId || null,
-    templateId: 'blank',
     autoPort: true,
     port: 0,
     apiInheritance: 'default',

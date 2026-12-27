@@ -1,28 +1,17 @@
 import { useMemo, useRef, useState } from 'react'
-import { ArrowLeft, History } from 'lucide-react'
+import { History } from 'lucide-react'
 import { PageShell } from '@/components/layout/Page'
-import { PanelGroup, PanelItem, PanelShell } from '@/components/layout/Panel'
 import { Button, Card, EmptyState, Input } from '@/components/ui'
 import { isDesktop } from '@/lib/desktopCore'
-import { indexSessionBrowser, readSessionBrowser, type SessionBrowserIndex, type SessionBrowserRead, type SessionIndexRow, type SessionUsageRow } from '@/lib/desktopSessions'
+import { indexSessionBrowser, readSessionBrowser, type SessionBrowserIndex, type SessionBrowserRead, type SessionIndexRow } from '@/lib/desktopSessions'
 import { useInstanceStore, useUIStore } from '@/stores'
 import { SessionActions } from './SessionActions'
 import { filteredSessions, PAGE_SIZE, safeSessionSummary, usageRanking } from './presentation'
-import { estimateUsageCost, formatUsageCostAmount, parseManualUsageSnapshot, parseUsageRates, USAGE_ESTIMATE_SCOPE, type ManualUsageSnapshot, type ManualUsageUnit, type UsageCurrency } from './usageCost'
-
-export function SessionsPanel() {
-  const push = useUIStore((s) => s.push)
-  return <PanelShell><PanelGroup title="本地记录">
-    <PanelItem icon={<ArrowLeft size={14} />} label="返回实例" onClick={() => push({ name: 'instances' })} />
-    <PanelItem icon={<History size={14} />} label="会话与用量" active />
-  </PanelGroup></PanelShell>
-}
 
 const date = (ms: number) => ms > 0 && ms <= 8.64e15 ? new Date(ms).toISOString().slice(0, 10) : '日期不明'
 const groupLabel = { instanceId: '实例', project: '项目', model: '模型', dayStartMs: '日期（UTC）' }
 type Group = keyof typeof groupLabel
 const fmt = (n: number | null) => n === null ? '未记录' : n.toLocaleString('zh-CN')
-const rateKey = (r: SessionUsageRow) => JSON.stringify([r.provider, r.model])
 
 export function SessionsPage() {
   const instances = useInstanceStore((s) => s.instances)
@@ -39,23 +28,10 @@ export function SessionsPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [previewExport, setPreviewExport] = useState(false)
-  const [rateModel, setRateModel] = useState('')
-  const [currency, setCurrency] = useState<UsageCurrency>('CNY')
-  const [inputPerMillion, setInputRate] = useState('')
-  const [outputPerMillion, setOutputRate] = useState('')
-  const [quotaUnit, setQuotaUnit] = useState<ManualUsageUnit>('tokens')
-  const [quotaAmount, setQuotaAmount] = useState('')
-  const [manualQuota, setManualQuota] = useState<ManualUsageSnapshot | null>(null)
-  const [quotaInvalid, setQuotaInvalid] = useState(false)
   const active = useRef(false)
   const names = useMemo(() => new Map(instances.map((i) => [i.id, i.name])), [instances])
   const filtered = filteredSessions(result?.entries ?? [], names, query)
   const allUsage = result?.usage ?? []
-  const models = new Map(allUsage.filter((r) => r.provider && r.model).map((r) => [rateKey(r), `${r.provider} / ${r.model}`]))
-  const rates = parseUsageRates({ currency, inputPerMillion, outputPerMillion })
-  const estimate = rates.ok && models.has(rateModel)
-    ? estimateUsageCost(allUsage.filter((r) => rateKey(r) === rateModel), rates.rates, result?.partial)
-    : null
   const run = async (action: () => Promise<void>) => {
     if (active.current) return
     active.current = true
@@ -75,8 +51,7 @@ export function SessionsPage() {
   })
   const selectClass = 'rounded border border-ink/15 bg-surface px-2 py-1 text-sm text-ink'
   return (
-    <PageShell title="会话与用量" subtitle="仅在本机读取受管实例，不修改会话，也不查询账户余额。"
-      actions={<Button variant="ghost" onClick={() => push({ name: 'instances' })}><ArrowLeft size={13} /> 返回实例</Button>}>
+    <PageShell title="会话与用量" subtitle="仅读取本机受管实例的会话和已记录的 Token 用量。">
       {!isDesktop ? <EmptyState icon={<History size={20} />} title="仅桌面端可用" description="浏览器预览不会加载真实会话或显示模拟用量。" /> : (
         <div className="flex flex-col gap-3">
           <Card className="flex flex-wrap items-center gap-2 p-3">
@@ -131,33 +106,6 @@ export function SessionsPage() {
               {allUsage.slice(0, 40).map((r) => <p key={JSON.stringify([r.instanceId,r.project,r.provider,r.model,r.dayStartMs])} className="break-words">
                 {date(r.dayStartMs)} · {r.provider ?? '来源未记录'} / {r.model ?? '模型未记录'} · 缓存读取 {fmt(r.cacheReadTokens)} · 缓存写入 {fmt(r.cacheWriteTokens)} · 总量 {fmt(r.totalTokens)}
               </p>)}
-            </details>
-            {models.size > 0 && <details><summary className="cursor-pointer">用手填单价估算</summary><div className="mt-2 space-y-2">
-              <label>供应商／模型 <select className={selectClass} value={rateModel} onChange={(e) => { setRateModel(e.target.value); setInputRate(''); setOutputRate('') }}>
-                <option value="">请选择</option>{[...models].map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select></label>
-              <label>币种 <select className={selectClass} value={currency} onChange={(e) => { setCurrency(e.target.value as UsageCurrency); setInputRate(''); setOutputRate('') }}><option>CNY</option><option>USD</option></select></label>
-              <Input aria-label="每百万输入 token 单价" placeholder="每百万输入 token 单价" inputMode="decimal" value={inputPerMillion} onChange={(e) => setInputRate(e.target.value)} />
-              <Input aria-label="每百万输出 token 单价" placeholder="每百万输出 token 单价" inputMode="decimal" value={outputPerMillion} onChange={(e) => setOutputRate(e.target.value)} />
-              <p>{USAGE_ESTIMATE_SCOPE}</p>
-              <p role="status">{estimate ? `已记录小计：${formatUsageCostAmount(estimate) ?? '未知'}${estimate.coverage === 'partial' ? '（覆盖不完整）' : ''}` : rates.ok || rates.reason === 'missing' ? '请选择单一模型并填写两项单价。' : '单价须是非负数字，最多保留六位小数。'}</p>
-            </div></details>}
-            <details>
-              <summary className="cursor-pointer">手记配额或余额</summary>
-              <div className="mt-2 space-y-2">
-                <p>不连接供应商。只记录你亲眼看到的值，本页关闭后清除，不从会话用量反推配额。</p>
-                <label>单位 <select className={selectClass} value={quotaUnit} onChange={(e) => { setQuotaUnit(e.target.value as ManualUsageUnit); setQuotaAmount(''); setQuotaInvalid(false) }}>
-                  <option value="tokens">Token</option><option value="requests">请求</option><option value="credits">积分</option><option>CNY</option><option>USD</option>
-                </select></label>
-                <Input aria-label="手填余额或剩余配额" value={quotaAmount} onChange={(e) => { setQuotaAmount(e.target.value); setQuotaInvalid(false) }} inputMode="decimal" />
-                <Button variant="secondary" onClick={() => {
-                  const value = parseManualUsageSnapshot({ remaining: quotaAmount, unit: quotaUnit, observedAtMs: Date.now() })
-                  setQuotaInvalid(!value)
-                  if (value) setManualQuota(value)
-                }}>记录当前值</Button>
-                {quotaInvalid && <p role="alert">请填写有效的非负数；Token 和请求数必须是整数。</p>}
-                {manualQuota && <p role="status">手填快照：{manualQuota.remaining.toLocaleString('zh-CN', { maximumFractionDigits: 6 })} {manualQuota.unit} · {new Date(manualQuota.observedAtMs).toLocaleString('zh-CN')} · 非实时</p>}
-              </div>
             </details>
           </Card>}
         </div>

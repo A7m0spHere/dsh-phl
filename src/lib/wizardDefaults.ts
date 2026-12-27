@@ -1,5 +1,6 @@
-import type { DshVersion, Runtime } from '@/types'
-import { nodeVerdict } from './nodeCompatibility'
+import type { DshVersion, InstanceDraft, Runtime } from '@/types'
+import { MIN_WEB_PORT } from './ports'
+import { nodeVerdict, runtimeConflict } from './nodeCompatibility'
 import { isRuntimeInstallable, isVersionInstallable } from '@/types'
 
 /**
@@ -63,4 +64,38 @@ export function pickSetupVersion(
   return candidates.find((version) => version.state.kind === 'installed') ??
     candidates.find((version) => version.channel === 'stable') ??
     candidates.find((version) => version.channel !== 'nightly') ?? candidates[0]
+}
+
+export interface DraftIssues {
+  name?: string
+  version?: string
+  runtime?: string
+  port?: string
+}
+
+/**
+ * `version` is the selected catalog row, resolved by the caller. A GitHub-only
+ * release (`pendingPublish`) blocks submission rather than merely warning:
+ * npm carries no package for it, so creating the instance would produce one
+ * that cannot start (2026-09-10 review #17). It is a parameter — not something
+ * this function looks up — so every caller has to hand the catalog row in.
+ */
+export function draftIssues(
+  draft: InstanceDraft,
+  takenNames: string[],
+  version?: DshVersion | null,
+  runtime?: Runtime | null,
+): DraftIssues {
+  const issues: DraftIssues = {}
+  if (!draft.name.trim()) issues.name = '请填写实例名称'
+  else if (takenNames.includes(draft.name.trim())) issues.name = '已存在同名实例'
+  if (!draft.versionId) issues.version = '请选择一个 DSH 版本'
+  else if (version?.pendingPublish)
+    issues.version = `${version.name} 仅在 GitHub 发布，安装包尚未上架 npm`
+  const conflict = runtimeConflict(runtime, version)
+  if (!draft.runtimeId) issues.runtime = '请选择一个 Node Runtime'
+  else if (conflict) issues.runtime = conflict
+  if (!draft.autoPort && (!Number.isInteger(draft.port) || draft.port < MIN_WEB_PORT || draft.port > 65535))
+    issues.port = `端口需要是 ${MIN_WEB_PORT} – 65535 之间的整数`
+  return issues
 }

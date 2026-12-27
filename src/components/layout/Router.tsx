@@ -3,14 +3,13 @@ import { motion } from 'motion/react'
 import { useMotion } from '@/lib/motion'
 import { Skeleton } from '@/components/ui'
 import { routeKey, routeTab, useUIStore, type Route } from '@/stores'
-import { InstancesPage, InstancesPanel } from '@/pages/InstancesPage'
+import { InstancesPage, InstancesPanel, InstanceToolPanel } from '@/pages/InstancesPage'
 // Keep the landing page eager; fetch other page modules only when visited.
 const InstanceDetailPage = lazy(() => import('@/pages/InstanceDetailPage').then((m) => ({ default: m.InstanceDetailPage })))
 const InstanceDetailPanel = lazy(() => import('@/pages/InstanceDetailPage').then((m) => ({ default: m.InstanceDetailPanel })))
-const CreateInstancePage = lazy(() => import('@/pages/CreateInstancePage').then((m) => ({ default: m.CreateInstancePage })))
-const CreateInstancePanel = lazy(() => import('@/pages/CreateInstancePage').then((m) => ({ default: m.CreateInstancePanel })))
 const AdoptDshPage = lazy(() => import('@/pages/AdoptDshPage').then((m) => ({ default: m.AdoptDshPage })))
 const AdoptDshPanel = lazy(() => import('@/pages/AdoptDshPage').then((m) => ({ default: m.AdoptDshPanel })))
+const TemplateImportPage = lazy(() => import('@/features/create/TemplateImport').then((m) => ({ default: m.TemplateImportPage })))
 const PackInstallPage = lazy(() => import('@/pages/PackInstallPage').then((m) => ({ default: m.PackInstallPage })))
 const PackInstallPanel = lazy(() => import('@/pages/PackInstallPage').then((m) => ({ default: m.PackInstallPanel })))
 const PackExportPage = lazy(() => import('@/pages/PackExportPage').then((m) => ({ default: m.PackExportPage })))
@@ -25,25 +24,21 @@ const RuntimesPanel = lazy(() => import('@/pages/RuntimesPage').then((m) => ({ d
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const SettingsPanel = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPanel })))
 
-const WorkflowPage = lazy(() => import('@/features/workflows/WorkflowPage').then((m) => ({ default: m.WorkflowPage })))
-const WorkflowPanel = lazy(() => import('@/features/workflows/WorkflowPage').then((m) => ({ default: m.WorkflowPanel })))
 const SessionsPage = lazy(() => import('@/features/sessions/SessionsPage').then((m) => ({ default: m.SessionsPage })))
-const SessionsPanel = lazy(() => import('@/features/sessions/SessionsPage').then((m) => ({ default: m.SessionsPanel })))
 
 function renderPage(route: Route) {
   switch (route.name) {
+    case 'create':
     case 'instances':
       return <InstancesPage />
     case 'instance':
       return <InstanceDetailPage id={route.id} />
     case 'sessionBrowser':
       return <SessionsPage />
-    case 'localWorkflow':
-      return <WorkflowPage />
-    case 'create':
-      return <CreateInstancePage cloneFrom={route.cloneFrom} />
     case 'adopt':
       return <AdoptDshPage />
+    case 'importTemplate':
+      return <TemplateImportPage />
     case 'installPack':
       return <PackInstallPage />
     case 'exportPack':
@@ -63,16 +58,14 @@ function renderPage(route: Route) {
 
 function renderPanel(route: Route) {
   switch (route.name) {
+    case 'create':
     case 'instances':
       return <InstancesPanel />
     case 'instance':
       return <InstanceDetailPanel id={route.id} />
     case 'sessionBrowser':
-      return <SessionsPanel />
-    case 'localWorkflow':
-      return <WorkflowPanel />
-    case 'create':
-      return <CreateInstancePanel />
+    case 'importTemplate':
+      return <InstanceToolPanel />
     case 'adopt':
       return <AdoptDshPanel />
     case 'installPack':

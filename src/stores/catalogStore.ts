@@ -26,7 +26,6 @@ export const useCatalogStore = create<CatalogState>()((set, get) => ({
   versions: [],
   runtimes: [],
   plugins: [],
-  templates: [],
   loaded: false,
   loading: false,
   versionsLoaded: false,
@@ -87,7 +86,6 @@ export const useCatalogStore = create<CatalogState>()((set, get) => ({
             }),
           )
           .catch(recordFailure('插件市场')),
-        repository.listTemplates().then((templates) => set({ templates })).catch(recordFailure('实例模板')),
       ])
       set({ loaded: true })
       for (const [label, err] of failures) {

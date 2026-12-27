@@ -1,4 +1,6 @@
 import { useId, type ReactNode } from 'react'
+import { Cpu, Package } from 'lucide-react'
+import { useUIStore } from '@/stores/uiStore'
 import { motion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { useMotion } from '@/lib/motion'
@@ -15,6 +17,22 @@ export function PanelShell({ children }: { children: ReactNode }) {
     >
       {children}
     </aside>
+  )
+}
+
+export function EnvironmentTabs() {
+  const active = useUIStore((s) => s.route.name)
+  const navigate = useUIStore((s) => s.navigate)
+  return (
+    <>
+      <PanelGroup>
+        <PanelItem icon={<Package size={14} />} label="DSH 版本" active={active === 'versions'}
+          onClick={() => navigate({ name: 'versions' })} />
+        <PanelItem icon={<Cpu size={14} />} label="Node 运行时" active={active === 'runtimes'}
+          onClick={() => navigate({ name: 'runtimes' })} />
+      </PanelGroup>
+      <PanelDivider />
+    </>
   )
 }
 

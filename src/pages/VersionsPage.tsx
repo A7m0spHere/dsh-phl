@@ -44,7 +44,7 @@ import {
   Tooltip,
 } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
-import { PanelDivider, PanelGroup, PanelItem, PanelShell, PanelStat } from '@/components/layout/Panel'
+import { EnvironmentTabs, PanelDivider, PanelGroup, PanelItem, PanelShell, PanelStat } from '@/components/layout/Panel'
 
 /* ------------------------------------------------------------------ *
  * panel
@@ -74,6 +74,7 @@ export function VersionsPanel() {
 
   return (
     <PanelShell>
+      <EnvironmentTabs />
       <div className="p-2.5 pb-1">
         <Input
           value={query}

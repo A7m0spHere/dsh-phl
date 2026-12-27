@@ -1,3 +1,4 @@
+import { useSetupStore } from '@/features/setup/setupStore'
 import {
   useEffect,
   useCallback,
@@ -201,7 +202,6 @@ export function PluginsPage() {
   const setSource = useViewStore((s) => s.setPluginSource)
   const sort = useViewStore((s) => s.pluginSort)
   const setSort = useViewStore((s) => s.setPluginSort)
-  const push = useUIStore((s) => s.push)
   const { t, scale } = useMotion()
   // Animation intensity is a user setting: at 「关闭」 nothing may translate.
   const riseShift = scale === 0 ? 0 : 8
@@ -424,7 +424,7 @@ export function PluginsPage() {
           title="还没有实例"
           description="插件必须安装到某个实例里。先创建一个实例，再回来管理插件。"
           action={
-            <Button variant="primary" onClick={() => push({ name: 'create' })}>
+            <Button variant="primary" onClick={() => useSetupStore.getState().show()}>
               新建实例
             </Button>
           }
@@ -447,7 +447,7 @@ export function PluginsPage() {
         kind: 'info',
         title: '先创建一个实例',
         message: '插件安装在实例内部；创建后即可一键安装。',
-        action: { label: '新建实例', run: () => push({ name: 'create' }) },
+        action: { label: '新建实例', run: () => useSetupStore.getState().show() },
       })
       return
     }
@@ -473,7 +473,7 @@ export function PluginsPage() {
         setScope={setScope}
         onInstall={(targetId, requestedVersion) => void install(targetId, detail.id, requestedVersion)}
         onRequireInstance={requireInstance}
-        onCreateInstance={() => push({ name: 'create' })}
+        onCreateInstance={() => useSetupStore.getState().show()}
       />
     )
   }

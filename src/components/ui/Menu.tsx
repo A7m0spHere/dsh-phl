@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { cn } from '@/lib/cn'
@@ -15,6 +16,7 @@ export interface MenuItem {
   danger?: boolean
   disabled?: boolean
   onSelect?: () => void
+  children?: Omit<MenuItem, 'children'>[]
   /** Renders a hairline above this item. */
   separated?: boolean
 }
@@ -52,6 +54,18 @@ export function Menu({
   width?: number
 }) {
   const [open, setOpen] = useState(false)
+  const [parentId, setParentId] = useState<string | null>(null)
+  const parent = items.find((item) => item.id === parentId && item.children && !item.disabled)
+  const returnTo = useRef<string | null>(null)
+  const leaveSubmenu = useCallback(() => {
+    returnTo.current = parentId
+    setParentId(null)
+  }, [parentId])
+  const backItem = useMemo<MenuItem | null>(() => parent
+    ? { id: 'menu-back', label: parent.label, icon: <ChevronLeft size={13} />, onSelect: leaveSubmenu }
+    : null, [parent, leaveSubmenu])
+  const visible = useMemo<MenuItem[]>(() => backItem && parent?.children ? [backItem, ...parent.children] : items,
+    [backItem, parent, items])
   // Mirror `open` into the shared overlay depth so the go-back hotkey cedes
   // Escape while this menu owns it (same contract as Dropdown).
   const pushOverlay = useUIStore((s) => s.pushOverlay)
@@ -96,14 +110,16 @@ export function Menu({
     let raf = 0
     let tries = 0
     const attempt = () => {
-      const item = panelRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+      const buttons = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [])
+      const item = buttons.find((button) => button.dataset.item === returnTo.current) ?? buttons[parent ? 1 : 0] ?? buttons[0]
       if (!item) return
       item.focus()
+      if (document.activeElement === item) returnTo.current = null
       if (document.activeElement !== item && ++tries < 10) raf = requestAnimationFrame(attempt)
     }
     attempt()
     return () => cancelAnimationFrame(raf)
-  }, [open])
+  }, [open, parent?.id])
   useLayoutEffect(() => {
     if (open) {
       wasOpen.current = true
@@ -126,23 +142,36 @@ export function Menu({
   }, [open])
 
   const onPanelKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'ArrowLeft' && parent) {
+      event.preventDefault()
+      leaveSubmenu()
+      return
+    }
+    if (event.key === 'ArrowRight' && !parent) {
+      const id = (event.target as HTMLElement).dataset.item
+      if (id && items.some((item) => item.id === id && item.children)) {
+        event.preventDefault()
+        setParentId(id)
+      }
+      return
+    }
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
     if (!keys.includes(event.key)) return
     event.preventDefault()
-    const items = Array.from(
+    const buttons = Array.from(
       panelRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [],
     )
-    if (items.length === 0) return
-    const current = items.indexOf(document.activeElement as HTMLElement)
+    if (buttons.length === 0) return
+    const current = buttons.indexOf(document.activeElement as HTMLElement)
     const next =
       event.key === 'Home'
         ? 0
         : event.key === 'End'
-          ? items.length - 1
+          ? buttons.length - 1
           : event.key === 'ArrowDown'
-            ? (current + 1) % items.length
-            : (current - 1 + items.length) % items.length
-    items[next].focus()
+            ? (current + 1) % buttons.length
+            : (current - 1 + buttons.length) % buttons.length
+    buttons[next].focus()
   }
 
   useLayoutEffect(() => {
@@ -152,7 +181,7 @@ export function Menu({
       if (!rect) return
       // Once mounted, the real panel height beats the estimate; before that
       // (first layout pass) the estimate decides the side.
-      const height = panelRef.current?.offsetHeight || estimateMenuHeight(items)
+      const height = panelRef.current?.offsetHeight || estimateMenuHeight(visible)
       const { top, left, dropUp: up } = computePlacement({
         rect,
         height,
@@ -188,16 +217,21 @@ export function Menu({
       }
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key !== 'Escape') return
+      if (parent) leaveSubmenu()
+      else setOpen(false)
     }
-  }, [open, items, width, align, side])
+  }, [open, visible, parent, leaveSubmenu, width, align, side])
 
   return (
     <>
       <div ref={anchorRef} className={cn('inline-flex', className)}>
         {trigger({
           open,
-          toggle: () => setOpen((v) => !v),
+          toggle: () => {
+            setParentId(null)
+            setOpen((v) => !v)
+          },
           menuProps: { 'aria-haspopup': 'menu', 'aria-expanded': open },
         })}
       </div>
@@ -219,14 +253,20 @@ export function Menu({
               }}
               className={cn(MENU_Z, 'overflow-hidden rounded-lg bg-surface-raised p-1 shadow-pop ring-1 ring-inset ring-line')}
             >
-              {items.map((item) => (
+              {visible.map((item) => (
                 <div key={item.id}>
                   {item.separated && <div className="my-1 h-px bg-line" />}
                   <button
                     role="menuitem"
+                    data-item={item.id}
+                    aria-haspopup={item.children ? 'menu' : undefined}
                     disabled={item.disabled}
                     onClick={() => {
-                      setOpen(false)
+                      if (item.children) {
+                        setParentId(item.id)
+                        return
+                      }
+                      if (item !== backItem) setOpen(false)
                       item.onSelect?.()
                     }}
                     className={cn(
@@ -239,6 +279,7 @@ export function Menu({
                   >
                     {item.icon && <span className="shrink-0 text-ink-faint">{item.icon}</span>}
                     <span className="flex-1 truncate">{item.label}</span>
+                    {item.children && <ChevronRight size={13} className="text-ink-faint" />}
                     {item.shortcut && (
                       <span className="num shrink-0 text-2xs text-ink-faint">{item.shortcut}</span>
                     )}

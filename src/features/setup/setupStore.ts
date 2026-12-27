@@ -1,19 +1,23 @@
 import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { create } from 'zustand'
-import { repository, Cancelled } from '@/services'
+import { Cancelled } from '@/services'
 import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
-import { pickDefaultRuntime, pickSetupVersion } from '@/lib/wizardDefaults'
+import { HUES } from '@/lib/hue'
+import { draftIssues, pickDefaultRuntime, pickDefaultVersion, pickSetupVersion } from '@/lib/wizardDefaults'
 import { isRuntimeBusy, isVersionBusy, type InstanceDraft } from '@/types'
 import { useCatalogStore } from '@/stores/catalogStore'
 import { useInstanceStore } from '@/stores/instanceStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { draftIssues } from '@/stores/wizardStore'
 
 export type SetupStep = 'runtime' | 'version' | 'create' | 'launch' | 'open'
 type SetupStatus = 'idle' | 'running' | 'cancelling' | 'failed' | 'cancelled' | 'complete'
 
-interface SetupState {
+type Options = Pick<InstanceDraft, 'note' | 'autoPort' | 'port' | 'hue' | 'apiInheritance'>
+const defaults: Options = { note: '', autoPort: true, port: 3080, hue: 0, apiInheritance: 'default' }
+
+interface SetupState extends Options {
+  launchAfter: boolean
   open: boolean
   status: SetupStatus
   step: SetupStep
@@ -25,10 +29,10 @@ interface SetupState {
   error: string | null
   progress: number | null
   detail: string
-  show: () => void
+  show: (cloneFrom?: string) => void
   close: () => void
-  configure: (patch: { name?: string; versionId?: string; runtimeId?: string }) => void
-  run: () => Promise<void>
+  configure: (patch: Partial<Options> & { name?: string; versionId?: string; runtimeId?: string }) => void
+  run: (launchAfter?: boolean) => Promise<void>
   cancel: () => void
 }
 
@@ -38,6 +42,8 @@ let transfer: { kind: 'runtime' | 'version'; id: string } | null = null
 export const setupIsBusy = (status: SetupStatus) => status === 'running' || status === 'cancelling'
 
 export const useSetupStore = create<SetupState>()((set, get) => ({
+  ...defaults,
+  launchAfter: true,
   open: false,
   status: 'idle',
   step: 'runtime',
@@ -50,22 +56,24 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
   progress: null,
   detail: '',
 
-  show() {
-    if (setupIsBusy(get().status)) return
+  show(cloneFrom) {
+    if (get().open || setupIsBusy(get().status)) return
     const root = useSettingsStore.getState().root
-    const previous = get().instanceId
-    if (root === get().root && previous && useInstanceStore.getState().byId(previous)) {
-      set({ open: true })
-      return
-    }
+    const instances = useInstanceStore.getState()
+    const source = cloneFrom ? instances.byId(cloneFrom) : undefined
     const catalog = useCatalogStore.getState()
-    const version = pickSetupVersion(catalog.versions, catalog.runtimes)
-    const runtime = version && pickDefaultRuntime(catalog.runtimes, version)
-    const names = new Set(useInstanceStore.getState().instances.map((instance) => instance.name))
-    let name = '我的 DSH'
+    const version = source
+      ? pickDefaultVersion(catalog.versions, source.versionId)
+      : pickSetupVersion(catalog.versions, catalog.runtimes)
+    const runtime = version && pickDefaultRuntime(catalog.runtimes, version, source?.runtimeId)
+    const names = new Set(instances.instances.map((instance) => instance.name))
+    const base = source ? `${source.name} 副本` : '我的 DSH'
+    let name = base
     let suffix = 2
-    while (names.has(name)) name = `我的 DSH ${suffix++}`
+    while (names.has(name)) name = `${base} ${suffix++}`
     set({
+      ...defaults, port: instances.suggestPort(), hue: source?.hue ?? names.size % HUES.length,
+      launchAfter: true,
       open: true, status: 'idle', step: 'runtime', name, root,
       versionId: version?.id ?? '', runtimeId: runtime?.id ?? '',
       instanceId: null, error: null, progress: null, detail: '',
@@ -91,17 +99,16 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
     set({ ...patch, status: 'idle', error: null })
   },
 
-  async run() {
+  async run(launchAfter = true) {
     if (setupIsBusy(get().status)) return
     const config = get()
     const attempt = new AbortController()
     controller = attempt
-    set({ status: 'running', error: null, progress: null, detail: '' })
-    let creating = false
+    set({ status: 'running', launchAfter, error: null, progress: null, detail: '' })
     const check = () => {
       if (attempt.signal.aborted) throw new Cancelled()
       if (useSettingsStore.getState().root !== config.root) {
-        throw new Error('数据目录已变更，请重新打开一键装好向导。')
+        throw new Error('数据目录已变更，请重新打开新建实例窗口。')
       }
     }
 
@@ -119,10 +126,10 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       }
 
       const draft: InstanceDraft = {
-        name: config.name.trim(), note: '', kind: 'production', hue: 0,
-        versionId: version.id, runtimeId: runtime.id, templateId: 'blank',
-        autoPort: true, port: useInstanceStore.getState().suggestPort(),
-        copyFromId: null, apiInheritance: 'default',
+        name: config.name.trim(), note: config.note.trim(), kind: 'production', hue: config.hue,
+        versionId: version.id, runtimeId: runtime.id,
+        autoPort: config.autoPort, port: config.autoPort ? useInstanceStore.getState().suggestPort() : config.port,
+        apiInheritance: config.apiInheritance,
       }
       if (!config.instanceId) {
         const issues = draftIssues(draft, useInstanceStore.getState().instances.map((instance) => instance.name), version, runtime)
@@ -155,22 +162,20 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       set({ step: 'create' })
       let instanceId = config.instanceId
       if (!instanceId) {
-        if (useInstanceStore.getState().createProgress) throw new Error('已有实例创建任务进行中，请稍后重试。')
-        creating = true
-        useInstanceStore.setState({ createProgress: { step: 'create', progress: 0 } })
-        const instance = await repository.createInstance(draft, undefined, (progress) => {
-          useInstanceStore.setState({ createProgress: progress })
+        const instance = await useInstanceStore.getState().createInstance(draft, attempt.signal, (progress) => {
           set({ progress: progress.progress, detail: progress.detail ?? '' })
-        }, attempt.signal)
-        useInstanceStore.getState().admitInstance(instance)
+        })
         instanceId = instance.id
         set({ instanceId })
-        useInstanceStore.setState({ createProgress: null })
-        creating = false
       }
       if (!useInstanceStore.getState().byId(instanceId)) throw new Error('实例已被移除，请重新打开向导。')
 
       check()
+      if (!launchAfter) {
+        useSettingsStore.getState().markGuideSeen()
+        set({ status: 'complete', progress: 1 })
+        return
+      }
       set({ step: 'launch', progress: null, detail: '' })
       if (useInstanceStore.getState().stateOf(instanceId).status !== 'running') {
         await useInstanceStore.getState().launch(instanceId, { autoOpenWebUi: false })
@@ -203,7 +208,6 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         set({ status: 'failed', error: parseThrownError(error).message })
       }
     } finally {
-      if (creating) useInstanceStore.setState({ createProgress: null })
       transfer = null
       controller = null
     }

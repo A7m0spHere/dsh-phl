@@ -7,7 +7,7 @@ import type { PhlRepository } from './repository'
  * The single place that decides where PHL's data comes from.
  *
  * In the desktop shell the version / plugin / runtime / instance / process
- * modules are all real (Rust-backed); only templates are still mock. In the
+ * modules are all real (Rust-backed). In the
  * browser it is mock all the way so `npm run dev` keeps working for pure UI
  * work.
  */

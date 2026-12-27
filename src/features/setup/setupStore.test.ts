@@ -52,7 +52,30 @@ beforeEach(async () => {
   useSetupStore.getState().show()
 })
 
-describe('first-run setup', () => {
+describe('instance setup', () => {
+  it('creates without launching, then offers a new draft with safe defaults', async () => {
+    const options = { autoPort: false, port: 4111, note: 'test', hue: 4, apiInheritance: 'none' } as const
+    useSetupStore.getState().configure(options)
+    await useSetupStore.getState().run(false)
+    expect(mocks.createInstance.mock.calls[0][0]).toMatchObject(options)
+    expect(useSetupStore.getState().status).toBe('complete')
+    expect(mocks.launch).not.toHaveBeenCalled()
+    expect(mocks.openDshWebUi).not.toHaveBeenCalled()
+    useSetupStore.getState().close()
+    useSetupStore.getState().show()
+    expect(useSetupStore.getState()).toMatchObject({
+      status: 'idle', name: '我的 DSH 2', instanceId: null, note: '', autoPort: true, apiInheritance: 'default',
+    })
+  })
+
+  it.each([80, 65536, 3090.5, NaN])('rejects invalid fixed port %s before downloading', async (port) => {
+    useSetupStore.getState().configure({ autoPort: false, port })
+    await useSetupStore.getState().run(false)
+    expect(useSetupStore.getState().error).toContain('端口')
+    expect(mocks.installRuntime).not.toHaveBeenCalled()
+    expect(mocks.createInstance).not.toHaveBeenCalled()
+  })
+
   it('installs Node before DSH, then creates, launches and opens exactly once', async () => {
     const order: string[] = []
     mocks.installRuntime.mockImplementation(async () => { order.push('runtime') })
@@ -71,6 +94,26 @@ describe('first-run setup', () => {
     expect(useSetupStore.getState().status).toBe('complete')
     expect(useSettingsStore.getState().guideSeen).toBe(true)
     expect(mocks.openDshWebUi).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let a template import race a pending creation or clear its progress', async () => {
+    const started = deferred()
+    const finish = deferred()
+    mocks.createInstance.mockImplementationOnce(async (draft: InstanceDraft) => {
+      started.resolve()
+      await finish.promise
+      return { ...draft, id: 'created' }
+    })
+    const pending = useSetupStore.getState().run(false)
+    await started.promise
+    const draft = mocks.createInstance.mock.calls[0][0]
+    await expect(useInstanceStore.getState().createInstance(draft)).rejects.toThrow('已有实例创建任务')
+    expect(useInstanceStore.getState().createProgress).not.toBeNull()
+    finish.resolve()
+    await pending
+    expect(useInstanceStore.getState().createProgress).toBeNull()
+    expect(useInstanceStore.getState().instances.map((row) => row.id)).toEqual(['created'])
+    expect(mocks.createInstance).toHaveBeenCalledTimes(1)
   })
 
   it('stops after a download failure and retries without duplicating completed components', async () => {

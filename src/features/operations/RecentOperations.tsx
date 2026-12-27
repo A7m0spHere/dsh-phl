@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ClipboardList, FileDown } from 'lucide-react'
+import { FileDown } from 'lucide-react'
 import { Badge, Button, SectionCard } from '@/components/ui'
 import { useUIStore } from '@/stores'
 import { formatDateTime } from '@/lib/format'
@@ -67,51 +67,47 @@ export function RecentOperations({ instanceId }: { instanceId: string }) {
     }
   }
 
-  const rows = operations ?? []
+  if (!operations?.length) return null
   return (
     <SectionCard
       title="最近操作"
-      description="试升级、社区包导入、依赖准备与启动验证的记录；崩溃后按中断呈现，不假装成功。"
+      collapsible
+      defaultOpen={false}
+      className="mb-2"
+      description={`${operations.length} 条 · ${KIND_LABEL[operations[0].kind] ?? operations[0].kind}${STATUS_BADGE[operations[0].status].label}`}
     >
-      {rows.length === 0 ? (
-        <p className="flex items-center gap-2 px-1.5 py-2 text-sm text-ink-faint">
-          <ClipboardList size={14} />
-          暂无操作记录。
-        </p>
-      ) : (
-        <ul className="flex flex-col gap-1.5">
-          {rows.map((op) => {
-            const badge = STATUS_BADGE[op.status]
-            return (
-              <li
-                key={op.operationId}
-                className="flex items-center gap-2.5 rounded-md bg-surface px-2.5 py-2 ring-1 ring-inset ring-line"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm text-ink">{KIND_LABEL[op.kind] ?? op.kind}</span>
-                    <Badge tone={badge.tone}>{badge.label}</Badge>
-                  </div>
-                  <p className="mt-0.5 truncate text-xs text-ink-faint">
-                    {formatDateTime(op.startedAt)}
-                    {op.finishedAt ? ` → ${formatDateTime(op.finishedAt)}` : ''}
-                    {op.error ? ` · ${op.error}` : ''}
-                  </p>
+      <ul className="flex flex-col gap-1.5">
+        {operations.map((op) => {
+          const badge = STATUS_BADGE[op.status]
+          return (
+            <li
+              key={op.operationId}
+              className="flex items-center gap-2.5 rounded-md bg-surface px-2.5 py-2 ring-1 ring-inset ring-line"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-ink">{KIND_LABEL[op.kind] ?? op.kind}</span>
+                  <Badge tone={badge.tone}>{badge.label}</Badge>
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={exporting === op.operationId}
-                  onClick={() => void onExport(op)}
-                >
-                  <FileDown size={12} />
-                  导出报告
-                </Button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                <p className="mt-0.5 truncate text-xs text-ink-faint">
+                  {formatDateTime(op.startedAt)}
+                  {op.finishedAt ? ` → ${formatDateTime(op.finishedAt)}` : ''}
+                  {op.error ? ` · ${op.error}` : ''}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={exporting === op.operationId}
+                onClick={() => void onExport(op)}
+              >
+                <FileDown size={12} />
+                导出报告
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
     </SectionCard>
   )
 }

@@ -187,18 +187,6 @@ export interface Snapshot {
   size: number
 }
 
-export interface InstanceTemplate {
-  id: string
-  name: string
-  description: string
-  kind: InstanceKind
-  /** Plugin ids seeded into the new instance. */
-  plugins: string[]
-  /** Hint for the wizard: preferred channel of DSH version. */
-  prefer?: 'latest' | 'stable' | 'legacy'
-  icon: string
-}
-
 /** Draft carried through the create-instance wizard. */
 export interface InstanceDraft {
   name: string
@@ -207,10 +195,8 @@ export interface InstanceDraft {
   hue: number
   versionId: string | null
   runtimeId: string | null
-  templateId: string | null
   autoPort: boolean
   port: number
-  copyFromId?: string | null
   /** Create-time API takeover: 'default' inherits the global library,
    * 'none' leaves the instance to its own DSH config. */
   apiInheritance: ApiInheritance

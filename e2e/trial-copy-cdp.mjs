@@ -17,7 +17,7 @@
  *   1. launches the built exe with the WebView2 DevTools port open,
  *   2. wraps `window.__TAURI_INTERNALS__.invoke` so every `preview_trial` /
  *      `create_trial` payload the page sends is captured verbatim,
- *   3. clicks the real UI path — instance menu → 复制并试用新版 → 创建副本 →
+ *   3. clicks the real UI path — instance menu → 复制实例 → 复制并试用新版 → 创建副本 →
  *      打开副本 — waiting on rendered text, never on sleeps alone,
  *   4. asserts the captured create request carries the preview-issued plan
  *      (R3-01) and that `list_instances` shows the copy on the new binding,
@@ -215,6 +215,8 @@ async function main() {
     step('G3', 'source instance rendered on the instances page', 'PASS')
 
     await clickText(cdp, '更多操作')
+    await waitForText(cdp, ['复制实例'], 10000, 'G4')
+    await clickText(cdp, '复制实例')
     await waitForText(cdp, ['复制并试用新版'], 10000, 'G4')
     await clickText(cdp, '复制并试用新版')
     const dialogText = await waitForText(cdp, ['复制并试用新版', '目标 DSH 版本'], 10000, 'G5')

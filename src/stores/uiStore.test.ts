@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest'
-import { useUIStore } from './uiStore'
+import { parseRoute, routePath, routeTab, useUIStore } from './uiStore'
 
 beforeEach(() => {
   useUIStore.setState({ dialog: null })
@@ -34,4 +34,15 @@ it('confirming the current dialog still resolves true only for its own promise',
   useUIStore.getState().closeDialog(true)
   expect(await p).toBe(true)
   expect(useUIStore.getState().dialog).toBeNull()
+})
+
+it('keeps environment and model bookmarks working under the reduced navigation', () => {
+  for (const path of ['/versions', '/runtimes', '/api-config', '/import-template', '/sessions']) {
+    const route = parseRoute(path)!
+    expect(routePath(route)).toBe(path)
+    expect(routeTab(route)).toBe(
+      path === '/versions' || path === '/runtimes' ? 'versions' : path === '/api-config' ? 'apiConfig' : 'instances',
+    )
+  }
+  expect(parseRoute('/local-workflows')).toEqual({ name: 'instances' })
 })

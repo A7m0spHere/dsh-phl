@@ -1,10 +1,10 @@
 import { parseThrownError } from '@/lib/errorCodes'
 import { create } from 'zustand'
-import { repository, Cancelled, type CreateProgress } from '@/services'
+import { repository, type CreateProgress } from '@/services'
 import { isDesktop, adoptProcesses } from '@/lib/desktop'
 import { createOptimisticQueue } from '@/lib/optimisticQueue'
 import type { Instance, InstanceDraft, InstanceRuntimeState, Snapshot } from '@/types'
-import { catalogState, registerInstanceStore } from './storeRefs'
+import { registerInstanceStore } from './storeRefs'
 import { useSettingsStore } from './settingsStore'
 import { useUIStore } from './uiStore'
 import { STOPPED, createLifecycleActions } from './instanceLifecycleActions'
@@ -89,8 +89,11 @@ export interface InstanceState extends InstanceProcessControls {
   cancelSnapshot: (id: string) => void
   deleteSnapshot: (id: string, snapshotId: string) => Promise<void>
 
-  createInstance: (draft: InstanceDraft) => Promise<Instance | null>
-  cancelCreate: () => void
+  createInstance: (
+    draft: InstanceDraft,
+    signal?: AbortSignal,
+    onProgress?: (progress: CreateProgress) => void,
+  ) => Promise<Instance>
   cloneInstance: (id: string, name: string) => Promise<Instance | null>
   /** Registers an instance created outside the create flow (bundle import). */
   admitInstance: (instance: Instance) => void
@@ -122,15 +125,12 @@ export interface InstanceState extends InstanceProcessControls {
 }
 
 /**
- * Create-flow ownership: `createController` is the single in-flight wizard
- * (the UI only exposes one create at a time); it is nulled in `finally` on
- * every path. `loadStarted` is the StrictMode-safe load latch (reset only on
+ * `loadStarted` is the StrictMode-safe load latch (reset only on
  * `reload()` and on load failure, so a retry stays possible). The optimistic
  * save queue (`instanceWriters`) is owned here: one writer per instance,
  * dropped with the row on delete, never reset across root reloads (writers
  * hold unsaved edits to the OLD root, which a switch guard already forbids).
  */
-let createController: AbortController | null = null
 let loadStarted = false
 const instanceWriters = new Map<string, ReturnType<typeof createOptimisticQueue<Instance>>>()
 const derivedFields = new Set<keyof Instance>(['plugins', 'snapshots', 'diskUsage', 'dshHome', 'workspace'])
@@ -256,54 +256,20 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
 
   /* ---------------- CRUD ---------------- */
 
-  async createInstance(draft) {
-    // S5 (review): the wizard and the template import are TWO entries into
-    // this one action; a concurrent second call would overwrite the module
-    // level createController and orphan the first run's cancel handle.
-    if (get().createProgress) {
-      useUIStore.getState().toast({
-        kind: 'info',
-        title: '已有创建任务进行中',
-        message: '等待当前实例创建完成后再试。',
-      })
-      return null
-    }
-    const catalog = catalogState()
-    const template = catalog.templates.find((t) => t.id === draft.templateId)
-    createController = new AbortController()
+  async createInstance(draft, signal = new AbortController().signal, onProgress) {
+    // Creation and template imports share the same lock and admission path.
+    if (get().createProgress) throw new Error('已有实例创建任务进行中，请稍后重试。')
     set({ createProgress: { step: 'create', progress: 0 } })
-
     try {
-      const instance = await repository.createInstance(
-        draft,
-        template,
-        (p) => set({ createProgress: p }),
-        createController.signal,
-      )
-      set({
-        instances: [...get().instances, instance],
-        states: { ...get().states, [instance.id]: STOPPED },
-        createProgress: null,
-      })
-      useUIStore.getState().toast({
-        kind: 'success',
-        title: `实例「${instance.name}」已创建`,
-        message: '环境已隔离，可以直接启动。',
-      })
+      const instance = await repository.createInstance(draft, (progress) => {
+        set({ createProgress: progress })
+        onProgress?.(progress)
+      }, signal)
+      get().admitInstance(instance)
       return instance
-    } catch (err) {
-      set({ createProgress: null })
-      if (!(err instanceof Cancelled)) {
-        useUIStore.getState().toast({ kind: 'error', title: '创建失败', message: parseThrownError(err).message })
-      }
-      return null
     } finally {
-      createController = null
+      set({ createProgress: null })
     }
-  },
-
-  cancelCreate() {
-    createController?.abort()
   },
 
   async cloneInstance(id, name) {

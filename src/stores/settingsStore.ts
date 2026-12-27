@@ -20,7 +20,6 @@ export { normalizeRoot } from '@/lib/paths'
  */
 export type StartupBehaviour = 'none' | 'last' | 'favorites'
 export type DownloadSource = 'official' | 'mirror-cn' | 'custom'
-export type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace'
 
 /**
  * Where PHL keeps versions, runtimes and instances.
@@ -70,12 +69,6 @@ interface SettingsState {
 
   portStart: number
   /**
-   * Not yet consumed by any logging pipeline — the settings UI shows it as a
-   * disabled placeholder. Wiring it is part of "下载并发和日志等级在对应后端
-   * 能力完成后开放" (roadmap O-03); until then it must not look live.
-   */
-  logLevel: LogLevel
-  /**
    * Let model enrichment consult the public OpenRouter model list as a second
    * tier (only for OpenRouter routes / `vendor/model` ids; no key is sent).
    * Consumed by every `enrichModelMetadata` call.
@@ -118,7 +111,6 @@ const defaults = {
   versionRefreshMinutes: 30,
   pendingReleaseAlerts: true,
   portStart: 3080,
-  logLevel: 'info' as LogLevel,
   enrichFromOpenRouter: true,
 }
 /*

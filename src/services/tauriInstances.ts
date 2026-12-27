@@ -1,6 +1,6 @@
 import * as desktop from '@/lib/desktop'
 import { slugify } from '@/lib/format'
-import type { Instance, InstanceDraft, InstanceKind, InstanceTemplate } from '@/types'
+import type { Instance, InstanceDraft, InstanceKind } from '@/types'
 import type { PluginTrust } from '@/types/plugin'
 import { Cancelled, newTransferId } from './repository'
 import type { CreateProgress, PhlRepository } from './repository'
@@ -130,7 +130,6 @@ async function listInstances(): Promise<Instance[]> {
 
 async function createInstance(
   draft: InstanceDraft,
-  template: InstanceTemplate | undefined,
   onProgress: (p: CreateProgress) => void,
   signal: AbortSignal,
 ): Promise<Instance> {
@@ -186,11 +185,6 @@ async function createInstance(
   // each one twice.
   onProgress({ step: 'environment', progress: 0.55, detail: '关联 DSH 版本与 Runtime' })
   onProgress({ step: 'configure', progress: 0.8, detail: '准备 DSH_HOME 与 profile' })
-  // No template seeds plugins today — the old ones named demo packages that
-  // do not exist in the live registry. Reporting a `plugins` step here would
-  // claim work that never happens, so it stays out until templates carry ids
-  // verified against the real catalog and this actually drives an install.
-  void template
   onProgress({ step: 'done', progress: 1 })
   return fromRecord(record)
 }

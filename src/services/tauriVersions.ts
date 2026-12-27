@@ -7,10 +7,7 @@ import type { DshVersion } from '@/types'
 /**
  * Desktop overrides for the **version module**: the catalog is npm (+ GitHub
  * releases), installs land under `<root>/versions` through the real Rust
- * pipeline. The assembled desktop repository lives in `tauriRepository.ts` —
- * it is an explicit, type-complete implementation; nothing here (or in the
- * sibling override modules) silently inherits mock behaviour beyond the one
- * shared static surface (templates) that file names.
+ * pipeline.
  */
 
 /** Resolve the npm registry base from the user's download-source setting. */

@@ -41,7 +41,7 @@ export function useDesktopWindowLifecycle() {
       const ui = useUIStore.getState()
       if (!quit && settings.minimizeToTray && await hideToTray().catch(() => false)) return
       if (setupIsBusy(useSetupStore.getState().status)) {
-        ui.toast({ kind: 'info', title: '请先取消一键装好，等待当前操作结束后再退出' })
+        ui.toast({ kind: 'info', title: '请先取消实例创建，等待当前操作结束后再退出' })
         return
       }
       const instances = useInstanceStore.getState()

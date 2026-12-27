@@ -1,7 +1,7 @@
 import type { StoreApi } from 'zustand'
 import type { PluginCatalogOrigin } from '@/services'
 import type { InstalledPluginSelection } from '@/lib/pluginIdentity'
-import type { DshVersion, InstanceTemplate, Plugin, Runtime } from '@/types'
+import type { DshVersion, Plugin, Runtime } from '@/types'
 
 /** Live transfer state for one (instance, plugin) install. */
 export interface PluginTransferState {
@@ -53,7 +53,6 @@ export interface CatalogState {
   versions: DshVersion[]
   runtimes: Runtime[]
   plugins: Plugin[]
-  templates: InstanceTemplate[]
   loaded: boolean
   loading: boolean
   /** True when neither a live source nor the on-disk cache produced a catalog. */

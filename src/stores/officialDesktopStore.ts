@@ -15,9 +15,7 @@ import type { OfficialDesktopInfo } from '@/types'
  * card-scoped: it runs while the instances page shows the card and stops
  * when the card unmounts (or once there is nothing left to watch).
  *
- * Browser mode: `inspectOfficialDesktop` resolves `null` and the card shows
- * a desktop-only notice — this store never fabricates an official install
- * (the same rule `adoptionStore` follows for discovery).
+ * A null browser probe leaves the card hidden.
  */
 
 interface OfficialDesktopState {
@@ -44,10 +42,10 @@ export const useOfficialDesktopStore = create<OfficialDesktopState>((set, get) =
   error: null,
 
   async refresh() {
-    set({ loading: true, error: null })
+    set({ loading: true })
     try {
       const info = await inspectOfficialDesktop()
-      set({ info, loaded: true, loading: false })
+      set({ info, loaded: true, loading: false, error: null })
     } catch (err) {
       // The probe failed: keep the card showing 「无法确认」, not whatever
       // the last poll said.

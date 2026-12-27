@@ -7,7 +7,6 @@ import {
   Boxes,
   CircleHelp,
   Copy,
-  Cpu,
   KeyRound,
   Minimize2,
   Minus,
@@ -36,10 +35,9 @@ import { TaskCenter } from '@/features/tasks/TaskCenter'
 
 const TABS: { id: Tab; label: string; icon: typeof Boxes }[] = [
   { id: 'instances', label: '实例', icon: Boxes },
-  { id: 'versions', label: '版本', icon: Package },
+  { id: 'versions', label: '环境', icon: Package },
   { id: 'plugins', label: '插件', icon: Blocks },
-  { id: 'apiConfig', label: 'API', icon: KeyRound },
-  { id: 'runtimes', label: '运行时', icon: Cpu },
+  { id: 'apiConfig', label: '模型', icon: KeyRound },
   { id: 'settings', label: '设置', icon: Settings },
 ]
 

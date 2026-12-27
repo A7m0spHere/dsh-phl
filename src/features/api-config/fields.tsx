@@ -44,9 +44,7 @@ export function formatSynced(iso?: string): string {
 }
 
 /**
- * The wizard's choice-button language (see CreateInstancePage's 用途 grid):
- * a short enum picks as inline buttons, not a native dropdown. Native
- * Select stays for long lists (provider/model pickers), same as Settings.
+ * Short lists use inline buttons. Provider and model pickers use Select.
  */
 export function ChoiceGrid<T extends string>({
   options,

@@ -7,8 +7,9 @@ import {
   ExternalLink,
   FlaskConical,
   FolderOpen,
+  GitCompare,
+  Globe,
   MessageSquare,
-  MoreHorizontal,
   Pencil,
   Play,
   Plug,
@@ -40,7 +41,6 @@ import {
   Field,
   IconButton,
   Input,
-  Menu,
   Notice,
   ProgressBar,
   SectionCard,
@@ -50,7 +50,7 @@ import {
 } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
 import { PanelDivider, PanelGroup, PanelItem, PanelShell, PanelStat } from '@/components/layout/Panel'
-import { InstanceTile, LaunchTimeline, StatusPill, useInstanceActions } from '@/components/instance'
+import { InstanceMenu, InstanceTile, LaunchTimeline, StatusPill, useInstanceActions } from '@/components/instance'
 import { ProfileRepairNotice, ProfileRowValue } from '@/components/instance/ProfileRepairNotice'
 import { SessionCopyPanel } from '@/components/instance/SessionCopyPanel'
 import { ApiBindingCard } from '@/components/instance/ApiBindingCard'
@@ -63,6 +63,7 @@ import { InstanceRecovery } from '@/features/recovery/InstanceRecovery'
 import { RecoveryPendingNotices } from '@/features/recovery/RecoveryPendingNotices'
 import { catalogPluginForInstall } from '@/lib/pluginIdentity'
 import { confirmRestoreSnapshot } from '@/features/recovery/restoreSnapshot'
+import { useEnvCompareStore } from '@/features/environment/compareStore'
 import { useTrialWizardStore } from '@/features/trial/trialStore'
 
 /* ------------------------------------------------------------------ *
@@ -374,11 +375,18 @@ export function InstanceDetailPage({ id }: { id: string }) {
       actions={
         <div className="flex items-center gap-2">
           {running && (
-              <Tooltip content={`localhost:${state.activePort ?? instance.port}`}>
+            <Tooltip content={`localhost:${state.activePort ?? instance.port}`}>
               <Button variant="secondary" onClick={actions.openWebUI}>
                 <ExternalLink size={13} />
                 打开 WebUI
               </Button>
+            </Tooltip>
+          )}
+          {running && (
+            <Tooltip content="在浏览器中打开">
+              <IconButton label="在浏览器中打开" variant="ghost" onClick={actions.openWebUIInBrowser}>
+                <Globe size={14} />
+              </IconButton>
             </Tooltip>
           )}
           <Button
@@ -411,22 +419,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
               </>
             )}
           </Button>
-          <Menu
-            items={actions.menuItems}
-            trigger={({ toggle: openMenu, menuProps }) => (
-              <Tooltip content="更多操作" side="bottom">
-                <IconButton
-                  label="更多操作"
-                  size="lg"
-                  variant="secondary"
-                  onClick={openMenu}
-                  {...menuProps}
-                >
-                  <MoreHorizontal size={15} />
-                </IconButton>
-              </Tooltip>
-            )}
-          />
+          <InstanceMenu items={actions.menuItems} detail />
         </div>
       }
     >
@@ -486,6 +479,9 @@ export function InstanceDetailPage({ id }: { id: string }) {
                 </>
               ) : (
                 <div className="flex items-center gap-1">
+                  <Button size="xs" variant="quiet" onClick={() => useEnvCompareStore.getState().open(instance.id)}>
+                    <GitCompare size={11} /> 比较环境
+                  </Button>
                   {instance.managementMode !== 'external' && (
                     <Tooltip content="复制到隔离副本试用新版本，原实例不受影响">
                       <Button
@@ -714,8 +710,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
           <SectionCard
             title="隔离路径"
             icon={<FolderOpen size={14} />}
-            description="这些目录只属于该实例"
             collapsible
+            defaultOpen={false}
             extra={
               <Button size="xs" variant="ghost" onClick={actions.revealFolder}>
                 打开目录
@@ -788,9 +784,9 @@ export function InstanceDetailPage({ id }: { id: string }) {
         {/* ---- 数据：会话真源在 DSH，这里只提供迁移视角 ---- */}
         <motion.div variants={riseItem}>
           <SectionCard
-            title="数据"
+            title="会话"
             icon={<MessageSquare size={14} />}
-            description="历史对话以 DSH 自身存储为真源；浏览与继续对话在 DSH 里完成。"
+            description="可在 WebUI 继续对话。"
           >
             <DataRow
               label="历史对话"
@@ -818,15 +814,18 @@ export function InstanceDetailPage({ id }: { id: string }) {
             )}
             {instance.managementMode === 'external' && (
               <p className="mt-1 text-xs text-ink-faint">
-                原地接入的会话数据始终保存在你自己的 DSH_HOME；「删除实例」只会把登记从 PHL 移除。
+                原地接入的会话数据始终保存在你自己的 DSH_HOME；「移除实例登记」只会移除 PHL 中的记录。
               </p>
             )}
-            {/* Mounted through a re-measure (copy just landed) on purpose: the
-                panel's own selection must survive the count refresh. */}
-            <SessionCopyPanel
-              instanceId={instance.id}
-              onCopied={() => setSessionCountTick((t) => t + 1)}
-            />
+            {isDesktopFlag && (
+              <details className="mt-1 text-sm text-ink-muted">
+                <summary className="cursor-pointer">复制会话到其他实例</summary>
+                <SessionCopyPanel
+                  instanceId={instance.id}
+                  onCopied={() => setSessionCountTick((t) => t + 1)}
+                />
+              </details>
+            )}
           </SectionCard>
         </motion.div>
 
@@ -842,6 +841,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
             icon={<Plug size={14} />}
             description={`${instance.plugins.filter((p) => p.enabled).length} / ${instance.plugins.length} 已启用`}
             collapsible
+            defaultOpen={false}
             extra={
               <>
                 {outdatedCount > 0 && <Badge tone="accent">{outdatedCount} 个可更新</Badge>}
@@ -1044,22 +1044,6 @@ export function InstanceDetailPage({ id }: { id: string }) {
               </div>
             </div>
           </SectionCard>
-        </motion.div>
-
-        {/* ---- 危险操作 ---- */}
-        <motion.div variants={riseItem}>
-          <div className="flex items-center gap-3 rounded-lg bg-danger/[0.04] px-4 py-3 ring-1 ring-inset ring-danger/15">
-            <div className="min-w-0 flex-1">
-              <div className="text-base font-medium text-ink">删除实例</div>
-              <div className="mt-0.5 text-sm text-ink-muted">
-                DSH_HOME、插件、Profile 与 workspace 会被一并删除，不可恢复。
-              </div>
-            </div>
-            <Button variant="danger" onClick={actions.remove} disabled={running || busy}>
-              <Trash2 size={13} />
-              删除
-            </Button>
-          </div>
         </motion.div>
       </motion.div>
     </PageShell>

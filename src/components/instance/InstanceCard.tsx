@@ -1,16 +1,16 @@
 import { memo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUpRight, MoreHorizontal, Play, RotateCcw, Square, Star, X } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, Play, RotateCcw, Square, Star, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { formatRelative } from '@/lib/format'
 import { hueTone } from '@/lib/hue'
 import { useMotion } from '@/lib/motion'
 import { useCatalogStore, useInstanceStore, useIsDark, useUIStore } from '@/stores'
 import { LAUNCH_PHASE_LABEL, type Instance } from '@/types'
-import { Button, Chip, EdgeProgress, IconButton, Menu, Spinner, Tooltip } from '@/components/ui'
+import { Button, Chip, EdgeProgress, IconButton, Spinner, Tooltip } from '@/components/ui'
 import { InstanceTile } from './InstanceTile'
 import { STATUS_LABEL, StatusPill } from './StatusPill'
-import { useInstanceActions } from './useInstanceActions'
+import { InstanceMenu, useInstanceActions } from './useInstanceActions'
 
 interface Props {
   instance: Instance
@@ -52,7 +52,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
   const push = useUIStore((s) => s.push)
   const dark = useIsDark()
   const { t, riseItem, swap, scale } = useMotion()
-  const { menuItems } = useInstanceActions(instance)
+  const { menuItems, openWebUI } = useInstanceActions(instance)
 
   const tone = hueTone(instance.hue, dark)
   const status = state.status
@@ -233,7 +233,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
               <Tooltip content={instance.autoPort ? `端口 ${instance.port}（自动分配）` : `端口 ${instance.port}`}>
                 <Chip>:{instance.port}</Chip>
               </Tooltip>
-              <span className="truncate">{formatRelative(instance.lastRunAt)}</span>
+              {!running && <span className="truncate">{formatRelative(instance.lastRunAt)}</span>}
             </span>
           )}
 
@@ -279,13 +279,19 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
             </Tooltip>
           )}
 
+          {running && (
+            <Button size="sm" variant="primary" aria-label="打开 WebUI" onClick={openWebUI}
+              className={layout === 'grid' ? 'ml-auto' : undefined}>
+              <ExternalLink size={11} />WebUI
+            </Button>
+          )}
           <Button
             size="sm"
             variant={running ? 'secondary' : failed ? 'secondary' : 'primary'}
             onClick={primaryAction}
             className={cn(
               'group/sheen w-[54px]',
-              layout === 'grid' && 'ml-auto',
+              layout === 'grid' && !running && 'ml-auto',
             )}
             sheen={!running && !busy}
           >
@@ -304,22 +310,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
             </IconButton>
           </Tooltip>
 
-          <Menu
-            items={menuItems}
-            trigger={({ toggle: t2, menuProps }) => (
-              <Tooltip content="更多操作" side="top">
-                <IconButton
-                  label="更多操作"
-                  size="sm"
-                  variant="ghost"
-                  onClick={t2}
-                  {...menuProps}
-                >
-                  <MoreHorizontal size={14} />
-                </IconButton>
-              </Tooltip>
-            )}
-          />
+          <InstanceMenu items={menuItems} />
         </div>
         )}
       </div>

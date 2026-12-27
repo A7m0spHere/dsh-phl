@@ -1,3 +1,4 @@
+import { PageShell } from '@/components/layout/Page'
 import { useState } from 'react'
 import { FileInput, Loader2 } from 'lucide-react'
 import { Badge, Button, Input, Notice } from '@/components/ui'
@@ -21,7 +22,15 @@ import { installTemplatePlugins, templateToDraft } from '@/services/templates'
  * blocked preview or a missing version/runtime disables creation — the
  * template flow never downloads on its own.
  */
-export function TemplateImportSection() {
+export function TemplateImportPage() {
+  return (
+    <PageShell title="导入模板" subtitle="使用 .phl-template.json 复用版本、运行时、配置与插件清单。">
+      <TemplateImportSection />
+    </PageShell>
+  )
+}
+
+function TemplateImportSection() {
   const push = useUIStore((s) => s.push)
   const [file, setFile] = useState<InstanceTemplateFile | null>(null)
   const [preview, setPreview] = useState<InstanceTemplatePreview | null>(null)
@@ -80,10 +89,6 @@ export function TemplateImportSection() {
       }
       const draft = templateToDraft(file, finalName)
       const instance = await useInstanceStore.getState().createInstance(draft)
-      if (!instance) {
-        setBusy(false)
-        return
-      }
       if (file.plugins.length > 0) {
         const controller = new AbortController()
         const outcome = await installTemplatePlugins(
@@ -140,7 +145,7 @@ export function TemplateImportSection() {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-medium text-ink">从模板文件创建</h2>
         <span className="text-xs text-ink-faint">
-          模板是复现清单（版本、Runtime、设置、插件清单）——不是备份；凭据值不在其中。
+          模板不含凭据值。请先安装所需的 DSH 和 Node，创建后会按清单重装插件。
         </span>
         <div className="ml-auto">
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void pick()}>

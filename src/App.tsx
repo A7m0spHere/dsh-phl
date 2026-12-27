@@ -40,6 +40,7 @@ export default function App() {
   const overlayDepth = useUIStore((s) => s.overlayDepth)
   const syncSystemTheme = useUIStore((s) => s.syncSystemTheme)
   const motionLevel = useUIStore((s) => s.motion)
+  const createRoute = useUIStore((s) => s.route.name === 'create' ? s.route : null)
   const setupOpen = useSetupStore((s) => s.open)
   const instancesLoaded = useInstanceStore((s) => s.loaded)
   const catalogLoaded = useCatalogStore((s) => s.loaded)
@@ -188,17 +189,29 @@ export default function App() {
   // Choose the root before the first-run flow starts downloading or creating.
   // Existing installs keep their guide and data. Empty installs get setup.
   useEffect(() => {
-    if (!startupReady || !instancesLoaded || !catalogLoaded || firstRunOffered.current) return
+    if (!startupReady || !instancesLoaded || !catalogLoaded) return
+    // Older bookmarks opened the standalone creation page.
+    const openCreationLink = () => {
+      const { route, navigate } = useUIStore.getState()
+      if (route.name !== 'create') return false
+      navigate({ name: 'instances' })
+      if (!useSetupStore.getState().open) useSetupStore.getState().show(route.cloneFrom)
+      return true
+    }
+    if (firstRunOffered.current) {
+      if (createRoute) openCreationLink()
+      return
+    }
     firstRunOffered.current = true
     if (useSetupStore.getState().open) return
     void maybeOfferRootChoice().then(() => {
-      if (useSettingsStore.getState().guideSeen) return
+      if (openCreationLink() || useSettingsStore.getState().guideSeen) return
       if (useInstanceStore.getState().instances.length === 0) useSetupStore.getState().show()
       else useUIStore.getState().setGuideOpen(true)
     }).catch((err) => {
       useUIStore.getState().toast({ kind: 'error', title: '首次运行引导失败', message: parseThrownError(err).message })
     })
-  }, [startupReady, instancesLoaded, catalogLoaded])
+  }, [startupReady, instancesLoaded, catalogLoaded, createRoute])
 
   // The global bindings live in the shared shortcut catalogue
   // (`lib/shortcuts.ts`), which also drives the settings reference — so the

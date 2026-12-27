@@ -6,6 +6,8 @@ import {
   Boxes,
   Check,
   Cpu,
+  KeyRound,
+  Settings,
   Layers,
   Package,
   Play,
@@ -127,8 +129,8 @@ function NavArt() {
         },
         {
           icon: <Package size={13} />,
-          k: '版本',
-          v: '安装 / 删除 DSH 版本。多个版本可以同时装着。',
+          k: '环境',
+          v: '管理 DSH 版本与 Node 运行时。多个版本可以同时安装。',
         },
         {
           icon: <Blocks size={13} />,
@@ -136,9 +138,14 @@ function NavArt() {
           v: '装插件。注意左边要先选「装到哪个实例」。',
         },
         {
-          icon: <Cpu size={13} />,
-          k: '运行时',
-          v: 'Node 版本。和 DSH 版本是分开的，实例各自绑定。',
+          icon: <KeyRound size={13} />,
+          k: '模型',
+          v: '设置供应商、API 密钥与默认模型，按需同步给实例。',
+        },
+        {
+          icon: <Settings size={13} />,
+          k: '设置',
+          v: '调整启动选项、存储位置与外观。',
         },
       ].map((row) => (
         <div
@@ -153,7 +160,7 @@ function NavArt() {
         </div>
       ))}
       <p className="px-1 pt-1 text-sm leading-relaxed text-ink-faint">
-        每页左侧那一栏是这一页的筛选和作用域，不会跳走；右边才是内容。
+        在左侧栏切换分类和筛选条件，在右侧查看内容。
       </p>
     </div>
   )
@@ -164,9 +171,9 @@ function StartArt() {
     <div className="space-y-2">
       <ol className="space-y-1.5">
         {[
-          '在空实例首页选择「一键装好」',
-          '确认 DSH 版本、Node 和实例名称',
-          '等待环境准备完成，自动启动并打开 WebUI',
+          '在实例页选择「新建实例」',
+          '确认实例名称与 DSH 版本，Node 会自动匹配',
+          '选择「创建并启动」打开 WebUI，或选择「仅创建」',
         ].map((step, i) => (
           <li
             key={step}
@@ -201,8 +208,7 @@ function StartArt() {
       </div>
 
       <div className="rounded-lg bg-warn/[0.08] p-3 text-sm leading-relaxed text-ink-muted ring-1 ring-inset ring-warn/20">
-        版本、插件、实例、Runtime 与启动都已是<b className="text-ink">真实实现</b>：下载与安装会写入磁盘，
-        启动会拉起真实的 DSH 进程并占用所选端口，停止会终止整个进程树。
+        桌面版会将下载的组件保存在本机。启动实例会占用端口，停止实例会终止整个进程树。
       </div>
     </div>
   )
@@ -239,7 +245,7 @@ const STEPS: Step[] = [
   {
     id: 'start',
     title: '从这里开始',
-    lead: '通过一键装好向导准备首个实例，也可以手动配置。',
+    lead: '新建实例时可在高级设置里调整 Node、端口和模型配置。',
     art: <StartArt />,
   },
 ]
@@ -364,7 +370,7 @@ export function GuideOverlay() {
                 >
                   {last ? (
                     <>
-                      <Check size={12} /> {needsSetup ? '一键装好' : '开始使用'}
+                      <Check size={12} /> {needsSetup ? '新建实例' : '开始使用'}
                     </>
                   ) : (
                     <>

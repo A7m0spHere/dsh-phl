@@ -1,11 +1,8 @@
-import { Boxes, Download, FolderInput, Package, Plus } from 'lucide-react'
+import { Boxes, Plus } from 'lucide-react'
 import { Button } from '@/components/ui'
-import { useUIStore } from '@/stores'
 import { useSetupStore } from '@/features/setup/setupStore'
 
-/** First-run choices use the same routes as the populated page's toolbar. */
 export function InstanceWelcome() {
-  const push = useUIStore((s) => s.push)
   return (
     <section aria-labelledby="instance-welcome-title" className="mt-4 overflow-hidden rounded-lg border border-line bg-surface">
       <div className="p-6 sm:p-8">
@@ -18,25 +15,13 @@ export function InstanceWelcome() {
         </p>
         <div className="mt-5 flex flex-wrap gap-2">
           <Button variant="primary" size="lg" onClick={() => useSetupStore.getState().show()}>
-            <Download size={14} />一键装好
-          </Button>
-          <Button size="lg" onClick={() => push({ name: 'create' })}>
-            <Plus size={14} />手动创建实例
+            <Plus size={14} />新建实例
           </Button>
         </div>
       </div>
-      <div className="grid gap-4 border-t border-line bg-surface-sunken p-5 sm:grid-cols-2">
-        <div>
-          <h3 className="text-base font-medium text-ink">已经在使用 DSH？</h3>
-          <p className="mb-3 mt-1 text-sm leading-relaxed text-ink-muted">发现本机已有环境，选择接入方式。</p>
-          <Button onClick={() => push({ name: 'adopt' })}><FolderInput size={13} />接入本机 DSH</Button>
-        </div>
-        <div>
-          <h3 className="text-base font-medium text-ink">有现成的整合包？</h3>
-          <p className="mb-3 mt-1 text-sm leading-relaxed text-ink-muted">从整合包准备版本、插件和实例配置。</p>
-          <Button onClick={() => push({ name: 'installPack' })}><Package size={13} />安装整合包</Button>
-        </div>
-      </div>
+      <p className="border-t border-line bg-surface-sunken px-6 py-4 text-sm text-ink-muted">
+        已有 DSH 环境或配置文件？通过右上角的「导入 / 接入」接入本机 DSH，或导入整合包、模板和 Bundle。
+      </p>
     </section>
   )
 }

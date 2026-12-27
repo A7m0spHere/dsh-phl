@@ -1,4 +1,3 @@
-import { mockRepository } from './mockRepository'
 import { tauriVersionOverrides } from './tauriVersions'
 import { tauriPluginOverrides } from './tauriPlugins'
 import { tauriInstanceOverrides } from './tauriInstances'
@@ -23,9 +22,6 @@ import type { PhlRepository } from './repository'
  * runtimes from the nodejs.org dist index into `<root>/runtimes`, plugins
  * from the community registry through the Rust pipeline, instances are
  * directories under `<root>/instances`, and launch spawns real DSH processes.
- * The one shared static surface still delegated to the mock is the
- * **template** list (`src/data/instances` seed) — templates are demo data
- * that the create flow explicitly does not apply on desktop yet.
  */
 export const tauriRepository: PhlRepository = {
   ...tauriVersionOverrides,
@@ -35,6 +31,4 @@ export const tauriRepository: PhlRepository = {
   ...tauriEnvironmentOverrides,
   ...tauriLaunchOverrides,
   ...tauriOfficialDesktopOverrides,
-  // Shared static demo data (roadmap: retire with a template backend).
-  listTemplates: () => mockRepository.listTemplates(),
 }
