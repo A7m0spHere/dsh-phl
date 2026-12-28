@@ -269,7 +269,8 @@ async fn install_inner_with_node(
                     ));
                 }
                 let dest = home.join(&target_rel);
-                extract_entry(&mut archive, i, &dest, &mut running)?;
+                extract_entry(&mut archive, i, &dest, &mut running)
+                    .map_err(|e| format!("无法解压整合包条目 {name}：{e}"))?;
             }
 
             // The authoritative machine files, rebuilt unconditionally:

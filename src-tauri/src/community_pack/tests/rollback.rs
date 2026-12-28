@@ -39,7 +39,7 @@ async fn failed_extraction_cleans_staging_and_preserves_existing_instance() {
     )
     .await
     .unwrap_err();
-    assert!(occupied.contains("已存在"), "{occupied}");
+    assert_eq!(occupied, "实例目录已存在: prior");
 
     let error = install_inner(
         root,
@@ -50,7 +50,11 @@ async fn failed_extraction_cleans_staging_and_preserves_existing_instance() {
     )
     .await
     .unwrap_err();
-    assert!(!error.contains("已存在"), "{error}");
+    // The OS message for an invalid parent can also contain “已存在”.
+    assert!(
+        error.starts_with("无法解压整合包条目 overrides/notes/item.txt："),
+        "{error}"
+    );
     assert_eq!(std::fs::read(prior.join("sentinel")).unwrap(), b"keep");
     assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
 }

@@ -88,8 +88,8 @@ function seedRoot(root, scenario) {
     JSON.stringify({
       installedAt: now,
       version: '24.0.0',
-      platform: 'win-x64',
-      arch: 'x64',
+      platform: 'windows',
+      arch: process.arch === 'arm64' ? 'aarch64' : 'x86_64',
       bytes: 0,
       sha256: '',
     }),
@@ -103,6 +103,9 @@ function seedRoot(root, scenario) {
       name: 'dsh-profile-community-pack',
       private: true,
       dependencies: { 'right-pad': '1.0.0' },
+      // Match the generated profile so the dependency mismatch is the
+      // only reason for refusing this retry.
+      dsh: { profile: { bundles: [] } },
     }),
   )
   write(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), '[]\n')
@@ -114,8 +117,8 @@ function seedRoot(root, scenario) {
       : JSON.stringify({
           format: 'dspack',
           packSha256: 'a'.repeat(64),
-          containerVersion: 1,
-          manifestVersion: 1,
+          containerVersion: 3,
+          manifestVersion: 5,
           bundles: [],
           plannedDependencies: { 'left-pad': '1.3.0' },
           dependenciesFailed: [HISTORIC_FAILURE],
