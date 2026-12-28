@@ -53,6 +53,17 @@ PHL 是一个管理本地文件系统、下载并执行第三方代码（插件�
   字节数与 PID 等元数据，不含任何凭据值。
 - 如果发现 secret 被写入磁盘文件、日志或 Bundle，请立即报告。
 
+### Rust 依赖审计
+
+CI 和 Release 共用 [RustSec 工作流](.github/workflows/rustsec.yml)。每次都用最新公告库检查完整的
+`src-tauri/Cargo.lock`，再用 Cargo 按平台解析工作区的全部功能，按包名、版本和来源核对漏洞。
+
+- Windows x64 或 macOS（Apple Silicon）依赖图中的漏洞会阻止检查通过和发布。多个平台共用的依赖也适用。
+- 仅在 Linux x64 依赖图中出现的漏洞会在 GitHub Actions 显示警告。任务摘要列出公告链接、受影响的版本和修复范围。Linux 纳入发行范围时，应同步调整此规则。
+- 无法确认所属平台、获取公告失败或依赖图不完整时，检查失败。停止维护、已撤回等一般警告保留在日志中。
+
+本地安装 `cargo-audit 0.22.2` 后，在仓库根目录运行 `node scripts/rust-audit.mjs` 可复查同一策略。
+
 ### 插件供应链
 
 - 插件是任意第三方 npm 包 / GitHub 归档，**安装即执行其声明的一切**——PHL 目前

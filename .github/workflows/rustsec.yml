@@ -14,7 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test platform audit policy
+        run: node --test scripts/test-rust-audit.mjs
 
       - name: Cache cargo-audit
         id: cargo-audit
@@ -27,9 +34,7 @@ jobs:
         if: steps.cargo-audit.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --version 0.22.2 --locked
 
-      # Fetch the current advisory database and inspect every target in the
-      # committed workspace lockfile. Vulnerabilities fail the gate; existing
-      # unmaintained-package notices remain visible without blanket ignores.
-      - name: Audit the workspace lockfile
-        working-directory: src-tauri
-        run: cargo audit --file Cargo.lock
+      # Scan the entire lockfile. Only findings proven exclusive to the
+      # Linux dependency graph may be downgraded to GitHub warnings.
+      - name: Audit Windows and macOS dependencies and report Linux findings
+        run: node scripts/rust-audit.mjs
