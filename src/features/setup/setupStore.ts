@@ -134,7 +134,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       const draft: InstanceDraft = {
         name: config.name.trim(), note: config.note.trim(), kind: 'production', hue: config.hue,
         versionId: version.id, runtimeId: runtime.id,
-        autoPort: config.autoPort, port: config.autoPort ? useInstanceStore.getState().suggestPort() : config.port,
+        autoPort: config.autoPort, port: config.port,
         apiInheritance: config.apiInheritance,
       }
       if (!config.instanceId) {
@@ -184,13 +184,12 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       if (useInstanceStore.getState().stateOf(instanceId).status !== 'running') {
         await useInstanceStore.getState().launch(instanceId, { autoOpenWebUi: false })
       }
-      check()
       const state = useInstanceStore.getState().stateOf(instanceId)
-      if (state.status !== 'running') {
-        throw new Error(state.error
-          ? [state.error.title, state.error.detail, state.error.hint].filter(Boolean).join('\n')
-          : 'DSH 尚未就绪，可重试启动或前往实例查看日志。')
+      if (state.status === 'error' && state.error) {
+        throw new Error([state.error.title, state.error.detail, state.error.hint].filter(Boolean).join('\n'))
       }
+      check()
+      if (state.status !== 'running') throw new Error('DSH 尚未就绪，可重试启动或前往实例查看日志。')
       if (lastStep !== 'open') return complete()
       if (!state.webUrl) throw new Error('DSH 进程仍在运行，尚未获得 WebUI 认证地址。请前往实例查看日志或停止后重试。')
 

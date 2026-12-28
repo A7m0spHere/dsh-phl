@@ -3,8 +3,10 @@ import { create } from 'zustand'
 import { repository, type CreateProgress } from '@/services'
 import { isDesktop, adoptProcesses } from '@/lib/desktop'
 import { createOptimisticQueue } from '@/lib/optimisticQueue'
+import { suggestWebPort } from '@/lib/ports'
+import { draftIssues } from '@/lib/wizardDefaults'
 import type { Instance, InstanceDraft, InstanceRuntimeState, Snapshot } from '@/types'
-import { mergeInstanceRefresh } from './instanceRefresh'
+import { mergeInstanceRefresh, type RefreshEdits } from './instanceRefresh'
 import { registerInstanceStore } from './storeRefs'
 import { useSettingsStore } from './settingsStore'
 import { useUIStore } from './uiStore'
@@ -126,7 +128,7 @@ export interface InstanceState extends InstanceProcessControls {
 }
 
 let listRoot: string | undefined
-let listing: Promise<void> | undefined
+let listing: { task: Promise<void>; edits: RefreshEdits } | undefined
 const instanceWriters = new Map<string, ReturnType<typeof createOptimisticQueue<Instance>>>()
 const derivedFields = new Set<keyof Instance>(['plugins', 'snapshots', 'diskUsage', 'dshHome', 'workspace'])
 
@@ -152,7 +154,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
 
   load() {
     if (listRoot === useSettingsStore.getState().root) {
-      if (listing) return listing
+      if (listing) return listing.task
       if (get().loaded) return Promise.resolve()
     }
     return get().reload()
@@ -171,24 +173,25 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
       set({ loaded: false })
     }
     const before = get().instances
-    const saving = new Set<string>()
-    for (const [id, writer] of instanceWriters) if (writer.busy) saving.add(id)
+    const edits: RefreshEdits = new Map()
+    for (const [id, writer] of instanceWriters) if (writer.busy) edits.set(id, new Set(writer.pendingKeys))
 
-    const active = () => listing === task && useSettingsStore.getState().root === root
+    const active = () => listing?.task === task && useSettingsStore.getState().root === root
     const task: Promise<void> = repository.listInstances().then((rows) => {
       if (!active()) return
       set((current) => {
-        const instances = mergeInstanceRefresh(before, current.instances, rows, saving)
+        const instances = mergeInstanceRefresh(before, current.instances, rows, edits)
         const states: Record<string, InstanceRuntimeState> = {}
         for (const i of instances) states[i.id] = current.states[i.id] ?? STOPPED
-        return { instances, states, loaded: true }
+        const focusId = current.focusId && Object.hasOwn(states, current.focusId) ? current.focusId : null
+        return { instances, states, focusId, loaded: true }
       })
     }).catch((error) => {
       if (active()) throw error
     }).finally(() => {
-      if (listing === task) listing = undefined
+      if (listing?.task === task) listing = undefined
     })
-    listing = task
+    listing = { task, edits }
     return task
   },
 
@@ -250,12 +253,20 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
   async createInstance(draft, signal = new AbortController().signal, onProgress) {
     // Creation and template imports share the same lock and admission path.
     if (get().createProgress) throw new Error('已有实例创建任务进行中，请稍后重试。')
+    // A download may have taken minutes since setup validated the draft.
+    const issue = Object.values(draftIssues(draft, get().instances.map((row) => row.name)))[0]
+    if (issue) throw new Error(issue)
+    if (draft.autoPort) draft = { ...draft, port: get().suggestPort() }
+    const root = useSettingsStore.getState().root
     set({ createProgress: { step: 'create', progress: 0 } })
     try {
       const instance = await repository.createInstance(draft, (progress) => {
         set({ createProgress: progress })
         onProgress?.(progress)
       }, signal)
+      if (useSettingsStore.getState().root !== root) {
+        throw new Error('数据目录已变更，请回到原目录查看已创建的实例。')
+      }
       get().admitInstance(instance)
       return instance
     } finally {
@@ -316,16 +327,21 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
   updateInstance(id, patch) {
     const before = get().byId(id)
     if (!before) return Promise.resolve(false)
-    const publish = (changes: Partial<Instance>) => set({
-      instances: get().instances.map((i) => i.id === id ? { ...i, ...changes } : i),
-    })
+    const publish = (changes: Partial<Instance>) => {
+      if (listing) {
+        const keys = listing.edits.get(id) ?? new Set<keyof Instance>()
+        for (const key of Object.keys(changes) as (keyof Instance)[]) keys.add(key)
+        listing.edits.set(id, keys)
+      }
+      set({ instances: get().instances.map((i) => i.id === id ? { ...i, ...changes } : i) })
+    }
     const persisted: Partial<Instance> = {}
     const derived: Partial<Instance> = {}
     for (const key of Object.keys(patch) as (keyof Instance)[]) {
       if (key === 'id') continue
       Object.assign(derivedFields.has(key) ? derived : persisted, { [key]: patch[key] })
     }
-    publish(derived)
+    if (Object.keys(derived).length) publish(derived)
     if (!Object.keys(persisted).length) return Promise.resolve(true)
     let writer = instanceWriters.get(id)
     if (!writer) {
@@ -456,11 +472,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
 
   suggestPort: () => {
     const taken = new Set([...get().instances.map((i) => i.port), ...get().portsInUse().keys()])
-    // The user's configured start, not a constant: the advanced setting had
-    // no consumer at all, so changing it was a silent lie (O-03).
-    let port = useSettingsStore.getState().portStart || 3080
-    while (taken.has(port)) port += 1
-    return port
+    return suggestWebPort(useSettingsStore.getState().portStart, taken)
   },
 
   runningCount: () =>

@@ -135,13 +135,12 @@ async function launch(
     })
     return outcome
   } catch (err) {
-    // The kept-alive check runs BEFORE the abort fallback: a cancellation
-    // whose termination could not be confirmed is not a clean cancel — the
-    // process is alive and the backend still manages it (R3).
+    // The abort signal requests cancellation. Rust reports whether the
+    // process survived, cancellation succeeded, or a real error occurred.
     const parsed = parseThrownError(err)
     const kept = parseKeptRunning(parsed.message)
     if (kept) throw kept
-    if (signal.aborted) throw new Cancelled()
+    if (parsed.message === 'cancelled') throw new Cancelled()
     if (err instanceof LaunchError) throw err
     throw new LaunchError('启动失败', parsed.message, parsed.hint ?? undefined, parsed.code ?? undefined)
   } finally {

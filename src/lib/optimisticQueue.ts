@@ -55,6 +55,7 @@ export function createOptimisticQueue<T extends object>(options: {
 
   return {
     get busy() { return running },
+    get pendingKeys(): ReadonlySet<keyof T> { return touched },
     flush: () => completion,
     enqueue(patch: Partial<T>): Promise<boolean> {
       const start = !running

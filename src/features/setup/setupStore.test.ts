@@ -4,14 +4,19 @@ import type { DshVersion, Instance, InstanceDraft, Runtime } from '@/types'
 const mocks = vi.hoisted(() => ({
   installVersion: vi.fn(), installRuntime: vi.fn(), createInstance: vi.fn(),
   launch: vi.fn(), stop: vi.fn(), saveInstance: vi.fn(), openDshWebUi: vi.fn(),
+  createInstanceDir: vi.fn(), deleteInstanceDir: vi.fn(), launchInstance: vi.fn(), cancelLaunch: vi.fn(),
 }))
 vi.mock('@/services', async () => ({ ...await import('@/services/repository'), repository: mocks }))
 vi.mock('@/lib/desktop', () => ({
-  isDesktop: true, openDshWebUi: mocks.openDshWebUi,
+  isDesktop: true, openDshWebUi: mocks.openDshWebUi, enrichModelMetadata: vi.fn(),
+  createInstanceDir: mocks.createInstanceDir, deleteInstanceDir: mocks.deleteInstanceDir,
+  launchInstance: mocks.launchInstance, cancelLaunch: mocks.cancelLaunch,
   onInstanceExited: async () => () => {}, onWebuiPageError: async () => () => {},
 }))
 
 import { Cancelled, LaunchError } from '@/services'
+import { tauriInstanceOverrides } from '@/services/tauriInstances'
+import { tauriLaunchOverrides } from '@/services/tauriLaunches'
 import { useCatalogStore } from '@/stores/catalogStore'
 import { useInstanceStore } from '@/stores/instanceStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -35,7 +40,7 @@ function deferred() {
 beforeEach(async () => {
   await useInstanceStore.getState().flushWrites()
   vi.resetAllMocks()
-  useSettingsStore.setState({ root: 'D:/phl-setup-test', guideSeen: false, autoOpenWebUi: true })
+  useSettingsStore.setState({ root: 'D:/phl-setup-test', guideSeen: false, autoOpenWebUi: true, portStart: 3080 })
   useCatalogStore.setState({ versions: [{ ...version }], runtimes: [{ ...runtime }], loaded: true })
   useInstanceStore.setState({ instances: [], states: {}, createProgress: null })
   useSetupStore.setState({ instanceId: null, status: 'idle', open: false })
@@ -211,20 +216,25 @@ describe('instance setup', () => {
     expect(mocks.installRuntime).not.toHaveBeenCalled()
   })
 
-  it('keeps an atomically committed instance when cancellation races creation', async () => {
+  it('桌面创建已提交时取消，保留目录并继续使用同一个实例', async () => {
     const started = deferred()
     const finish = deferred()
-    mocks.createInstance.mockImplementationOnce(async (draft: InstanceDraft) => {
+    mocks.createInstance.mockImplementationOnce(tauriInstanceOverrides.createInstance)
+    mocks.createInstanceDir.mockImplementationOnce(async (manifest) => {
       started.resolve()
       await finish.promise
-      return { ...draft, id: 'first-instance', plugins: [], totalRuntime: 0 } as unknown as Instance
+      return { ...manifest, plugins: [], snapshots: [], dshHome: '', workspace: '' }
     })
+    mocks.deleteInstanceDir.mockResolvedValue(undefined)
     const run = useSetupStore.getState().run()
     await started.promise
     useSetupStore.getState().cancel()
     finish.resolve()
     await run
-    expect(useSetupStore.getState()).toMatchObject({ status: 'cancelled', instanceId: 'first-instance' })
+    const id = mocks.createInstanceDir.mock.calls[0][0].id
+    expect(mocks.deleteInstanceDir).not.toHaveBeenCalled()
+    expect(useSetupStore.getState()).toMatchObject({ status: 'cancelled', instanceId: id })
+    expect(useInstanceStore.getState().byId(id)?.name).toBe('我的 DSH')
     expect(useInstanceStore.getState().createProgress).toBeNull()
     expect(mocks.launch).not.toHaveBeenCalled()
     useSetupStore.getState().configure({ name: 'another name' })
@@ -232,6 +242,56 @@ describe('instance setup', () => {
     await useSetupStore.getState().run()
     expect(useSetupStore.getState().status).toBe('complete')
     expect(mocks.createInstance).toHaveBeenCalledTimes(1)
+    expect(mocks.launch.mock.calls[0][0].id).toBe(id)
+  })
+
+  it.each([
+    ['cancelled', 'cancelled', null],
+    ['[permission] 无法读取实例目录', 'failed', '无法读取实例目录'],
+  ])('桌面启动时取消，保留后端返回的结果 %s', async (message, status, detail) => {
+    mocks.launch.mockImplementationOnce(tauriLaunchOverrides.launch)
+    mocks.launchInstance.mockImplementationOnce(async () => {
+      useSetupStore.getState().cancel()
+      throw message
+    })
+    await useSetupStore.getState().run()
+    expect(mocks.cancelLaunch).toHaveBeenCalledOnce()
+    expect(useSetupStore.getState().status).toBe(status)
+    if (detail) expect(useSetupStore.getState().error).toContain(detail)
+    expect(mocks.openDshWebUi).not.toHaveBeenCalled()
+  })
+
+  it('下载期间其他流程创建了同名实例时，保留草稿供改名后重试', async () => {
+    mocks.installVersion.mockImplementationOnce(async () => {
+      useInstanceStore.getState().admitInstance({ id: 'other', name: '我的 DSH', port: 3080 } as Instance)
+    })
+    await useSetupStore.getState().run(false)
+    expect(useSetupStore.getState().error).toContain('同名')
+    expect(mocks.createInstance).not.toHaveBeenCalled()
+    useSetupStore.getState().configure({ name: '另一个实例' })
+    await useSetupStore.getState().run(false)
+    expect(mocks.createInstance.mock.calls[0][0]).toMatchObject({ name: '另一个实例', port: 3081 })
+    expect(mocks.installVersion).toHaveBeenCalledOnce()
+  })
+
+  it('下载期间最后一个端口已被其他实例选用，自动分配仍给出有效端口', async () => {
+    useSettingsStore.setState({ portStart: 65535 })
+    mocks.installVersion.mockImplementationOnce(async () => {
+      useInstanceStore.getState().admitInstance({ id: 'other', name: '其他', port: 65535 } as Instance)
+    })
+    await useSetupStore.getState().run(false)
+    expect(mocks.createInstance.mock.calls[0][0].port).toBe(1024)
+  })
+
+  it('桌面刚完成创建时目录已改变，不能把旧目录实例登记或启动到新目录', async () => {
+    mocks.createInstance.mockImplementationOnce(async (draft) => {
+      useSettingsStore.setState({ root: 'D:/another-root' })
+      return { ...draft, id: 'old-root' }
+    })
+    await useSetupStore.getState().run()
+    expect(useSetupStore.getState().error).toContain('原目录')
+    expect(useInstanceStore.getState().instances).toEqual([])
+    expect(mocks.launch).not.toHaveBeenCalled()
   })
 
   it('does not report cancellation as successful while a surviving process cannot be stopped', async () => {

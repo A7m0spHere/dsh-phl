@@ -169,16 +169,10 @@ async function createInstance(
     api: apiInheritance === 'none' ? { inheritance: 'none', providerIds: [] } : { inheritance: 'default', providerIds: [] },
   }
 
+  // Once Rust commits, the wizard needs the record even on a late cancel:
+  // it can skip launch and resume this exact instance on retry.
+  if (signal.aborted) throw new Cancelled()
   const record = await desktop.createInstanceDir(manifest)
-
-  // Directory creation is a handful of syscalls with no cancellable stage, so
-  // there is nothing to abort mid-flight. What must not happen is resolving
-  // normally after the wizard was cancelled: the store would then add an
-  // instance the user cancelled. Delete what we just made and report it.
-  if (signal.aborted) {
-    await desktop.deleteInstanceDir(id).catch(() => {})
-    throw new Cancelled()
-  }
 
   // DSH and Node are *not* copied in: they stay shared under <root>/versions
   // and <root>/runtimes, and the instance only references them by id. That is

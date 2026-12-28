@@ -76,17 +76,7 @@ function TemplateImportSection() {
     setBusy(true)
     setError(null)
     try {
-      // S6 (review): the wizard's duplicate-name gate must hold here too —
-      // two instances with the same display name are a silent UX trap.
-      const takenNames = new Set(
-        useInstanceStore.getState().instances.map((i) => i.name),
-      )
       const finalName = name.trim() || file.name
-      if (takenNames.has(finalName)) {
-        setError(`已存在同名实例「${finalName}」，请改一个名字`)
-        setBusy(false)
-        return
-      }
       const draft = templateToDraft(file, finalName)
       const instance = await useInstanceStore.getState().createInstance(draft)
       if (file.plugins.length > 0) {

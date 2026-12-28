@@ -627,24 +627,40 @@ describe('PHL 复核 · 实例列表与删除结果', () => {
 
   it('重复加载共用读取，未改动的实例服从磁盘增删', async () => {
     const store = useInstanceStore.getState()
+    store.setFocus(instance.id)
     mocks.listInstances.mockClear().mockResolvedValueOnce([{ ...instance, id: 'another' }])
     const refresh = store.reload()
     await Promise.all([store.load(), refresh])
     expect(mocks.listInstances).toHaveBeenCalledOnce()
     expect(store.byId(instance.id)).toBeUndefined()
     expect(store.byId('another')).toBeDefined()
+    expect(useInstanceStore.getState().focusId).toBeNull()
   })
 
-  it('刷新保留请求发出前正在保存的改名', async () => {
+  it('刷新保留正在保存的改名，同时接收磁盘上的插件和恢复状态', async () => {
     let finish!: () => void
     mocks.saveInstance.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    const plugins = [{ pluginId: 'plugin', version: '1.0.0', enabled: true }]
+    mocks.listInstances.mockResolvedValueOnce([{ ...instance, plugins, snapshotRecovery: 'pending' }])
     const store = useInstanceStore.getState()
     const save = store.updateInstance(instance.id, { name: '正在保存' })
     await store.reload()
-    const name = store.byId(instance.id)?.name
+    const row = store.byId(instance.id)
     finish()
     await save
-    expect(name).toBe('正在保存')
+    expect(row).toMatchObject({ name: '正在保存', plugins, snapshotRecovery: 'pending' })
+  })
+
+  it('刷新读到了中间值时，再次改回原名的结果仍然优先', async () => {
+    let finish!: (records: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const store = useInstanceStore.getState()
+    const read = store.reload()
+    await store.updateInstance(instance.id, { name: '中间值' })
+    await store.updateInstance(instance.id, { name: instance.name })
+    finish([{ ...instance, name: '中间值', note: '来自磁盘' }])
+    await read
+    expect(store.byId(instance.id)).toMatchObject({ name: instance.name, note: '来自磁盘' })
   })
 
   it('两次刷新乱序完成时，旧请求不覆盖新结果', async () => {
