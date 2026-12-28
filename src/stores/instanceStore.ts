@@ -4,6 +4,7 @@ import { repository, type CreateProgress } from '@/services'
 import { isDesktop, adoptProcesses } from '@/lib/desktop'
 import { createOptimisticQueue } from '@/lib/optimisticQueue'
 import type { Instance, InstanceDraft, InstanceRuntimeState, Snapshot } from '@/types'
+import { mergeInstanceRefresh } from './instanceRefresh'
 import { registerInstanceStore } from './storeRefs'
 import { useSettingsStore } from './settingsStore'
 import { useUIStore } from './uiStore'
@@ -95,7 +96,7 @@ export interface InstanceState extends InstanceProcessControls {
     onProgress?: (progress: CreateProgress) => void,
   ) => Promise<Instance>
   cloneInstance: (id: string, name: string) => Promise<Instance | null>
-  /** Registers an instance created outside the create flow (bundle import). */
+  /** Register a committed instance once without resetting a live process. */
   admitInstance: (instance: Instance) => void
   /**
    * Persist a patch through the optimistic queue. The returned promise settles
@@ -105,7 +106,7 @@ export interface InstanceState extends InstanceProcessControls {
    * the queue's `onError` and nothing else.
    */
   updateInstance: (id: string, patch: Partial<Instance>) => Promise<boolean>
-  deleteInstance: (id: string) => Promise<void>
+  deleteInstance: (id: string) => Promise<boolean>
   toggleFavorite: (id: string) => void
   dismissError: (id: string) => void
   /**
@@ -124,14 +125,8 @@ export interface InstanceState extends InstanceProcessControls {
   flushWrites: () => Promise<void>
 }
 
-/**
- * `loadStarted` is the StrictMode-safe load latch (reset only on
- * `reload()` and on load failure, so a retry stays possible). The optimistic
- * save queue (`instanceWriters`) is owned here: one writer per instance,
- * dropped with the row on delete, never reset across root reloads (writers
- * hold unsaved edits to the OLD root, which a switch guard already forbids).
- */
-let loadStarted = false
+let listRoot: string | undefined
+let listing: Promise<void> | undefined
 const instanceWriters = new Map<string, ReturnType<typeof createOptimisticQueue<Instance>>>()
 const derivedFields = new Set<keyof Instance>(['plugins', 'snapshots', 'diskUsage', 'dshHome', 'workspace'])
 
@@ -155,50 +150,46 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
   deleting: {},
   cloning: {},
 
-  async load() {
-    // StrictMode mounts effects twice in development; loading once keeps the
-    // seeded runtime states from being reset under the user.
-    if (get().loaded || loadStarted) return
-    loadStarted = true
+  load() {
+    if (listRoot === useSettingsStore.getState().root) {
+      if (listing) return listing
+      if (get().loaded) return Promise.resolve()
+    }
+    return get().reload()
+  },
+
+  reload() {
+    const root = useSettingsStore.getState().root
+    const switched = listRoot !== undefined && listRoot !== root
+    listRoot = root
     lifecycle.ensureExitListener()
-    try {
-      const instances = await repository.listInstances()
-      // A process can exit while the list request is in flight. Merge the
-      // current runtime states at commit, in the same update as the rows.
+    // Even when the new read fails, never expose the old root's rows for editing.
+    if (switched) {
+      instanceWriters.clear()
+      set({ instances: [], states: {}, focusId: null, loaded: false })
+    } else {
+      set({ loaded: false })
+    }
+    const before = get().instances
+    const saving = new Set<string>()
+    for (const [id, writer] of instanceWriters) if (writer.busy) saving.add(id)
+
+    const active = () => listing === task && useSettingsStore.getState().root === root
+    const task: Promise<void> = repository.listInstances().then((rows) => {
+      if (!active()) return
       set((current) => {
+        const instances = mergeInstanceRefresh(before, current.instances, rows, saving)
         const states: Record<string, InstanceRuntimeState> = {}
         for (const i of instances) states[i.id] = current.states[i.id] ?? STOPPED
         return { instances, states, loaded: true }
       })
-    } catch (err) {
-      // Leaving the latch set would wedge instance loading for the rest of
-      // the session with no way back — a retry has to remain possible.
-      loadStarted = false
-      throw err
-    }
-  },
-
-  /**
-   * Re-reads the instance list from scratch.
-   *
-   * `load()` latches so StrictMode's double mount cannot reset runtime state,
-   * which also made it a one-shot for the whole session — after the data root
-   * changed, the list kept describing the old root while every write went to
-   * the new one. Changing the root has to be able to force a re-read.
-   *
-   * Runtime states MERGE, not reset: callers after a trial create or a
-   * dependency retry have no guard against siblings that are running, and a
-   * from-scratch rebuild would flip a live instance's row to 已停止 while its
-   * process still holds the port — desyncing the ports-in-use map and
-   * inviting a double launch. States survive for every id that is still
-   * listed; only new ids (the fresh copy) and vanished ids reset. A data-root
-   * switch keeps the same merge: `rootSwitchBlocked()` already refuses that
-   * path while anything runs.
-   */
-  async reload() {
-    loadStarted = false
-    set({ loaded: false })
-    await get().load()
+    }).catch((error) => {
+      if (active()) throw error
+    }).finally(() => {
+      if (listing === task) listing = undefined
+    })
+    listing = task
+    return task
   },
 
   async adoptPreviousSession() {
@@ -301,10 +292,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
       })
     }
     if (!clone) return null
-    set({
-      instances: [...get().instances, clone],
-      states: { ...get().states, [clone.id]: STOPPED },
-    })
+    get().admitInstance(clone)
     useUIStore.getState().toast({
       kind: 'success',
       title: `已克隆为「${clone.name}」`,
@@ -358,11 +346,11 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
 
   async deleteInstance(id) {
     const instance = get().byId(id)
-    if (!instance) return
-    if (get().deleting[id]) return // a teardown for this row is already walking
+    if (!instance) return false
+    if (get().deleting[id]) return false // a teardown for this row is already walking
     if (instanceWriters.get(id)?.busy) {
       useUIStore.getState().toast({ kind: 'info', title: '请等待实例配置保存完成后再删除' })
-      return
+      return false
     }
     lifecycle.cancelLaunch(id)
     // A snapshot copy in flight is reading the very tree that is about to
@@ -391,7 +379,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
         message: parsed.message,
         action: { label: '重试', run: () => void get().deleteInstance(id) },
       })
-      return
+      return false
     }
     set((s) => {
       const deleting = { ...s.deleting }
@@ -408,9 +396,12 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     instanceWriters.delete(id)
     useUIStore.getState().toast({
       kind: 'info',
-      title: `已删除「${instance.name}」`,
-      message: '该实例的 DSH_HOME、插件与 workspace 已一并清理。',
+      title: instance.managementMode === 'external' ? `已移除「${instance.name}」的登记` : `已删除「${instance.name}」`,
+      message: instance.managementMode === 'external'
+        ? '原目录保持不变。'
+        : '该实例的 DSH_HOME、插件与 workspace 已一并清理。',
     })
+    return true
   },
 
   toggleFavorite(id) {
@@ -427,21 +418,23 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
   },
 
   async measureDiskUsage() {
+    const root = useSettingsStore.getState().root
     const sizes = await Promise.all(
       get().instances.map(async (i) => {
         try {
           return [i.id, await repository.measureDiskUsage(i)] as const
         } catch {
-          return [i.id, i.diskUsage] as const
+          return [i.id, undefined] as const
         }
       }),
     )
+    if (useSettingsStore.getState().root !== root) return
     const measured = new Map(sizes)
     set({
-      instances: get().instances.map((i) => ({
-        ...i,
-        diskUsage: measured.get(i.id) ?? i.diskUsage,
-      })),
+      instances: get().instances.map((row) => {
+        const diskUsage = measured.get(row.id)
+        return diskUsage === undefined || diskUsage === row.diskUsage ? row : { ...row, diskUsage }
+      }),
     })
   },
 

@@ -2,8 +2,12 @@ import { Cancelled, repository } from '@/services'
 import { isInstanceLiveForSnapshot, type InstalledPlugin } from '@/types'
 import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
-import { catalogPluginForInstall, findUninstallSelection, matchesInstalledPlugin, uninstallPluginTransferId } from '@/lib/pluginIdentity'
+import {
+  catalogPluginForInstall, findInstalledSelection, findUninstallSelection,
+  installedPluginRowKey, matchesInstalledPlugin, uninstallPluginTransferId,
+} from '@/lib/pluginIdentity'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
+import { useSettingsStore } from './settingsStore'
 import { instanceState } from './storeRefs'
 import { useUIStore } from './uiStore'
 import type {
@@ -193,40 +197,40 @@ export function createPluginActions(
       await Promise.all(launchLatestChecks(get, set, instanceId, true))
     },
 
-    async setPluginEnabled(instanceId, pluginId, enabled) {
+    async setPluginEnabled(instanceId, selection, enabled) {
       const instance = instanceState().byId(instanceId)
-      if (!instance) return
-      const installed = instance.plugins.find((plugin) => plugin.pluginId === pluginId)
-      if (!installed) return
-      const key = pluginKey(instanceId, pluginId)
+      if (!instance || instance.managementMode === 'external') return
+      const installed = findInstalledSelection(instance.plugins, selection, isDesktop)
+      if (!installed) {
+        useUIStore.getState().toast({ kind: 'warn', title: '无法确认选中的已装插件' })
+        return
+      }
+      const root = useSettingsStore.getState().root
+      const key = installedPluginRowKey(instanceId, installed)
       if (pluginToggles.has(key)) return
       pluginToggles.add(key)
+      const label = catalogPluginForInstall(get().plugins, installed)?.name ?? installed.registryId ?? installed.pluginId
       try {
-        const label = catalogPluginForInstall(get().plugins, installed)?.name ?? pluginId
-        if (!installed.linked) {
-          try {
-            await repository.setPluginEnabled(instance, installed, enabled)
-          } catch (err) {
-            useUIStore.getState().toast({
-              kind: 'error',
-              title: `${label} ${enabled ? '启用' : '停用'}失败`,
-              message: parseThrownError(err).message,
-            })
-            return
-          }
-        }
-        patchInstancePlugins(instanceId, (plugins) =>
-          plugins.map((plugin) => (plugin.pluginId === pluginId ? { ...plugin, enabled } : plugin)),
-        )
-        // The toggle used to be SILENT on success: the switch visibly moved
-        // while the instance was running, implying the live process had
-        // re-read `cordis.patch.yml`. It had not.
+        await repository.setPluginEnabled(instance, installed, enabled)
+        if (useSettingsStore.getState().root !== root) return
+        const current = instanceState().byId(instanceId)
+        if (!current || current.managementMode === 'external') return
+        const confirmed = findInstalledSelection(current.plugins, installed, isDesktop)
+        if (!confirmed) return
+        const plugins = current.plugins.map((plugin) => plugin === confirmed ? { ...plugin, enabled } : plugin)
+        instanceState().updateInstance(instanceId, { plugins })
         const live = processLive(instanceId)
         useUIStore.getState().toast(
           live
             ? { kind: 'info', title: `${label} ${enabled ? '启用' : '停用'}配置已保存，重启实例后生效` }
             : { kind: 'success', title: `${label} ${enabled ? '已启用' : '已停用'}` },
         )
+      } catch (err) {
+        useUIStore.getState().toast({
+          kind: 'error',
+          title: `${label} ${enabled ? '启用' : '停用'}失败`,
+          message: parseThrownError(err).message,
+        })
       } finally {
         pluginToggles.delete(key)
       }

@@ -199,12 +199,11 @@ describe('TrialDialog wiring (R3-01)', () => {
     expect(dialog).toMatch(/\[sourceId, targetVersion, resolvedRuntimeId, scope, workspace, replanNonce\]/)
   })
 
-  it('refreshes the instance list after a create, so 打开副本 finds the copy', () => {
-    // The refresh must run AND its rejection must be handled: a failed
-    // re-read leaves the new copy invisible, which is the very bug the
-    // refresh exists to prevent — it may not surface as an unhandled
-    // rejection with no toast (round-2 review).
-    expect(dialog).toContain('reload().catch(')
-    expect(dialog).not.toContain('void reload()')
+  it('registers the returned copy before presenting the result', () => {
+    expect(dialog).toMatch(/admitInstance\(instanceFromRecord\(result.record\)\)\s+setOutcome\(result\)/)
+  })
+
+  it('resets the trial session on source change and close', () => {
+    expect(dialog).toContain('sourceId ? <TrialSession key={sourceId}')
   })
 })

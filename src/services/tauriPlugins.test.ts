@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Instance, Plugin } from '@/types'
 import { Cancelled } from './repository'
 
-const mocks = vi.hoisted(() => ({ installPlugin: vi.fn(), cancelTransfer: vi.fn() }))
+const mocks = vi.hoisted(() => ({ installPlugin: vi.fn(), cancelTransfer: vi.fn(), setPluginEnabled: vi.fn() }))
 vi.mock('@/lib/desktop', () => mocks)
 vi.mock('@/stores/settingsStore', () => ({
   useSettingsStore: { getState: () => ({ source: 'official', customSource: '' }) },
@@ -72,4 +72,13 @@ describe('plugin cancellation at commit boundaries', () => {
       .rejects.toBeInstanceOf(Cancelled)
     expect(mocks.installPlugin).not.toHaveBeenCalled()
   })
+})
+
+it('桌面端开关只使用实际安装记录的 registryId，不从旧目录别名猜测', async () => {
+  const installed = { pluginId: 'team/repo', version: '1.0.0', enabled: true }
+  await expect(tauriPluginOverrides.setPluginEnabled(instance, installed, false)).rejects.toThrow()
+  expect(mocks.setPluginEnabled).not.toHaveBeenCalled()
+  const row = { ...installed, registryId: '@scope/second-pkg' }
+  await tauriPluginOverrides.setPluginEnabled(instance, row, false)
+  expect(mocks.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(instance.id, row.registryId, false)
 })

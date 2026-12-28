@@ -1,8 +1,8 @@
+import { withDesktopTransfer } from './desktopTransfer'
 import { parseThrownError } from '@/lib/errorCodes'
 import * as desktop from '@/lib/desktop'
 import { useSettingsStore } from '@/stores/settingsStore'
-import type { InstalledPlugin, Instance, Plugin, PluginTrust } from '@/types'
-import { Cancelled, newTransferId } from './repository'
+import type { Instance, Plugin, PluginTrust } from '@/types'
 import type { PhlRepository, PluginCatalog, TransferProgress } from './repository'
 import { asPluginTrust } from './tauriInstances'
 
@@ -40,21 +40,6 @@ export function npmRegistryBase(): string {
 export function pluginProfileRoot(instance: Instance): string {
   const sep = instance.dshHome.includes('\\') ? '\\' : '/'
   return `${instance.dshHome}${sep}profiles${sep}${instance.profile}`
-}
-
-/**
- * The id `cordis.patch.yml` is keyed by.
- *
- * Rust computes this at install time and hands it back, and it is stored on
- * the install record — so this is only the fallback for a record written
- * before that was recorded. It must not be re-derived from a catalog entry:
- * doing so needed the catalog (empty whenever the registry is unreachable)
- * and gave a second implementation that could disagree with Rust's.
- */
-function fallbackRegistryId(installed: InstalledPlugin): string {
-  // The catalog id is `owner/repo`; the registry id is the trailing segment
-  // for GitHub sources and the full package name for npm ones.
-  return installed.registryId || installed.pluginId.split('/').pop() || installed.pluginId
 }
 
 async function listPlugins(): Promise<PluginCatalog> {
@@ -97,13 +82,7 @@ async function installPlugin(
   trust: PluginTrust
   engineCompat?: import('@/types').PluginEngineCompat
 }> {
-  const transferId = newTransferId(`p:${instance.id}:${plugin.id}`)
-  // `addEventListener('abort')` never fires on an already-aborted signal, so
-  // a cancel that lands before this call would otherwise be ignored outright.
-  if (signal.aborted) throw new Cancelled()
-  const onAbort = () => void desktop.cancelTransfer(transferId)
-  signal.addEventListener('abort', onAbort, { once: true })
-  try {
+  return withDesktopTransfer(`p:${instance.id}:${plugin.id}`, signal, async (transferId) => {
     const outcome = await desktop.installPlugin({
       transferId,
       pluginId: plugin.id,
@@ -125,12 +104,7 @@ async function installPlugin(
       trust: asPluginTrust(outcome.trust),
       engineCompat: outcome.engineCompat,
     }
-  } catch (err) {
-    if (parseThrownError(err).message === 'cancelled') throw new Cancelled()
-    throw err instanceof Error ? err : new Error(String(err))
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
+  })
 }
 
 async function latestPluginVersion(plugin: Plugin): Promise<string | null> {
@@ -185,7 +159,8 @@ export const tauriPluginOverrides: Pick<
   pluginHealthCheck,
   pluginHealthRepair,
   setPluginEnabled: async (instance, installed, enabled) => {
-    await desktop.setPluginEnabled(instance.id, fallbackRegistryId(installed), enabled)
+    if (!installed.registryId) throw new Error('无法确认已装插件的 registryId')
+    await desktop.setPluginEnabled(instance.id, installed.registryId, enabled)
   },
   uninstallPlugin: async (instance, installed) => {
     if (!installed.registryId) throw new Error('缺少已装插件的注册标识；请退出并重新打开 PHL 后再选中该插件')

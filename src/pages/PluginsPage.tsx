@@ -9,13 +9,12 @@ import {
 } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Blocks, Search, Shuffle } from 'lucide-react'
-import { resolveUpdate } from '@/features/plugins/updateState'
+import { useInstalledPluginRows } from '@/features/plugins/useInstalledPluginRows'
 import { repairPluginHealth } from '@/features/plugins/repairHealth'
 import { cn } from '@/lib/cn'
 import { useMotion } from '@/lib/motion'
 import { sampleStratified } from '@/lib/sample'
 import { fetchRepoScreenshots } from '@/lib/screenshots'
-import { linkedPluginNames } from '@/data/instances'
 import {
   useCatalogStore,
   useInstanceStore,
@@ -27,7 +26,7 @@ import {
   type PluginTransferState,
 } from '@/stores'
 import { useShallow } from 'zustand/react/shallow'
-import { latestRelease, type Plugin } from '@/types'
+import type { Plugin } from '@/types'
 import type { PluginHealthReport } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
 import { isInstanceLiveForSnapshot } from '@/types/instance'
@@ -61,7 +60,6 @@ export function PluginsPanel() {
   const tab = useViewStore((s) => s.pluginTab)
   const setTab = useViewStore((s) => s.setPluginTab)
   const plugins = useCatalogStore((s) => s.plugins)
-  const latestVersions = useCatalogStore((s) => s.latestVersions)
   const query = useViewStore((s) => s.pluginQuery)
   const setQuery = useViewStore((s) => s.setPluginQuery)
 
@@ -72,21 +70,7 @@ export function PluginsPanel() {
     if (instance && instance.id !== scope) setScope(instance.id)
   }, [instance, scope, setScope])
 
-  const updatable = useMemo(() => {
-    if (!instance) return 0
-    return instance.plugins.filter((ip) => {
-      const meta = catalogPluginForInstall(plugins, ip)
-      if (!meta || ip.linked || ip.manageable === false) return false
-      // Same pure rule the row uses (§M4/R5) — the tab count and the list can
-      // never disagree about what counts as updatable.
-      return resolveUpdate({
-        check: latestVersions[meta.id],
-        seedLatest: latestRelease(meta)?.version,
-        installedVersion: ip.version,
-        linked: !!ip.linked,
-      }).outdated
-    }).length
-  }, [instance, plugins, latestVersions])
+  const updatable = useInstalledPluginRows(instance).filter((row) => row.outdated).length
 
   const tabs: { id: PluginTab; label: string; count?: number }[] = [
     { id: 'installed', label: '已安装', count: instance?.plugins.length },
@@ -179,7 +163,6 @@ export function PluginsPage() {
       return stages
     }),
   )
-  const latestVersions = useCatalogStore((s) => s.latestVersions)
   const pluginsOffline = useCatalogStore((s) => s.pluginsOffline)
   const pluginsError = useCatalogStore((s) => s.pluginsError)
   const pluginsOrigin = useCatalogStore((s) => s.pluginsOrigin)
@@ -360,34 +343,7 @@ export function PluginsPage() {
     setDiscoverOpen(true)
   }, [plugins.length, reroll])
 
-  // Keep the catalog join and update checks independent of search input.
-  const installedRows = useMemo(() => {
-    if (!instance) return []
-    return instance.plugins.map((ip) => {
-      const meta = catalogPluginForInstall(plugins, ip)
-      const check = latestVersions[meta?.id ?? ip.pluginId]
-      // Single source of truth for the update interpretation (§M4/R5): the
-      // "not up to date" claim only fires when we KNOW a newer version, and
-      // checking / error / unresolvable render as an explicit state below.
-      const { newest, outdated } = resolveUpdate({
-        check,
-        seedLatest: meta ? latestRelease(meta)?.version : undefined,
-        installedVersion: ip.version,
-        linked: !!ip.linked || ip.manageable === false,
-      })
-      const name = ip.displayName ?? meta?.name ?? linkedPluginNames[ip.pluginId] ?? ip.pluginId
-      return {
-        ...ip,
-        meta,
-        name,
-        searchName: name.toLowerCase(),
-        newest,
-        outdated,
-        check,
-      }
-    })
-  }, [instance, plugins, latestVersions])
-
+  const installedRows = useInstalledPluginRows(instance)
   const installed = useMemo(() => {
     const q = query.trim().toLowerCase()
     return q ? installedRows.filter((p) => p.searchName.includes(q)) : installedRows

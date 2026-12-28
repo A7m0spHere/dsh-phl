@@ -192,8 +192,8 @@ describe('plugin toggle serialization', () => {
       await gate
     })
 
-    const first = useCatalogStore.getState().setPluginEnabled('inst', 'p-a', true)
-    const second = useCatalogStore.getState().setPluginEnabled('inst', 'p-a', false)
+    const first = useCatalogStore.getState().setPluginEnabled('inst', installed.current[0], true)
+    const second = useCatalogStore.getState().setPluginEnabled('inst', installed.current[0], false)
     release()
     await Promise.all([first, second])
 
@@ -207,7 +207,7 @@ describe('plugin toggle runtime semantics', () => {
     // the switch moving look like the running process had re-read it.
     instanceStatus.current = 'running'
     toggled.mockResolvedValue(undefined)
-    await useCatalogStore.getState().setPluginEnabled('inst', 'p-a', false)
+    await useCatalogStore.getState().setPluginEnabled('inst', installed.current[0], false)
     expect(toastSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'info',
@@ -219,7 +219,7 @@ describe('plugin toggle runtime semantics', () => {
 
   it('a toggle while stopped reports plain success', async () => {
     toggled.mockResolvedValue(undefined)
-    await useCatalogStore.getState().setPluginEnabled('inst', 'p-a', true)
+    await useCatalogStore.getState().setPluginEnabled('inst', installed.current[0], true)
     expect(toastSpy).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'success', title: expect.stringContaining('已启用') }),
     )
@@ -364,5 +364,50 @@ describe('exact plugin uninstall', () => {
     expect(uninstalled).toHaveBeenCalledTimes(1)
     expect(updateInstance).not.toHaveBeenCalled()
     expect(useCatalogStore.getState().pluginTransfers).toEqual({})
+  })
+})
+
+describe('PHL 复核 · 插件开关', () => {
+  it('点击第二个同名项时，只向仓库提交第二项，只更新对应行', async () => {
+    const first = { pluginId: 'team/repo', registryId: 'first-pkg', version: '1.0.0', enabled: true }
+    const second = { ...first, registryId: '@scope/second-pkg', version: '2.0.0' }
+    installed.current = [first, second]
+    await useCatalogStore.getState().setPluginEnabled('inst', second, false)
+    expect.soft(toggled.mock.calls[0]?.[1]?.registryId).toBe(second.registryId)
+    expect(updateInstance).toHaveBeenCalledWith('inst', { plugins: [first, { ...second, enabled: false }] })
+  })
+
+  it('提交本地链接的启停配置，失败时保留原状态并提示错误', async () => {
+    const row = { pluginId: 'dev', registryId: 'dev', version: '1.0.0', enabled: true, linked: true, manageable: true }
+    installed.current = [row]
+    toggled.mockRejectedValueOnce(new Error('写入失败'))
+    const { setPluginEnabled } = useCatalogStore.getState()
+    await setPluginEnabled('inst', row, false)
+    expect(toggled).toHaveBeenCalledOnce()
+    expect(updateInstance).not.toHaveBeenCalled()
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }))
+    await setPluginEnabled('inst', row, false)
+    expect(updateInstance).toHaveBeenCalledWith('inst', { plugins: [{ ...row, enabled: false }] })
+  })
+
+  it('不写入重复或版本已变的安装记录', async () => {
+    const row = { ...installed.current[0], registryId: 'pkg' }
+    const newer = { ...row, version: '2.0.0' }
+    const { setPluginEnabled } = useCatalogStore.getState()
+    installed.current = [row, newer]
+    await setPluginEnabled('inst', row, false)
+    installed.current = [newer]
+    await setPluginEnabled('inst', row, false)
+    expect(toggled).not.toHaveBeenCalled()
+    expect(updateInstance).not.toHaveBeenCalled()
+  })
+
+  it('旧开关请求返回时不改写已换版的插件', async () => {
+    const row = installed.current[0]
+    toggled.mockImplementationOnce(async () => { installed.current = [{ ...row, version: '2.0.0' }] })
+    await useCatalogStore.getState().setPluginEnabled('inst', row, false)
+    expect(toggled).toHaveBeenCalledOnce()
+    expect(updateInstance).not.toHaveBeenCalled()
+    expect(toastSpy).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'success' }))
   })
 })

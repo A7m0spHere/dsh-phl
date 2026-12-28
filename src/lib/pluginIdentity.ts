@@ -14,25 +14,39 @@ export function uninstallPluginTransferId(plugin: InstalledPluginSelection): str
   return `uninstall:${JSON.stringify([plugin.registryId || null, plugin.pluginId])}`
 }
 
-/** One disk slot per registry ID. A missing or ambiguous row is never destructive. */
+// Null marks ambiguous slots. Build the index once when rendering a whole list.
+export function indexInstalledPlugins(plugins: readonly InstalledPlugin[], requiresRegistry: boolean) {
+  const slots = new Map<string, InstalledPlugin | null>()
+  const add = (key: string, row: InstalledPlugin) => slots.set(key, slots.has(key) ? null : row)
+  for (const row of plugins) {
+    if (row.registryId) add(`registry:${row.registryId}`, row)
+    if (!requiresRegistry) add(`preview:${row.pluginId}`, row)
+  }
+  return (selection: InstalledPluginSelection): InstalledPlugin | undefined => {
+    const key = selection.registryId ? `registry:${selection.registryId}` : `preview:${selection.pluginId}`
+    const row = slots.get(key)
+    if (!row || row.manageable === false || row.pluginId !== selection.pluginId
+      || (row.registryId || null) !== (selection.registryId || null)
+      || row.version !== selection.version) return undefined
+    return row
+  }
+}
+
+export function findInstalledSelection(
+  plugins: readonly InstalledPlugin[],
+  selection: InstalledPluginSelection,
+  requiresRegistry: boolean,
+): InstalledPlugin | undefined {
+  return indexInstalledPlugins(plugins, requiresRegistry)(selection)
+}
+
 export function findUninstallSelection(
   plugins: readonly InstalledPlugin[],
   selection: InstalledPluginSelection,
   requiresRegistry: boolean,
 ): InstalledPlugin | undefined {
-  const registryId = selection.registryId
-  if (requiresRegistry && !registryId) return undefined
-  const candidates = registryId
-    ? plugins.filter((row) => row.registryId === registryId)
-    : plugins.filter((row) => row.pluginId === selection.pluginId)
-  const [row] = candidates
-  return candidates.length === 1
-    && row.pluginId === selection.pluginId
-    && (row.registryId || null) === (registryId || null)
-    && row.version === selection.version
-    && row.manageable !== false && !row.linked
-    ? row
-    : undefined
+  const row = findInstalledSelection(plugins, selection, requiresRegistry)
+  return row?.linked ? undefined : row
 }
 
 /** npm packages keep their Cordis id even when an older catalog used a repo URL as the plugin id. */

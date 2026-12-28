@@ -1,8 +1,8 @@
 import * as desktop from '@/lib/desktop'
 import type { EnvironmentDiff, EnvironmentFacts } from '@/lib/desktop'
 import type { TrialOutcome, TrialPreview, TrialRequest, TrialUpgradeReport } from '@/lib/desktop'
-import { Cancelled, newTransferId, type TransferProgress } from './repository'
-import type { PhlRepository } from './repository'
+import { withDesktopTransfer } from './desktopTransfer'
+import type { PhlRepository, TransferProgress } from './repository'
 
 /**
  * Desktop overrides for the **environment facts** module (R1 · M2). Both
@@ -27,21 +27,9 @@ async function createTrial(
   onProgress: (p: { progress: number; bytesDone: number; bytesTotal: number }) => void,
   signal: AbortSignal,
 ): Promise<TrialOutcome | null> {
-  const transferId = newTransferId(`trial:${req.sourceId}`)
-  if (signal.aborted) throw new Cancelled()
-  const onAbort = () => void desktop.cancelTransfer(transferId)
-  signal.addEventListener('abort', onAbort, { once: true })
-  try {
-    return await desktop.createTrial(transferId, req, onProgress)
-  } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err))
-    // A request to cancel does not prove the operation was cancelled.
-    // Surface unexpected backend failures even if the user pressed Cancel.
-    if (error.message === 'cancelled') throw new Cancelled()
-    throw error
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
+  return withDesktopTransfer(`trial:${req.sourceId}`, signal, (transferId) =>
+    desktop.createTrial(transferId, req, onProgress),
+  )
 }
 
 async function preparePackDependencies(

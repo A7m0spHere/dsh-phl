@@ -2,7 +2,8 @@ import * as desktop from '@/lib/desktop'
 import { slugify } from '@/lib/format'
 import type { Instance, InstanceDraft, InstanceKind } from '@/types'
 import type { PluginTrust } from '@/types/plugin'
-import { Cancelled, newTransferId } from './repository'
+import { withDesktopTransfer } from './desktopTransfer'
+import { Cancelled } from './repository'
 import type { CreateProgress, PhlRepository } from './repository'
 
 /**
@@ -241,29 +242,12 @@ export const tauriInstanceOverrides: Pick<
   removeOrphanInstanceDir: async (name) => {
     await desktop.deleteOrphanInstance(name)
   },
-  createSnapshot: async (instance, onProgress, signal) => {
-    const transferId = newTransferId(`s:${instance.id}`)
-    if (signal.aborted) throw new Cancelled()
-    const onAbort = () => void desktop.cancelTransfer(transferId)
-    signal.addEventListener('abort', onAbort, { once: true })
-    try {
-      return await desktop.createInstanceSnapshot(instance.id, transferId, onProgress)
-    } catch (err) {
-      if (signal.aborted) throw new Cancelled()
-      throw err instanceof Error ? err : new Error(String(err))
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-    }
-  },
-  restoreSnapshot: async (instance, snapshotId, onProgress, signal, restoreBindings) => {
-    // Same shape as createSnapshot: a transfer id the cancel flag lives
-    // under, and an abort that reaches `cancel_transfer` so the copier on
-    // the Rust side stops between files instead of running to the end.
-    const transferId = newTransferId(`s:${instance.id}`)
-    if (signal.aborted) throw new Cancelled()
-    const onAbort = () => void desktop.cancelTransfer(transferId)
-    signal.addEventListener('abort', onAbort, { once: true })
-    try {
+  createSnapshot: (instance, onProgress, signal) =>
+    withDesktopTransfer(`s:${instance.id}`, signal, (transferId) =>
+      desktop.createInstanceSnapshot(instance.id, transferId, onProgress),
+    ),
+  restoreSnapshot: (instance, snapshotId, onProgress, signal, restoreBindings) =>
+    withDesktopTransfer(`s:${instance.id}`, signal, async (transferId) => {
       const record = await desktop.restoreInstanceSnapshot(
         instance.id,
         transferId,
@@ -271,20 +255,8 @@ export const tauriInstanceOverrides: Pick<
         onProgress,
         restoreBindings,
       )
-      // No post-await `signal.aborted` check: once the swap has run, the
-      // restore HAPPENED. The backend reports its own `"cancelled"` (which
-      // rejects here) only if the copy leg aborted before the swap; trusting
-      // a late abort flag would tell the user the rollback was skipped when
-      // their dsh-home was actually replaced.
       return instanceFromRecord(record)
-    } catch (err) {
-      const error = err instanceof Error ? err : new Error(String(err))
-      if (error.message === 'cancelled') throw new Cancelled()
-      throw error
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-    }
-  },
+    }),
   deleteSnapshot: async (instance, snapshotId) => {
     await desktop.deleteInstanceSnapshot(instance.id, snapshotId)
   },

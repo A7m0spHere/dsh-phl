@@ -1,5 +1,5 @@
 import { nodeVerdict, runtimeConflict } from '@/lib/nodeCompatibility'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Camera,
@@ -28,9 +28,7 @@ import { formatBytes, formatDateTime, formatDuration, formatRelative } from '@/l
 import { useUptime } from '@/lib/hooks'
 import { useFirstVisit } from '@/lib/useFirstVisit'
 import { useMotion } from '@/lib/motion'
-import { linkedPluginNames } from '@/data/instances'
 import { useCatalogStore, useInstanceStore, useUIStore, useViewStore } from '@/stores'
-import { latestRelease } from '@/types'
 import { isVersionBusy } from '@/types/version'
 import {
   Badge,
@@ -61,7 +59,7 @@ import { isLegacyRuntimeId } from '@/types/runtime'
 import { EnvironmentHealthCard } from '@/components/instance/EnvironmentHealthCard'
 import { InstanceRecovery } from '@/features/recovery/InstanceRecovery'
 import { RecoveryPendingNotices } from '@/features/recovery/RecoveryPendingNotices'
-import { catalogPluginForInstall } from '@/lib/pluginIdentity'
+import { useInstalledPluginRows } from '@/features/plugins/useInstalledPluginRows'
 import { confirmRestoreSnapshot } from '@/features/recovery/restoreSnapshot'
 import { useEnvCompareStore } from '@/features/environment/compareStore'
 import { useTrialWizardStore } from '@/features/trial/trialStore'
@@ -125,6 +123,11 @@ export function InstanceDetailPanel({ id }: { id: string }) {
  * page
  * ------------------------------------------------------------------ */
 
+function InstanceUptime({ startedAt }: { startedAt?: number }) {
+  const seconds = useUptime(startedAt)
+  return <span className="num">{formatDuration(seconds)}</span>
+}
+
 export function InstanceDetailPage({ id }: { id: string }) {
   const instance = useInstanceStore((s) => s.instances.find((i) => i.id === id))
   const state = useInstanceStore((s) => s.states[id]) ?? { status: 'stopped' as const }
@@ -141,12 +144,11 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const confirm = useUIStore((s) => s.confirm)
   const versions = useCatalogStore((s) => s.versions)
   const runtimes = useCatalogStore((s) => s.runtimes)
-  const plugins = useCatalogStore((s) => s.plugins)
+  const setPluginEnabled = useCatalogStore((s) => s.setPluginEnabled)
   const navigate = useUIStore((s) => s.navigate)
   const toast = useUIStore((s) => s.toast)
   const { t, stagger, riseItem, swap } = useMotion()
   const actions = useInstanceActions(instance)
-  const uptime = useUptime(state.status === 'running' ? state.startedAt : undefined)
   const firstVisit = useFirstVisit(`instance:${id}`)
 
   // Viewing an instance *is* aiming the launcher at it: the dock below the
@@ -272,25 +274,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const runtime = runtimes.find((r) => r.id === instance?.runtimeId)
   const nodeStatus = version && runtime && nodeVerdict(runtime, version)
 
-  const pluginRows = useMemo(() => {
-    if (!instance) return []
-    return instance.plugins.map((installed) => {
-      const meta = catalogPluginForInstall(plugins, installed)
-      const newest = meta ? latestRelease(meta) : undefined
-      const outdated =
-        installed.manageable !== false &&
-        !!newest &&
-        !installed.linked &&
-        newest.version !== installed.version
-      return {
-        ...installed,
-        name: installed.displayName ?? meta?.name ?? linkedPluginNames[installed.pluginId] ?? installed.pluginId,
-        official: meta?.official,
-        newestVersion: newest?.version,
-        outdated,
-      }
-    })
-  }, [instance, plugins])
+  const pluginRows = useInstalledPluginRows(instance)
 
   if (!instance) {
     return (
@@ -313,16 +297,6 @@ export function InstanceDetailPage({ id }: { id: string }) {
   const busy = status === 'starting' || status === 'stopping'
   const failed = status === 'error'
   const outdatedCount = pluginRows.filter((p) => p.outdated).length
-
-  /**
-   * Routed through the catalog store, not `updateInstance`: the enabled state
-   * lives in the profile's `cordis.patch.yml` and is read back from there, so
-   * patching only the in-memory record left the switch reverting on the next
-   * load while DSH kept loading the plugin.
-   */
-  const togglePlugin = (pluginId: string, enabled: boolean) => {
-    void useCatalogStore.getState().setPluginEnabled(instance.id, pluginId, enabled)
-  }
 
   const openPlugins = (tab: 'installed' | 'registry') => {
     useViewStore.setState({ pluginScope: instance.id, pluginTab: tab })
@@ -692,7 +666,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                   label="本次运行"
                   value={
                     running ? (
-                      <span className="num">{formatDuration(uptime)}</span>
+                      <InstanceUptime startedAt={state.startedAt} />
                     ) : (
                       <span className="text-ink-faint">—</span>
                     )
@@ -867,7 +841,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
               <ul>
                 {pluginRows.map((p) => (
                   <li
-                    key={p.pluginId}
+                    key={p.key}
                     className="group/plugin flex items-center gap-3 px-4 py-[7px] transition-colors hover:bg-surface-hover/60"
                   >
                     <span
@@ -885,7 +859,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                       {p.name}
                     </span>
                     {p.linked && <Badge tone="accent">本地链接</Badge>}
-                    {p.outdated && <Badge tone="accent">→ {p.newestVersion}</Badge>}
+                    {p.outdated && <Badge tone="accent">→ {p.newest}</Badge>}
                     <span className="num w-14 shrink-0 text-right font-mono text-sm text-ink-faint">
                       {p.version}
                     </span>
@@ -896,7 +870,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
                     ) : (
                       <Switch
                         checked={p.enabled}
-                        onChange={(v) => togglePlugin(p.pluginId, v)}
+                        disabled={!p.canToggle}
+                        onChange={(v) => void setPluginEnabled(instance.id, p, v)}
                         label={`启用 ${p.name}`}
                       />
                     )}

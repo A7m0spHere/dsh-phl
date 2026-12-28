@@ -46,3 +46,17 @@ it('offers batch upgrades only when the stable version has higher precedence', (
   expect(stableUpdateState('2.0.0-beta.1', '1.2.0')).toBe('ahead')
   expect(stableUpdateState('bc012ab', '1.2.0')).toBe('unknown')
 })
+
+it('PHL 复核 · 安装版本高于候选版本时，列表与矩阵都不提示升级', () => {
+  expect(stableUpdateState('2.0.0', '1.2.0')).toBe('ahead')
+  expect(resolveUpdate({
+    check: { status: 'resolved', latest: '1.2.0' },
+    installedVersion: '2.0.0', linked: false,
+  }).outdated).toBe(false)
+})
+
+it.each(['1.2.0+local', '2.0.0', 'HEAD', 'bc012ab'])('不把 %s 的差异当作可更新', (installedVersion) => {
+  const params = { installedVersion, linked: false }
+  expect(resolveUpdate({ ...params, seedLatest: '1.2.0' }).outdated).toBe(false)
+  expect(resolveUpdate({ ...params, check: { status: 'resolved', latest: '1.2.0' } }).outdated).toBe(false)
+})

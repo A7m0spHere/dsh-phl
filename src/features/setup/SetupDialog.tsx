@@ -148,6 +148,12 @@ function SetupDialogContent() {
     detail = launch?.phase ? LAUNCH_PHASE_LABEL[launch.phase] : '等待服务就绪'
     progress = launch?.progress ?? null
   }
+  const completion = {
+    create: '实例已创建，可随时从实例页启动。',
+    launch: isDesktop ? '实例已启动。' : '模拟流程已完成，可在桌面版中准备真实环境。',
+    open: '实例已就绪，WebUI 已打开。',
+  }
+  const steps = STEPS.slice(0, STEPS.findIndex(({ id }) => id === setup.lastStep) + 1)
   const stepIndex = STEPS.findIndex((step) => step.id === setup.step)
   const canRun = !!version && !version.pendingPublish && !!runtime && !!setup.name.trim() && isRuntimeCompatible(runtime, version)
 
@@ -259,7 +265,7 @@ function SetupDialogContent() {
 
               {locked && <p className="truncate text-sm font-medium text-ink">{setup.name} · DSH {version?.name} · Node {runtime?.version}</p>}
               {(busy || setup.instanceId) && <ol aria-label="准备步骤" className="space-y-2">
-                {STEPS.filter(({ id }) => setup.launchAfter || (id !== 'launch' && id !== 'open')).map((step, index) => {
+                {steps.map((step, index) => {
                   const done = setup.status === 'complete' || (setup.status !== 'idle' && index < stepIndex)
                   const active = busy && index === stepIndex
                   return (
@@ -279,7 +285,7 @@ function SetupDialogContent() {
                 {setup.error && <p role="alert" className="whitespace-pre-wrap rounded bg-danger/10 p-3 text-sm leading-relaxed text-danger">{setup.error}</p>}
                 {setup.status === 'cancelled' && <p className="text-sm text-ink-muted">已取消。{setup.instanceId ? '已创建的实例已停止并保留，可继续启动同一个实例。' : '已安装的共享组件已保留，可继续准备。'}</p>}
                 {setup.status === 'cancelling' && <p className="text-sm text-ink-muted">正在取消当前操作并确认进程退出…</p>}
-                {setup.status === 'complete' && <p className="rounded bg-ok/10 p-3 text-sm text-ok">{!setup.launchAfter ? '实例已创建，可随时从实例页启动。' : isDesktop ? '实例已就绪，WebUI 已打开。' : '模拟流程已完成，可在桌面版中准备真实环境。'}</p>}
+                {setup.status === 'complete' && <p className="rounded bg-ok/10 p-3 text-sm text-ok">{completion[setup.lastStep]}</p>}
               </div>
             </div>
 
@@ -292,7 +298,7 @@ function SetupDialogContent() {
                 <Button disabled={setup.status === 'cancelling'} onClick={setup.cancel}>取消准备</Button>
               ) : setup.status !== 'complete' ? (
                 <Button variant="primary" disabled={!canRun || loading} onClick={() => void setup.run()}>
-                  <Plus size={13} />{setup.instanceId ? '继续启动并打开' : '创建并启动'}
+                  <Plus size={13} />{setup.instanceId ? '继续' : '创建并启动'}
                 </Button>
               ) : <Button variant="primary" onClick={setup.close}>完成</Button>}
             </footer>

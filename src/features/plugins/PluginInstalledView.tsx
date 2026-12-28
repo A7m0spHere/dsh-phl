@@ -3,25 +3,15 @@ import { motion } from 'motion/react'
 import { AlertTriangle, ArrowUpCircle, Blocks, Link2, Package2, RefreshCw, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { useMotion } from '@/lib/motion'
-import { isDesktop } from '@/lib/desktopCore'
-import { findUninstallSelection, installedPluginConfirmationKey, installedPluginRowKey, uninstallPluginTransferId, type InstalledPluginSelection } from '@/lib/pluginIdentity'
+import { installedPluginConfirmationKey, uninstallPluginTransferId, type InstalledPluginSelection } from '@/lib/pluginIdentity'
 import { useUIStore, type PluginTransferState } from '@/stores'
-import type { InstalledPlugin, Instance, Plugin } from '@/types'
-import type { LatestVersionState } from '@/stores/catalogStore'
+import type { Instance } from '@/types'
+import type { InstalledPluginRow } from './useInstalledPluginRows'
 import type { PluginInstallResult } from '@/stores/catalogTypes'
 import type { PluginHealthReport } from '@/lib/desktop'
 import { Badge, Button, EmptyState, Notice, Switch, Tooltip } from '@/components/ui'
 import { STAGE_LABEL, SourceBadge, TransferInline } from './visuals'
 import { PluginHealthFindings } from './PluginHealthFindings'
-
-/** The row shape the parent computes for an installed plugin. */
-export type InstalledPluginRow = InstalledPlugin & {
-  meta?: Plugin
-  name: string
-  newest?: string
-  outdated: boolean
-  check?: LatestVersionState
-}
 
 const TRUST_LABEL: Record<string, string> = {
   verified: '已验证',
@@ -64,7 +54,7 @@ export interface PluginInstalledViewProps {
   upgradableCount: number
   checkCounts: { checking: number; failed: number; unresolvable: number }
   installStateFor: (pluginId: string) => PluginTransferState['stage'] | undefined
-  setEnabled: (instanceId: string, pluginId: string, enabled: boolean) => void
+  setEnabled: (instanceId: string, selection: InstalledPluginSelection, enabled: boolean) => void
   uninstall: (instanceId: string, selection: InstalledPluginSelection) => void
   install: (instanceId: string, pluginId: string) => Promise<PluginInstallResult>
   onGoUpdates: () => void
@@ -177,7 +167,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                 ? '正在检查更新…'
                 : checkCounts.failed > 0
                   ? '部分插件未能完成检查'
-                  : '所有插件都是最新的'
+                  : '未发现可确认的更新'
               : '这个实例还没有插件'
           }
           description={
@@ -186,7 +176,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                 ? '检查完成后，可更新的插件会显示在这里。'
                 : checkCounts.failed > 0
                   ? '网络或插件来源可能临时不可用，点上方“重新检查”重试。'
-                  : `「${instance.name}」中的插件都已经是最新版本。`
+                  : '当前列表中没有检测到可升级的插件。'
               : '从插件库里挑一个装进这个实例，它不会影响其他实例。'
           }
           action={
@@ -197,20 +187,18 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
         />
       ) : (
         <motion.ul variants={stagger(0.03)} initial="hidden" animate="show" className="space-y-1.5">
-          {rows.map((row, index) => {
+          {rows.map((row) => {
             const installId = row.meta?.id ?? row.pluginId
             const transferId = uninstallPluginTransferId(row)
             const activeTransferId = p.installStateFor(transferId) ? transferId
               : p.installStateFor(installId) ? installId : row.pluginId
             const stage = p.installStateFor(activeTransferId)
             const confirmationKey = installedPluginConfirmationKey(instanceId, row)
-            const unconfirmed = row.manageable !== false && !row.linked
-              && (instance.managementMode === 'external'
-                || !findUninstallSelection(instance.plugins, row, isDesktop))
-            const uninstallable = row.manageable !== false && !row.linked && !unconfirmed
+            const unconfirmed = row.manageable !== false && !row.linked && !row.canToggle
+            const uninstallable = row.canToggle && !row.linked
             return (
               <motion.li
-                key={unconfirmed ? `${installedPluginRowKey(instanceId, row)}-${index}` : installedPluginRowKey(instanceId, row)}
+                key={row.key}
                 variants={riseItem}
                 className="group/row rounded-lg bg-surface px-3.5 py-2.5 ring-1 ring-inset ring-line transition-shadow duration-200 hover:ring-line-strong/70"
               >
@@ -303,7 +291,8 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                       <Tooltip content={row.enabled ? '停用' : '启用'}>
                         <Switch
                           checked={row.enabled}
-                          onChange={(v) => void p.setEnabled(instanceId, row.pluginId, v)}
+                          disabled={!row.canToggle}
+                          onChange={(v) => void p.setEnabled(instanceId, row, v)}
                           label={`启用 ${row.name}`}
                         />
                       </Tooltip>

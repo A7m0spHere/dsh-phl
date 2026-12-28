@@ -1,9 +1,10 @@
+import { withDesktopTransfer } from './desktopTransfer'
 import * as desktop from '@/lib/desktop'
 import type { RuntimeConversionOutcome, RuntimeConversionPreview } from '@/lib/desktop'
 import { NODE_DIST_MIRROR, NODE_DIST_OFFICIAL } from '@/lib/desktop'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { Runtime } from '@/types'
-import { Cancelled, InstalledScanError, newTransferId } from './repository'
+import { InstalledScanError } from './repository'
 import type { PhlRepository, TransferProgress } from './repository'
 
 /**
@@ -114,11 +115,7 @@ async function installRuntime(
   if (!runtime.version) {
     throw new Error('这个 Runtime 没有可用的下载源')
   }
-  const transferId = newTransferId(`r:${runtime.id}`)
-  if (signal.aborted) throw new Cancelled()
-  const onAbort = () => void desktop.cancelTransfer(transferId)
-  signal.addEventListener('abort', onAbort, { once: true })
-  try {
+  return withDesktopTransfer(`r:${runtime.id}`, signal, async (transferId) => {
     await desktop.downloadNodeRuntime({
       transferId,
       distBase: distBase(),
@@ -127,12 +124,7 @@ async function installRuntime(
       keepArchive: useSettingsStore.getState().keepArchives,
       onProgress,
     })
-  } catch (err) {
-    if (signal.aborted) throw new Cancelled()
-    throw err instanceof Error ? err : new Error(String(err))
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
+  })
 }
 
 async function listRuntimeVersions(major: number): Promise<Runtime[]> {
@@ -160,11 +152,7 @@ async function convertRuntimeBinding(
   onProgress: (p: TransferProgress) => void,
   signal: AbortSignal,
 ): Promise<RuntimeConversionOutcome> {
-  const transferId = newTransferId(`rc:${instanceId}`)
-  if (signal.aborted) throw new Cancelled()
-  const onAbort = () => void desktop.cancelTransfer(transferId)
-  signal.addEventListener('abort', onAbort, { once: true })
-  try {
+  return withDesktopTransfer(`rc:${instanceId}`, signal, async (transferId) => {
     return await desktop.convertRuntimeBinding({
       transferId,
       instanceId,
@@ -185,12 +173,7 @@ async function convertRuntimeBinding(
           bytesPerSec: event.bytesPerSec,
         }),
     })
-  } catch (err) {
-    if (signal.aborted) throw new Cancelled()
-    throw err instanceof Error ? err : new Error(String(err))
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
+  })
 }
 
 /** The runtime module's overrides, spread into the desktop repository. */

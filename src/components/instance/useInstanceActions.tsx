@@ -117,12 +117,11 @@ export function useInstanceActions(instance: Instance | undefined) {
           typeToConfirm: external ? undefined : instance.name,
         })
       : true
-    if (ok) {
+    if (ok && await useInstanceStore.getState().deleteInstance(instance.id)) {
       const latestUi = useUIStore.getState()
       if (latestUi.route.name === 'instance' && latestUi.route.id === instance.id) {
         latestUi.navigate({ name: 'instances' })
       }
-      await useInstanceStore.getState().deleteInstance(instance.id)
     }
   }, [instance])
 

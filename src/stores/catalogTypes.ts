@@ -82,7 +82,7 @@ export interface CatalogState {
   recheckLatestVersions: (instanceId: string) => Promise<void>
   installPlugin: (instanceId: string, pluginId: string, requestedVersion?: string, expectedInstalledVersion?: string) => Promise<PluginInstallResult>
   cancelPlugin: (instanceId: string, pluginId: string) => void
-  setPluginEnabled: (instanceId: string, pluginId: string, enabled: boolean) => Promise<void>
+  setPluginEnabled: (instanceId: string, selection: InstalledPluginSelection, enabled: boolean) => Promise<void>
   uninstallPlugin: (instanceId: string, selection: InstalledPluginSelection) => Promise<void>
 
   versionById: (id: string) => DshVersion | undefined

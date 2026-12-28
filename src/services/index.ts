@@ -13,4 +13,5 @@ import type { PhlRepository } from './repository'
  */
 export const repository: PhlRepository = isDesktop ? tauriRepository : mockRepository
 
+export { instanceFromRecord } from './tauriInstances'
 export * from './repository'

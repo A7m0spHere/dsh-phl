@@ -4,7 +4,7 @@ import type { Instance, InstanceRuntimeState } from '@/types'
 const mocks = vi.hoisted(() => ({
   stop: vi.fn(), launch: vi.fn(), saveInstance: vi.fn(), toast: vi.fn(), listInstances: vi.fn(),
   openDshWebUi: vi.fn(), recoverInstanceTransactions: vi.fn(),
-  cloneInstance: vi.fn(),
+  cloneInstance: vi.fn(), deleteInstance: vi.fn(), measureDiskUsage: vi.fn(),
   createSnapshot: vi.fn(), restoreSnapshot: vi.fn(), deleteSnapshot: vi.fn(),
   onExit: null as null | ((event: { instanceId: string; pid: number; code: number | null }) => void),
   onPageError: null as null | ((event: { instanceId: string; logPath: string; detail: string }) => void),
@@ -28,6 +28,7 @@ vi.mock('./storeRefs', () => ({ registerInstanceStore: vi.fn(), registerCatalogS
 }) }))
 vi.mock('./uiStore', () => ({ useUIStore: { getState: () => ({ toast: mocks.toast, push: mocks.push }) } }))
 
+import { useSettingsStore } from './settingsStore'
 import { useInstanceStore } from './instanceStore'
 import { refreshInstanceRecoveries, retryInstanceRecovery } from './instanceRecovery'
 
@@ -578,5 +579,138 @@ describe('snapshot copy operations', () => {
     release()
     await run
     expect(useInstanceStore.getState().deletingSnapshots['test:snap-1']).toBeUndefined()
+  })
+})
+
+describe('PHL 复核 · 实例列表与删除结果', () => {
+  it('重复登记不会重置已运行的实例', () => {
+    const store = useInstanceStore.getState()
+    store.admitInstance({ ...instance })
+    expect(useInstanceStore.getState().instances).toHaveLength(1)
+    expect(store.stateOf(instance.id)).toEqual(running)
+  })
+
+  it('切换数据目录时隔离同名实例，读取失败仍可重试', async () => {
+    const { root } = useSettingsStore.getState()
+    const store = useInstanceStore.getState()
+    try {
+      useSettingsStore.setState({ root: 'D:/second-root' })
+      mocks.listInstances.mockRejectedValueOnce(new Error('无法读取'))
+      await expect(store.reload()).rejects.toThrow('无法读取')
+      expect(store.byId(instance.id)).toBeUndefined()
+      mocks.listInstances.mockResolvedValueOnce([{ ...instance, name: '新目录' }])
+      await store.load()
+      expect(store.byId(instance.id)?.name).toBe('新目录')
+      expect(store.stateOf(instance.id).status).toBe('stopped')
+    } finally {
+      useSettingsStore.setState({ root })
+    }
+  })
+
+  it('旧目录迟到的用量结果不会覆盖新目录下同 ID 的实例', async () => {
+    const { root } = useSettingsStore.getState()
+    const store = useInstanceStore.getState()
+    let finish!: (bytes: number) => void
+    mocks.measureDiskUsage.mockImplementationOnce(() => new Promise<number>((resolve) => { finish = resolve }))
+    const measuring = store.measureDiskUsage()
+    try {
+      useSettingsStore.setState({ root: 'D:/another' })
+      mocks.listInstances.mockResolvedValueOnce([{ ...instance, diskUsage: 42 }])
+      await store.reload()
+      finish(9000)
+      await measuring
+      expect(store.byId(instance.id)?.diskUsage).toBe(42)
+    } finally {
+      useSettingsStore.setState({ root })
+    }
+  })
+
+  it('重复加载共用读取，未改动的实例服从磁盘增删', async () => {
+    const store = useInstanceStore.getState()
+    mocks.listInstances.mockClear().mockResolvedValueOnce([{ ...instance, id: 'another' }])
+    const refresh = store.reload()
+    await Promise.all([store.load(), refresh])
+    expect(mocks.listInstances).toHaveBeenCalledOnce()
+    expect(store.byId(instance.id)).toBeUndefined()
+    expect(store.byId('another')).toBeDefined()
+  })
+
+  it('刷新保留请求发出前正在保存的改名', async () => {
+    let finish!: () => void
+    mocks.saveInstance.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    const store = useInstanceStore.getState()
+    const save = store.updateInstance(instance.id, { name: '正在保存' })
+    await store.reload()
+    const name = store.byId(instance.id)?.name
+    finish()
+    await save
+    expect(name).toBe('正在保存')
+  })
+
+  it('两次刷新乱序完成时，旧请求不覆盖新结果', async () => {
+    let finish!: (records: Instance[]) => void
+    const older = new Promise<Instance[]>((resolve) => { finish = resolve })
+    const copy = { ...instance, id: 'trial' }
+    mocks.listInstances.mockReturnValueOnce(older).mockResolvedValueOnce([instance, copy])
+    const store = useInstanceStore.getState()
+    const first = store.reload()
+    await store.reload()
+    expect(store.byId('trial')).toBeDefined()
+    finish([instance])
+    await first
+    expect(store.byId('trial')).toBeDefined()
+  })
+
+  it('刷新期间已登记的副本应保留在当前根目录的列表中', async () => {
+    let finish!: (records: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const store = useInstanceStore.getState()
+    const request = store.reload()
+    store.admitInstance({ ...instance, id: 'trial' })
+    finish([instance])
+    await request
+    expect(store.byId('trial')).toBeDefined()
+  })
+
+  it('后端拒绝删除时，调用方能区分失败和成功', async () => {
+    useInstanceStore.setState({ states: {} })
+    const store = useInstanceStore.getState()
+    mocks.deleteInstance.mockRejectedValueOnce(new Error('目录占用')).mockResolvedValueOnce(undefined)
+    const failed = await store.deleteInstance(instance.id)
+    expect(store.byId(instance.id)).toBeDefined()
+    const succeeded = await store.deleteInstance(instance.id)
+    expect(store.byId(instance.id)).toBeUndefined()
+    expect(failed).toBe(false)
+    expect(succeeded).toBe(true)
+  })
+})
+
+it('PHL 复核 · 刷新前读到的旧名称，不应随下次收藏写回', async () => {
+  let finish!: (records: Instance[]) => void
+  mocks.listInstances.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  const store = useInstanceStore.getState()
+  const request = store.reload()
+  expect(await store.updateInstance(instance.id, { name: '新名称' })).toBe(true)
+  expect(mocks.saveInstance.mock.calls[0][0].name).toBe('新名称')
+  finish([{ ...instance, diskUsage: 1234 }])
+  await request
+  expect(store.byId(instance.id)?.diskUsage).toBe(1234)
+  expect(await store.updateInstance(instance.id, { favorite: true })).toBe(true)
+  expect(mocks.saveInstance.mock.calls[1][0]).toMatchObject({ name: '新名称', favorite: true })
+})
+
+describe('PHL 复核 · 刷新与删除', () => {
+  it('已成功删除的实例不应被之前发起的刷新重新放回列表', async () => {
+    useInstanceStore.setState({ states: {} })
+    const store = useInstanceStore.getState()
+    let resolve!: (items: Instance[]) => void
+    mocks.listInstances.mockImplementationOnce(() => new Promise<Instance[]>((r) => { resolve = r }))
+    const pending = store.reload()
+    mocks.deleteInstance.mockResolvedValueOnce(undefined)
+    await store.deleteInstance('test')
+    expect(store.byId('test')).toBeUndefined()
+    resolve([instance])
+    await pending
+    expect(store.byId('test')).toBeUndefined()
   })
 })

@@ -8,7 +8,7 @@ import { Button, Notice, Spinner } from '@/components/ui'
 import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
 import { isVersionInstalled } from '@/types/version'
 import { formatBytes } from '@/lib/format'
-import { repository, Cancelled } from '@/services'
+import { repository, Cancelled, instanceFromRecord } from '@/services'
 import { parseThrownError } from '@/lib/errorCodes'
 import { resolveBoundVersion } from '@/lib/instanceVersion'
 import type { TrialOutcome, TrialPreview, TrialRequest, TrialUpgradeReport } from '@/lib/desktop'
@@ -41,13 +41,18 @@ const STEPS: { id: Step; label: string }[] = [
  */
 export function TrialDialog() {
   const sourceId = useTrialWizardStore((s) => s.sourceId)
+  return sourceId ? <TrialSession key={sourceId} sourceId={sourceId} /> : null
+}
+
+// A new source or a reopen gets fresh options, preview and result state.
+function TrialSession({ sourceId }: { sourceId: string }) {
   const presetVersion = useTrialWizardStore((s) => s.presetVersion)
   const close = useTrialWizardStore((s) => s.close)
   const instances = useInstanceStore((s) => s.instances)
   const stop = useInstanceStore((s) => s.stop)
   const launch = useInstanceStore((s) => s.launch)
   const openWebUi = useInstanceStore((s) => s.openWebUi)
-  const reload = useInstanceStore((s) => s.reload)
+  const admitInstance = useInstanceStore((s) => s.admitInstance)
   const deleteInstance = useInstanceStore((s) => s.deleteInstance)
   const versions = useCatalogStore((s) => s.versions)
   const runtimes = useCatalogStore((s) => s.runtimes)
@@ -83,31 +88,6 @@ export function TrialDialog() {
   const createControllerRef = useRef<AbortController | null>(null)
 
   /**
-   * The dialog stays MOUNTED at App level (only `sourceId` gates the render),
-   * so a reopen for a different instance would otherwise inherit the previous
-   * run's result page, error, typed name and progress. Every transition
-   * null → id resets the whole local state; the preview/default effects that
-   * key on `sourceId` then start from a clean slate. A same-source reopen
-   * resets too — landing back on the configure step is the honest restart.
-   */
-  useEffect(() => {
-    if (!sourceId) return
-    setStep('configure')
-    setPreview(null)
-    setPreviewError(null)
-    setPlan(null)
-    setName('')
-    setProgress(null)
-    setOutcome(null)
-    setReport(null)
-    setReportBusy(false)
-    setReportError(null)
-    setError(null)
-    setStopping(false)
-    setCancelling(false)
-  }, [sourceId])
-
-  /**
    * While open, the wizard owns Escape (it closes itself on Escape except
    * mid-copy) — mirrored into the shared overlay depth so the global go-back
    * hotkey does not ALSO navigate the page behind the dialog on the same
@@ -116,17 +96,16 @@ export function TrialDialog() {
   const pushOverlay = useUIStore((s) => s.pushOverlay)
   const popOverlay = useUIStore((s) => s.popOverlay)
   useEffect(() => {
-    if (!sourceId) return
     pushOverlay()
     return popOverlay
-  }, [sourceId, pushOverlay, popOverlay])
+  }, [pushOverlay, popOverlay])
 
   const managedInstances = useMemo(
     () => instances.filter(isTrialEligibleInstance),
     [instances],
   )
   const source = instances.find((i) => i.id === sourceId)
-  const runtimeStatus = useInstanceStore((s) => sourceId ? s.stateOf(sourceId).status : 'stopped')
+  const runtimeStatus = useInstanceStore((s) => s.stateOf(sourceId).status)
   const copy = useInstanceStore((s) => outcome ? s.states[outcome.record.id] : undefined)
   const copyStatus = copy?.status ?? 'stopped'
   const bootFailed = !!(copy?.lastWebuiError || copy?.lastExit || copy?.error)
@@ -138,7 +117,7 @@ export function TrialDialog() {
   const target = resolveBoundVersion(versions, targetVersion)
   const selectedNode = runtimes.find((r) => r.id === resolvedRuntimeId && r.state.kind === 'installed')
   const nodeConflict = runtimeConflict(selectedNode, target)
-  const planKey = sourceId && targetVersion
+  const planKey = targetVersion
     ? trialPlanKey({
         sourceId,
         targetVersion,
@@ -242,15 +221,13 @@ export function TrialDialog() {
   }, [sourceId, targetVersion, resolvedRuntimeId, scope, workspace, replanNonce])
 
   useEffect(() => {
-    if (!sourceId) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && step !== 'progress') close()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [sourceId, step, close])
+  }, [step, close])
 
-  if (!sourceId) return null
   const sourceName = source?.name ?? sourceId
 
   const create = async () => {
@@ -283,21 +260,9 @@ export function TrialDialog() {
         controller.signal,
       )
       if (!result) throw new Error('桌面端不可用')
+      admitInstance(instanceFromRecord(result.record))
       setOutcome(result)
       setStep('result')
-      // The copy is a new instance and the store has never seen it: without
-      // this refresh the result panel's 打开副本 / 比较环境 land on
-      // 「实例不存在」 (found by the CDP lane, 2026-09-26). A failed re-read
-      // is the same failure mode — surfaced, not left as an unhandled
-      // rejection with the copy invisible.
-      reload().catch((err) => {
-        useUIStore.getState().toast({
-          kind: 'error',
-          title: '刷新实例列表失败',
-          message: `副本已创建，但列表未能刷新：${parseThrownError(err).message}`,
-          duration: 8000,
-        })
-      })
     } catch (err) {
       setStep('configure')
       if (err instanceof Cancelled) {
@@ -343,8 +308,7 @@ export function TrialDialog() {
     })
     if (!ok) return
     try {
-      await deleteInstance(outcome.record.id)
-      close()
+      if (await deleteInstance(outcome.record.id)) close()
     } catch (err) {
       setError(parseThrownError(err).message || '删除副本失败')
     }
@@ -373,9 +337,6 @@ export function TrialDialog() {
 
   const onLaunchCopy = async () => {
     if (!outcome) return
-    if (!useInstanceStore.getState().instances.some((i) => i.id === outcome.record.id)) {
-      await reload().catch(() => undefined)
-    }
     setReport(null)
     setReportError(null)
     await launch(outcome.record.id)

@@ -1,7 +1,8 @@
+import { withDesktopTransfer } from './desktopTransfer'
 import * as desktopVersions from '@/lib/desktop'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { PhlRepository, TransferProgress } from './repository'
-import { Cancelled, InstalledScanError, newTransferId } from './repository'
+import { InstalledScanError } from './repository'
 import type { DshVersion } from '@/types'
 
 /**
@@ -89,21 +90,15 @@ async function installVersion(
   onProgress: (p: TransferProgress) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  if (!version.source) {
+  const { source } = version
+  if (!source) {
     throw new Error('这个版本没有可用的下载源')
   }
-  const transferId = newTransferId(`v:${version.id}`)
-  // `addEventListener('abort')` never fires on an already-aborted signal, so
-  // a cancel that lands before this call would otherwise be ignored outright
-  // and the whole tarball would download behind a "已取消" toast.
-  if (signal.aborted) throw new Cancelled()
-  const onAbort = () => void desktopVersions.cancelTransfer(transferId)
-  signal.addEventListener('abort', onAbort, { once: true })
-  try {
+  return withDesktopTransfer(`v:${version.id}`, signal, async (transferId) => {
     await desktopVersions.downloadDshVersion({
       transferId,
-      tarballUrl: version.source.tarball,
-      integrity: version.source.integrity,
+      tarballUrl: source.tarball,
+      integrity: source.integrity,
       versionName: version.name,
       // Rust installs the package's own dependencies after extraction —
       // against the same registry the catalog is read from.
@@ -112,12 +107,7 @@ async function installVersion(
       totalBytes: version.size || undefined,
       onProgress,
     })
-  } catch (err) {
-    if (signal.aborted) throw new Cancelled()
-    throw err instanceof Error ? err : new Error(String(err))
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
+  })
 }
 
 /** The version module's overrides, spread into the assembled desktop repository. */

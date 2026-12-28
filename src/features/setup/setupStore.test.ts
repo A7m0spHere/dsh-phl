@@ -263,3 +263,32 @@ describe('instance setup', () => {
     expect(mocks.createInstance).not.toHaveBeenCalled()
   })
 })
+
+describe('PHL 复核 · 统一创建入口', () => {
+  it('取消和安装失败同时发生时，保留后端的错误', async () => {
+    mocks.installVersion.mockImplementationOnce(async () => {
+      useSetupStore.getState().cancel()
+      throw new Error('目录不可写')
+    })
+    await useSetupStore.getState().run()
+    expect(useSetupStore.getState()).toMatchObject({ status: 'failed', error: '目录不可写' })
+    expect(mocks.createInstance).not.toHaveBeenCalled()
+  })
+
+  it('关闭自动打开后，创建并启动应保持进程运行，但不打开 WebUI', async () => {
+    useSettingsStore.setState({ autoOpenWebUi: false })
+    await useSetupStore.getState().run()
+    expect(mocks.launch).toHaveBeenCalledOnce()
+    expect(useInstanceStore.getState().stateOf('first-instance').status).toBe('running')
+    expect(mocks.openDshWebUi).not.toHaveBeenCalled()
+    expect(useSetupStore.getState().status).toBe('complete')
+  })
+
+  it('关闭自动打开时，已启动但没有 WebUI 地址也算启动成功', async () => {
+    useSettingsStore.setState({ autoOpenWebUi: false })
+    mocks.launch.mockResolvedValueOnce({ pid: 100, port: 3080 })
+    await useSetupStore.getState().run()
+    expect(useInstanceStore.getState().stateOf('first-instance').status).toBe('running')
+    expect(useSetupStore.getState().status).toBe('complete')
+  })
+})

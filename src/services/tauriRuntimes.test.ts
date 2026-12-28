@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   listInstalledRuntimes: vi.fn(),
   runtimesDiskUsage: vi.fn(),
   systemNodeVersion: vi.fn(),
+  downloadNodeRuntime: vi.fn(), cancelTransfer: vi.fn(),
 }))
 vi.mock('@/lib/desktop', () => ({
   NODE_DIST_MIRROR: 'https://cdn.npmmirror.com/binaries/node',
@@ -13,12 +14,13 @@ vi.mock('@/lib/desktop', () => ({
   listInstalledRuntimes: mocks.listInstalledRuntimes,
   runtimesDiskUsage: mocks.runtimesDiskUsage,
   systemNodeVersion: mocks.systemNodeVersion,
+  downloadNodeRuntime: mocks.downloadNodeRuntime, cancelTransfer: mocks.cancelTransfer,
 }))
 vi.mock('@/stores/settingsStore', () => ({
   useSettingsStore: { getState: () => ({ source: 'official', customSource: '', keepArchives: false }) },
 }))
 
-import { InstalledScanError } from './repository'
+import { Cancelled, InstalledScanError } from './repository'
 import { tauriRuntimeOverrides } from './tauriRuntimes'
 
 const catalogMeta = (major: number) => ({
@@ -77,4 +79,33 @@ describe('listRuntimes failure paths', () => {
       path: '/opt/homebrew/Cellar/node/26.0.0/bin/node',
     })
   })
+})
+
+it('PHL 复核 · 取消请求和安装失败同时返回时，应保留真实错误', async () => {
+  const controller = new AbortController()
+  const failure = new Error('写入运行时目录失败')
+  mocks.downloadNodeRuntime.mockImplementationOnce(async () => {
+    controller.abort()
+    throw failure
+  })
+  const [runtime] = await tauriRuntimeOverrides.listRuntimes()
+  await expect(tauriRuntimeOverrides.installRuntime(runtime, vi.fn(), controller.signal))
+    .rejects.toThrow(failure.message)
+})
+
+it('后端明确取消才返回 Cancelled，安装已提交则保留成功结果', async () => {
+  const [runtime] = await tauriRuntimeOverrides.listRuntimes()
+  const start = (signal: AbortSignal) => tauriRuntimeOverrides.installRuntime(runtime, vi.fn(), signal)
+  const first = new AbortController()
+  mocks.downloadNodeRuntime.mockRejectedValueOnce('cancelled')
+  await expect(start(first.signal)).rejects.toBeInstanceOf(Cancelled)
+  first.abort()
+  expect(mocks.cancelTransfer).not.toHaveBeenCalled()
+
+  const second = new AbortController()
+  mocks.downloadNodeRuntime.mockImplementationOnce(async () => { second.abort() })
+  await expect(start(second.signal)).resolves.toBeUndefined()
+  const [oldCall, newCall] = mocks.downloadNodeRuntime.mock.calls
+  expect(newCall[0].transferId).not.toBe(oldCall[0].transferId)
+  expect(mocks.cancelTransfer).toHaveBeenCalledExactlyOnceWith(newCall[0].transferId)
 })

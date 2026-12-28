@@ -27,16 +27,8 @@ export function resolveUpdate(opts: {
   linked: boolean
 }): ResolvedUpdate {
   const { check, seedLatest, installedVersion, linked } = opts
-  if (check?.status === 'resolved') {
-    return { newest: check.latest, outdated: !linked && check.latest !== installedVersion }
-  }
-  if (check === undefined) {
-    // Not checked yet: fall back to the catalog's static latest as an estimate.
-    const newest = seedLatest
-    return { newest, outdated: !!newest && !linked && newest !== installedVersion }
-  }
-  // checking / error / unresolvable: we don't have a trustworthy answer.
-  return { newest: undefined, outdated: false }
+  const newest = check?.status === 'resolved' ? check.latest : check ? undefined : seedLatest
+  return { newest, outdated: !linked && stableUpdateState(installedVersion, newest) === 'available' }
 }
 
 export function stableUpdateState(installed: string, stable?: string): 'available' | 'current' | 'ahead' | 'unknown' {

@@ -17,7 +17,7 @@ type Options = Pick<InstanceDraft, 'note' | 'autoPort' | 'port' | 'hue' | 'apiIn
 const defaults: Options = { note: '', autoPort: true, port: 3080, hue: 0, apiInheritance: 'default' }
 
 interface SetupState extends Options {
-  launchAfter: boolean
+  lastStep: 'create' | 'launch' | 'open'
   open: boolean
   status: SetupStatus
   step: SetupStep
@@ -43,7 +43,7 @@ export const setupIsBusy = (status: SetupStatus) => status === 'running' || stat
 
 export const useSetupStore = create<SetupState>()((set, get) => ({
   ...defaults,
-  launchAfter: true,
+  lastStep: 'create',
   open: false,
   status: 'idle',
   step: 'runtime',
@@ -73,7 +73,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
     while (names.has(name)) name = `${base} ${suffix++}`
     set({
       ...defaults, port: instances.suggestPort(), hue: source?.hue ?? names.size % HUES.length,
-      launchAfter: true,
+      lastStep: 'create',
       open: true, status: 'idle', step: 'runtime', name, root,
       versionId: version?.id ?? '', runtimeId: runtime?.id ?? '',
       instanceId: null, error: null, progress: null, detail: '',
@@ -104,7 +104,13 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
     const config = get()
     const attempt = new AbortController()
     controller = attempt
-    set({ status: 'running', launchAfter, error: null, progress: null, detail: '' })
+    const autoOpen = isDesktop && useSettingsStore.getState().autoOpenWebUi
+    const lastStep = !launchAfter ? 'create' : autoOpen ? 'open' : 'launch'
+    const complete = () => {
+      useSettingsStore.getState().markGuideSeen()
+      set({ status: 'complete', progress: 1 })
+    }
+    set({ status: 'running', lastStep, error: null, progress: null, detail: '' })
     const check = () => {
       if (attempt.signal.aborted) throw new Cancelled()
       if (useSettingsStore.getState().root !== config.root) {
@@ -142,9 +148,10 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         transfer = { kind: 'runtime', id: runtime.id }
         await catalog.installRuntime(runtime.id)
         transfer = null
-        check()
         const state = useCatalogStore.getState().runtimeById(runtime.id)?.state
-        if (state?.kind !== 'installed') throw new Error(state?.kind === 'failed' ? state.reason : 'Node 安装尚未完成，请重试。')
+        if (state?.kind === 'failed') throw new Error(state.reason)
+        check()
+        if (state?.kind !== 'installed') throw new Error('Node 安装尚未完成，请重试。')
       }
 
       check()
@@ -153,9 +160,10 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         transfer = { kind: 'version', id: version.id }
         await catalog.installVersion(version.id)
         transfer = null
-        check()
         const state = useCatalogStore.getState().versionById(version.id)?.state
-        if (state?.kind !== 'installed') throw new Error(state?.kind === 'failed' ? state.reason : 'DSH 安装尚未完成，请重试。')
+        if (state?.kind === 'failed') throw new Error(state.reason)
+        check()
+        if (state?.kind !== 'installed') throw new Error('DSH 安装尚未完成，请重试。')
       }
 
       check()
@@ -171,11 +179,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       if (!useInstanceStore.getState().byId(instanceId)) throw new Error('实例已被移除，请重新打开向导。')
 
       check()
-      if (!launchAfter) {
-        useSettingsStore.getState().markGuideSeen()
-        set({ status: 'complete', progress: 1 })
-        return
-      }
+      if (lastStep === 'create') return complete()
       set({ step: 'launch', progress: null, detail: '' })
       if (useInstanceStore.getState().stateOf(instanceId).status !== 'running') {
         await useInstanceStore.getState().launch(instanceId, { autoOpenWebUi: false })
@@ -187,16 +191,14 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
           ? [state.error.title, state.error.detail, state.error.hint].filter(Boolean).join('\n')
           : 'DSH 尚未就绪，可重试启动或前往实例查看日志。')
       }
-      if (isDesktop && !state.webUrl) throw new Error('DSH 进程仍在运行，尚未获得 WebUI 认证地址。请前往实例查看日志或停止后重试。')
+      if (lastStep !== 'open') return complete()
+      if (!state.webUrl) throw new Error('DSH 进程仍在运行，尚未获得 WebUI 认证地址。请前往实例查看日志或停止后重试。')
 
       set({ step: 'open' })
-      if (isDesktop) {
-        const result = await useInstanceStore.getState().openWebUi(instanceId)
-        if (!result.ok) throw new Error(`${result.reason}\n实例仍在运行，可以重试打开或前往实例查看详情。`)
-      }
+      const result = await useInstanceStore.getState().openWebUi(instanceId)
+      if (!result.ok) throw new Error(`${result.reason}\n实例仍在运行，可以重试打开或前往实例查看详情。`)
       check()
-      useSettingsStore.getState().markGuideSeen()
-      set({ status: 'complete', progress: 1 })
+      complete()
     } catch (error) {
       if (error instanceof Cancelled) {
         const id = get().instanceId
