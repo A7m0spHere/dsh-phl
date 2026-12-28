@@ -96,8 +96,8 @@ function seedRoot(root) {
     JSON.stringify({
       installedAt: now,
       version: '24.0.0',
-      platform: 'win-x64',
-      arch: 'x64',
+      platform: 'windows',
+      arch: process.arch === 'arm64' ? 'aarch64' : 'x86_64',
       bytes: 0,
       sha256: '',
     }),

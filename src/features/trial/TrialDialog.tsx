@@ -1,6 +1,6 @@
 import { nodeVerdict, runtimeConflict } from '@/lib/nodeCompatibility'
 import { pickDefaultRuntime } from '@/lib/wizardDefaults'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Copy, ExternalLink, Play, X } from 'lucide-react'
 import { useMotion, MODAL_SCRIM, MODAL_Z } from '@/lib/motion'
@@ -56,6 +56,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
   const deleteInstance = useInstanceStore((s) => s.deleteInstance)
   const versions = useCatalogStore((s) => s.versions)
   const runtimes = useCatalogStore((s) => s.runtimes)
+  const loading = useCatalogStore((s) => s.loading)
   const { pop, overlay } = useMotion()
 
   const [step, setStep] = useState<Step>('configure')
@@ -141,31 +142,25 @@ function TrialSession({ sourceId }: { sourceId: string }) {
 
   // Keep the current selection when possible. Only installed runtimes can
   // participate in a trial, so never substitute a catalog-only Node.
-  const selectTarget = (name: string, preferred: string) => {
+  const selectTarget = useCallback((name: string, preferred: string) => {
     const version = resolveBoundVersion(versionOptions, name)
     const installed = runtimes.filter((r) => r.state.kind === 'installed')
     const runtime = version && pickDefaultRuntime(installed, version, preferred)
     setTargetVersion(name)
-    setTargetRuntimeId(runtime?.id ?? preferred)
-  }
+    setTargetRuntimeId(runtime?.id ?? (installed.length ? preferred : ''))
+  }, [versionOptions, runtimes])
 
-  // Default target: the newest installed version that differs from the
-  // source's binding — that is what "试用新版" means. `defaultTargetVersion`
-  // keeps this in bare-name space (see its doc: the id spelling broke the
-  // whole flow).
-  //
-  // Runs on OPEN only (sourceId/presetVersion), deliberately NOT on catalog
-  // churn: the App's periodic version sync changes `versions.length`, and
-  // re-running there silently reset the user's picked target version and
-  // runtime mid-edit — dropping the plan and disabling create until a fresh
-  // preview landed. The options list itself re-renders from `versionOptions`
-  // either way; a user holding a knob keeps it.
+  // The local instance list can render before either catalog arrives.
+  // Fill missing defaults once per session. Later syncs must leave the
+  // chosen version, Node and the matching preview plan alone.
   useEffect(() => {
-    if (!source) return
+    if (!source || (targetVersion && targetRuntimeId)) return
     const current = resolveBoundVersion(versions, source.versionId)
-    selectTarget(defaultTargetVersion(versionOptions, current?.id, presetVersion), source.runtimeId)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceId, presetVersion])
+    const name = targetVersion || defaultTargetVersion(versionOptions, current?.id, presetVersion)
+    if (!name) return
+    if (targetRuntimeId) setTargetVersion(name)
+    else selectTarget(name, source.runtimeId)
+  }, [source, versions, versionOptions, presetVersion, targetVersion, targetRuntimeId, selectTarget])
 
   // Re-preview whenever a plan-relevant knob changes. The generation guard
   // keeps a slow older preview from overwriting the newest request, and the
@@ -433,7 +428,10 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                     onChange={(e) => selectTarget(e.target.value, resolvedRuntimeId)}
                     className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
                   >
-                    {versionOptions.length === 0 && <option value="">（没有已安装的版本）</option>}
+                    {versionOptions.length === 0 && <option value="">{loading ? '正在加载版本…' : '（没有已安装的版本）'}</option>}
+                    {targetVersion && !versionOptions.some((v) => v.name === targetVersion) && (
+                      <option value={targetVersion} disabled>{targetVersion}（未安装）</option>
+                    )}
                     {versionOptions.map((v) => (
                       <option key={v.id} value={v.name}>
                         {v.name}
@@ -442,7 +440,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                   </select>
                 </label>
 
-                {versionOptions.length <= 1 && (
+                {!loading && versionOptions.length <= 1 && (
                   <Notice tone="info">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="flex-1">
@@ -512,7 +510,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
 
                 {previewError && <Notice tone="danger">{previewError}</Notice>}
 
-                {!preview && !previewError && (
+                {targetVersion && !preview && !previewError && (
                   <p className="flex items-center gap-2 text-sm text-ink-faint">
                     <Spinner size={13} /> 正在计算预览与计划…
                   </p>
@@ -650,10 +648,12 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                     disabled={
                       !preview ||
                       !planCurrent ||
+                      !target || !isVersionInstalled(target) || target.pendingPublish ||
                       !selectedNode ||
                       !!nodeConflict ||
                       preview.pendingDownloads.length > 0 ||
                       preview.blocked.length > 0 ||
+                      stopping || runtimeStatus === 'stopping' ||
                       runtimeStatus === 'running' ||
                       runtimeStatus === 'starting'
                     }

@@ -203,9 +203,14 @@ export default function App() {
       return
     }
     firstRunOffered.current = true
-    if (useSetupStore.getState().open) return
+    // Catalog loading can finish after the user has started another flow.
+    const occupied = () => {
+      const ui = useUIStore.getState()
+      return useSetupStore.getState().open || ui.overlayDepth > 0 || ui.paletteOpen || !!ui.dialog
+    }
+    if (occupied()) return
     void maybeOfferRootChoice().then(() => {
-      if (openCreationLink() || useSettingsStore.getState().guideSeen) return
+      if (occupied() || openCreationLink() || useSettingsStore.getState().guideSeen) return
       if (useInstanceStore.getState().instances.length === 0) useSetupStore.getState().show()
       else useUIStore.getState().setGuideOpen(true)
     }).catch((err) => {
