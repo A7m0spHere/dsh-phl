@@ -9,8 +9,8 @@ interface Selection {
 
 /** Run on explicit update only. Two instances on the same DSH may have
  * different profile exemptions, so a version is never a check identity. */
-export async function previewMatrixUpdate(
-  targets: Selection[],
+export async function previewMatrixUpdate<T extends Selection>(
+  targets: T[],
   release: PluginChannelVersion,
   check: (requirements: PluginRequirements, ids: string[]) => Promise<Record<string, PluginTargetCompat>>,
 ) {
@@ -26,7 +26,7 @@ export async function previewMatrixUpdate(
     }
   }
 
-  const updates: Selection[] = []
+  const updates: T[] = []
   const deferred: string[] = []
   const unverified: string[] = []
   for (const row of targets) {

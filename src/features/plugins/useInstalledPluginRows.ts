@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { linkedPluginNames } from '@/data/instances'
 import { isDesktop } from '@/lib/desktopCore'
-import { catalogPluginForInstall, indexInstalledPlugins, installedPluginRowKey } from '@/lib/pluginIdentity'
+import { catalogPluginForInstall, indexInstalledPlugins, installedPluginRowKey, isProtectedPlugin } from '@/lib/pluginIdentity'
 import { useCatalogStore } from '@/stores/catalogStore'
 import { latestRelease, type Instance } from '@/types'
 import { resolveUpdate } from './updateState'
@@ -33,7 +33,7 @@ export function useInstalledPluginRows(instance?: Instance) {
         key: canToggle ? key : `${key}-${index}`,
         searchName: name.toLowerCase(),
         newest: update.newest,
-        outdated: canToggle && update.outdated,
+        outdated: canToggle && update.outdated && !isProtectedPlugin(row) && meta?.source.kind !== 'tarball',
       }
     })
   }, [id, installed, external, catalog, latest])

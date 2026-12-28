@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Badge, Button } from '@/components/ui'
 import { parseThrownError } from '@/lib/errorCodes'
-import { matchesInstalledPlugin } from '@/lib/pluginIdentity'
+import { isDesktop } from '@/lib/desktopCore'
+import { findInstalledSelection, isProtectedPlugin, matchesInstalledPlugin } from '@/lib/pluginIdentity'
 import { repository } from '@/services'
 import { useCatalogStore, useInstanceStore, useUIStore } from '@/stores'
 import type { PluginInstallResult } from '@/stores/catalogTypes'
@@ -30,8 +31,8 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
   }), [instances, catalogPlugin])
   const rows = installed.map(({ instance, plugin }) => {
     const live = isInstanceLiveForSnapshot(states[instance.id]?.status ?? 'stopped')
-    const protectedPlugin = instance.managementMode === 'external' || plugin.linked || plugin.manageable === false ||
-      (plugin.registryId ?? plugin.pluginId).toLowerCase().startsWith('@deepseek-ai/')
+    const protectedPlugin = instance.managementMode === 'external' || isProtectedPlugin(plugin) ||
+      !findInstalledSelection(instance.plugins, plugin, isDesktop)
     const update = stableUpdateState(plugin.version, stableRelease?.version)
     const holdReason = update === 'current' ? '已是稳定版'
       : update === 'ahead' ? '高于稳定版'
@@ -58,10 +59,11 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
         instanceId: instance.id, pluginId: plugin.pluginId, registryId: plugin.registryId,
       })), enabled)
       const store = useInstanceStore.getState()
-      for (const { instance } of changing) {
+      for (const { instance, plugin } of changing) {
         const current = store.byId(instance.id)
-        if (current) await store.updateInstance(instance.id, {
-          plugins: current.plugins.map((plugin) => matchesInstalledPlugin(catalogPlugin, plugin) ? { ...plugin, enabled } : plugin),
+        const selected = current && findInstalledSelection(current.plugins, plugin, isDesktop)
+        if (current && selected) await store.updateInstance(instance.id, {
+          plugins: current.plugins.map((row) => row === selected ? { ...row, enabled } : row),
         })
       }
       ui.toast({ kind: 'success', title: action + '完成' })
@@ -95,7 +97,7 @@ export function PluginMatrix({ catalogPlugin, stableRelease }: { catalogPlugin: 
       let cleanupPending = 0
       for (const { instance, plugin } of updates) {
         setUpdatingId(instance.id)
-        const result = await install(instance.id, catalogPlugin.id, version, plugin.version)
+        const result = await install(instance.id, catalogPlugin.id, version, plugin)
         if (result !== 'incomplete') completed += 1
         if (result === 'cleanup-pending') cleanupPending += 1
         setUpdateResults((previous) => ({ ...previous, [instance.id]: result }))

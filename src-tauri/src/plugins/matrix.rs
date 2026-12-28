@@ -98,14 +98,14 @@ pub(super) async fn prepare_stable_update(
                 target.pre.is_empty() && target.cmp_precedence(&current).is_gt()
             });
     if !stable_upgrade || matches!(source, super::PluginSourceWire::Tarball { .. }) {
-        return Err("批量更新需要一个高于当前版本的固定稳定版".into());
+        return Err("更新需要一个高于当前版本的固定稳定版".into());
     }
     let registry_id = super::resolve::registry_id_of(source);
     if registry_id
         .to_ascii_lowercase()
         .starts_with("@deepseek-ai/")
     {
-        return Err("核心插件不能批量更新".into());
+        return Err("核心插件由 DSH 管理，无法单独更新".into());
     }
     if !matches!(
         super::install::transaction_residue(profile).await,
@@ -120,12 +120,12 @@ pub(super) async fn prepare_stable_update(
         .await
         .into_iter()
         .find(|plugin| plugin.registry_id == registry_id)
-        .ok_or("此插件已从实例移除，请刷新矩阵")?;
+        .ok_or("此插件已从实例移除，请刷新插件列表")?;
     if installed.linked || !installed.manageable {
         return Err("此插件由外部、核心或 DSH 管理".into());
     }
     if installed.version != expected {
-        return Err("已装版本发生变化，请刷新矩阵后重试".into());
+        return Err("已装版本发生变化，请刷新插件列表后重试".into());
     }
     Ok(installed.enabled)
 }

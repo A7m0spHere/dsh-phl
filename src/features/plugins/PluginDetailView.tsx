@@ -3,6 +3,7 @@ import { ArrowLeft, Github, Package2 } from 'lucide-react'
 import { openExternal } from '@/lib/desktop'
 import { formatDate } from '@/lib/format'
 import { parseThrownError } from '@/lib/errorCodes'
+import { isProtectedPlugin, type InstalledPluginSelection } from '@/lib/pluginIdentity'
 import { repository } from '@/services'
 import { latestRelease, PLUGIN_CATEGORY_LABELS, type InstalledPlugin, type Plugin, type PluginCategory, type PluginChannelVersion } from '@/types'
 import { Badge, Button, Dropdown, Field, Select } from '@/components/ui'
@@ -10,6 +11,7 @@ import { PageShell } from '@/components/layout/Page'
 import { InstanceTile } from '@/components/instance'
 import { AuthorBadge, PluginAvatar, Popularity, SourceBadge, TransferInline } from './visuals'
 import { PluginMatrix } from './PluginMatrix'
+import { stableUpdateState } from './updateState'
 
 /** The props the detail view needs; all state stays in PluginsPage. */
 export interface PluginDetailProps {
@@ -24,7 +26,7 @@ export interface PluginDetailProps {
   installing: boolean
   setDetailId: (id: string | null) => void
   setScope: (id: string) => void
-  onInstall: (id: string, requestedVersion?: string) => void
+  onInstall: (id: string, requestedVersion?: string, selection?: InstalledPluginSelection) => void
   onRequireInstance: (run: (target: { id: string }) => void) => void
   onCreateInstance: () => void
 }
@@ -74,7 +76,10 @@ export function PluginDetailView(props: PluginDetailProps) {
   const offerDefaultBranch = detail.source.kind === 'github' && !installedVersion &&
     !choice && (channelError !== null || channels?.length === 0)
   const requestedVersion = offerDefaultBranch ? 'HEAD' : choice?.version
-  const installLabel = offerDefaultBranch ? '安装默认分支（版本可能变化）' : ('安装 ' + (selectedLabel ?? '')).trim()
+  const updating = installed && choice?.channel === 'stable' &&
+    stableUpdateState(installed.version, choice.version) === 'available'
+  const installLabel = offerDefaultBranch ? '安装默认分支（版本可能变化）'
+    : updating ? `更新到 ${selectedLabel}` : ('安装 ' + (selectedLabel ?? '')).trim()
 
   return (
     <PageShell
@@ -237,8 +242,8 @@ export function PluginDetailView(props: PluginDetailProps) {
                     />
                   )}
                   <Button className="mt-2" variant="primary" block
-                    disabled={installing || alreadyInstalled || (canChooseChannel && !requestedVersion)}
-                    onClick={() => onRequireInstance((target) => onInstall(target.id, requestedVersion))}>
+                    disabled={installing || alreadyInstalled || (installed && isProtectedPlugin(installed)) || (canChooseChannel && !requestedVersion)}
+                    onClick={() => onRequireInstance((target) => onInstall(target.id, requestedVersion, updating ? installed : undefined))}>
                     {installing ? '正在安装…' : alreadyInstalled ? '已安装此版本' : installLabel}
                   </Button>
                 </div>

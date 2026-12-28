@@ -3,8 +3,7 @@ import { pluginSeed } from '@/data/plugins'
 import type { InstalledPlugin } from '@/types'
 import { uninstallPluginTransferId } from '@/lib/pluginIdentity'
 
-// Only the latest-version probe path is exercised here; the rest of the
-// repository surface is irrelevant to these actions and stubbed empty.
+const installPluginMock = vi.hoisted(() => vi.fn())
 const latest = vi.hoisted(() => vi.fn())
 const toggled = vi.hoisted(() => vi.fn())
 const uninstalled = vi.hoisted(() => vi.fn())
@@ -18,6 +17,7 @@ const instanceStatus = vi.hoisted(() => ({ current: 'stopped' as string }))
 
 vi.mock('@/services', () => ({
   repository: {
+    installPlugin: installPluginMock,
     latestPluginVersion: (...args: unknown[]) => latest(...args),
     setPluginEnabled: (...args: unknown[]) => toggled(...args),
     uninstallPlugin: (...args: unknown[]) => uninstalled(...args),
@@ -53,6 +53,7 @@ vi.mock('./storeRefs', () => ({
 import { useCatalogStore } from './catalogStore'
 
 beforeEach(() => {
+  installPluginMock.mockReset()
   latest.mockReset()
   toggled.mockReset()
   uninstalled.mockReset()
@@ -176,6 +177,45 @@ describe('update-check state machine (§R5)', () => {
       status: 'resolved',
       latest: '2.0.0',
     })
+  })
+})
+
+describe('已装插件更新', () => {
+  const row = { pluginId: 'team/repo', registryId: 'p-a', version: '1.0.0', enabled: false }
+
+  it('按安装记录更新指定版本，保留原开关和同仓库其他包', async () => {
+    const sibling = { ...row, registryId: 'p-b', enabled: true }
+    installed.current = [sibling, row]
+    installPluginMock.mockResolvedValue({ version: '2.0.0', registryId: 'p-a' })
+    const result = await useCatalogStore.getState().installPlugin('inst', 'p-a', '2.0.0', row)
+    expect(result).toBe('installed')
+    expect(installPluginMock.mock.calls[0].slice(4)).toEqual(['2.0.0', '1.0.0'])
+    expect(updateInstance).toHaveBeenCalledWith('inst', {
+      plugins: [sibling, { ...row, pluginId: 'p-a', version: '2.0.0' }],
+    })
+  })
+
+  it('拒绝已变更、有歧义或已改为链接的安装记录', async () => {
+    const { installPlugin } = useCatalogStore.getState()
+    for (const plugins of [
+      [{ ...row, version: '1.1.0' }],
+      [{ ...row, pluginId: 'another/repo' }],
+      [row, { ...row, pluginId: 'another/repo' }],
+      [{ ...row, linked: true }],
+    ]) {
+      installed.current = plugins
+      expect(await installPlugin('inst', 'p-a', '2.0.0', row)).toBe('incomplete')
+    }
+    expect(installPluginMock).not.toHaveBeenCalled()
+  })
+
+  it('等待下载名额时安装记录发生变化，不能把更新当成新安装', async () => {
+    installed.current = [row]
+    const pending = useCatalogStore.getState().installPlugin('inst', 'p-a', '2.0.0', row)
+    installed.current = []
+    expect(await pending).toBe('incomplete')
+    expect(installPluginMock).not.toHaveBeenCalled()
+    expect(useCatalogStore.getState().pluginTransfers).toEqual({})
   })
 })
 

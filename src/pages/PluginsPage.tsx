@@ -246,7 +246,7 @@ export function PluginsPage() {
   // handful of installed plugins, never for the whole catalog.
   useEffect(() => {
     if (tab === 'updates' && instance) void refreshLatest(instance.id)
-  }, [tab, instance, refreshLatest])
+  }, [tab, instance, plugins, refreshLatest])
 
   // 插件环境体检 (issue #9): read-only diagnosis on demand, refreshed after
   // each user-chosen repair with the fresh post-repair report.
@@ -427,7 +427,7 @@ export function PluginsPage() {
         installing={!!installState(detail.id)}
         setDetailId={setDetailId}
         setScope={setScope}
-        onInstall={(targetId, requestedVersion) => void install(targetId, detail.id, requestedVersion)}
+        onInstall={(targetId, version, selection) => void install(targetId, detail.id, version, selection)}
         onRequireInstance={requireInstance}
         onCreateInstance={() => useSetupStore.getState().show()}
       />

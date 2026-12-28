@@ -39,41 +39,50 @@ fn classify(version: &str) -> Option<(Version, Channel)> {
     Some((version, channel))
 }
 
+// Keep the update list and the channel picker on the same downloadable
+// release even if a registry tag is missing or points at a prerelease.
+fn npm_version(packument: &Packument, channel: Channel) -> Option<&String> {
+    let tags: &[&str] = match channel {
+        Channel::Stable => &["latest"],
+        Channel::Beta => &["beta", "next"],
+        Channel::Alpha => &["alpha", "canary"],
+    };
+    let usable = |version: &str| {
+        classify(version)
+            .filter(|(_, kind)| *kind == channel)
+            .filter(|_| {
+                packument
+                    .versions
+                    .get(version)
+                    .is_some_and(|package| !package.dist.tarball.is_empty())
+            })
+    };
+    tags.iter()
+        .find_map(|tag| {
+            packument
+                .dist_tags
+                .get(*tag)
+                .filter(|version| usable(version).is_some())
+        })
+        .or_else(|| {
+            packument
+                .versions
+                .keys()
+                .filter_map(|version| usable(version).map(|(parsed, _)| (parsed, version)))
+                .max_by(|left, right| left.0.cmp(&right.0))
+                .map(|(_, version)| version)
+        })
+}
+
+pub(super) fn npm_stable_version(packument: &Packument) -> Option<String> {
+    npm_version(packument, Channel::Stable).cloned()
+}
+
 fn npm_versions(packument: &Packument) -> Vec<ChannelVersion> {
     CHANNELS
         .into_iter()
         .filter_map(|channel| {
-            let tags: &[&str] = match channel {
-                Channel::Stable => &["latest"],
-                Channel::Beta => &["beta", "next"],
-                Channel::Alpha => &["alpha", "canary"],
-            };
-            let usable = |version: &str| {
-                classify(version)
-                    .filter(|(_, kind)| *kind == channel)
-                    .filter(|_| {
-                        packument
-                            .versions
-                            .get(version)
-                            .is_some_and(|package| !package.dist.tarball.is_empty())
-                    })
-            };
-            let selected = tags
-                .iter()
-                .find_map(|tag| {
-                    packument
-                        .dist_tags
-                        .get(*tag)
-                        .filter(|version| usable(version).is_some())
-                })
-                .or_else(|| {
-                    packument
-                        .versions
-                        .keys()
-                        .filter_map(|version| usable(version).map(|(parsed, _)| (parsed, version)))
-                        .max_by(|left, right| left.0.cmp(&right.0))
-                        .map(|(_, version)| version)
-                })?;
+            let selected = npm_version(packument, channel)?;
             let requirements = packument.versions[selected].requirements.clone();
             Some(ChannelVersion {
                 channel,
@@ -99,22 +108,7 @@ pub(crate) async fn load(
 ) -> Result<Vec<ChannelVersion>, String> {
     match source {
         PluginSourceWire::Npm { pkg } => {
-            let pkg = crate::plugins::resolve::sanitize_pkg_path(&pkg)?;
-            let url = format!(
-                "{}/{}",
-                registry_base.trim_end_matches('/'),
-                pkg.replace('/', "%2F")
-            );
-            let packument = http_client()
-                .get(url)
-                .timeout(HTTP_TIMEOUT)
-                .send()
-                .await
-                .and_then(reqwest::Response::error_for_status)
-                .map_err(|error| error.to_string())?
-                .json::<Packument>()
-                .await
-                .map_err(|error| error.to_string())?;
+            let packument = super::npm_packument(&pkg, registry_base).await?;
             Ok(npm_versions(&packument))
         }
         PluginSourceWire::Github { repo } => {
@@ -225,7 +219,9 @@ mod tests {
                 "2.0.0-alpha.2": {"dist":{"tarball":"https://example.test/alpha.tgz"}}
             }
         });
-        let choices = npm_versions(&serde_json::from_value(metadata).unwrap());
+        let packument = serde_json::from_value(metadata).unwrap();
+        let choices = npm_versions(&packument);
+        assert_eq!(npm_stable_version(&packument).as_deref(), Some("1.2.0"));
         assert_eq!(
             choices
                 .iter()
@@ -238,5 +234,21 @@ mod tests {
             ]
         );
         assert_eq!(choices[0].dsh_range.as_deref(), Some(">=0.2.0"));
+    }
+
+    #[test]
+    fn stable_check_requires_a_downloadable_version() {
+        let mut packument: Packument = serde_json::from_value(serde_json::json!({
+            "dist-tags": {"latest": "3.0.0"},
+            "versions": {
+                "3.0.0": {},
+                "2.0.0-beta.1": {"dist": {"tarball": "https://example.test/beta.tgz"}},
+                "1.0.0": {"dist": {"tarball": "https://example.test/stable.tgz"}}
+            }
+        }))
+        .unwrap();
+        assert_eq!(npm_stable_version(&packument).as_deref(), Some("1.0.0"));
+        packument.versions.remove("1.0.0");
+        assert_eq!(npm_stable_version(&packument), None);
     }
 }

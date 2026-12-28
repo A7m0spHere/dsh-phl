@@ -380,7 +380,7 @@ export interface PhlRepository {
   uninstallPlugin(instance: Instance, installed: InstalledPlugin): Promise<void>
 
   /**
-   * Newest published version for an installed plugin, or `null` when it
+   * Downloadable stable version for an installed plugin, or `null` when it
    * cannot be determined (e.g. a GitHub-source plugin). Drives the
    * updates tab without hammering npm for the whole catalog.
    */

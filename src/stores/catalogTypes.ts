@@ -80,7 +80,7 @@ export interface CatalogState {
   latestVersions: Record<string, LatestVersionState>
   refreshLatestVersions: (instanceId: string) => Promise<void>
   recheckLatestVersions: (instanceId: string) => Promise<void>
-  installPlugin: (instanceId: string, pluginId: string, requestedVersion?: string, expectedInstalledVersion?: string) => Promise<PluginInstallResult>
+  installPlugin: (instanceId: string, pluginId: string, requestedVersion?: string, selection?: InstalledPluginSelection) => Promise<PluginInstallResult>
   cancelPlugin: (instanceId: string, pluginId: string) => void
   setPluginEnabled: (instanceId: string, selection: InstalledPluginSelection, enabled: boolean) => Promise<void>
   uninstallPlugin: (instanceId: string, selection: InstalledPluginSelection) => Promise<void>

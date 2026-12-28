@@ -1,5 +1,5 @@
 //! The community registry: awesome-dsh-plugin `plugins.json`, its fallback
-//! sources, the offline cache, and the npm dist-tag probe for updates.
+//! sources, the offline cache, and the npm stable channel probe for updates.
 
 use serde::Deserialize;
 use tauri::State;
@@ -310,9 +310,16 @@ pub async fn plugin_latest_version(
     let PluginSourceWire::Npm { pkg } = source else {
         return Ok(PluginVersionInfo { version: None });
     };
-    let encoded = pkg.replace('/', "%2F");
+    let packument = npm_packument(&pkg, &registry_base).await?;
+    Ok(PluginVersionInfo {
+        version: channels::npm_stable_version(&packument),
+    })
+}
+
+async fn npm_packument(pkg: &str, registry_base: &str) -> Result<Packument, String> {
+    let encoded = super::resolve::sanitize_pkg_path(pkg)?.replace('/', "%2F");
     let url = format!("{}/{}", registry_base.trim_end_matches('/'), encoded);
-    let packument: Packument = http_client()
+    http_client()
         .get(&url)
         .timeout(HTTP_TIMEOUT)
         .send()
@@ -322,10 +329,7 @@ pub async fn plugin_latest_version(
         .map_err(|e| format!("npm registry 返回错误: {e}"))?
         .json()
         .await
-        .map_err(|e| format!("npm registry 响应解析失败: {e}"))?;
-    Ok(PluginVersionInfo {
-        version: packument.dist_tags.get("latest").cloned(),
-    })
+        .map_err(|e| format!("npm registry 响应解析失败: {e}"))
 }
 
 #[cfg(test)]

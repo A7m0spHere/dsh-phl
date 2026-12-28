@@ -4,7 +4,7 @@ import { isDesktop } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
 import {
   catalogPluginForInstall, findInstalledSelection, findUninstallSelection,
-  installedPluginRowKey, matchesInstalledPlugin, uninstallPluginTransferId,
+  installedPluginRowKey, isProtectedPlugin, matchesInstalledPlugin, uninstallPluginTransferId,
 } from '@/lib/pluginIdentity'
 import { acquireTransferSlot, releaseTransferSlot } from './transferCoordinator'
 import { useSettingsStore } from './settingsStore'
@@ -89,10 +89,12 @@ export function createPluginActions(
   controllers: TransferControllers,
 ): PluginActions {
   return {
-    async installPlugin(instanceId, pluginId, requestedVersion, expectedInstalledVersion) {
+    async installPlugin(instanceId, pluginId, requestedVersion, selection) {
       const instance = instanceState().byId(instanceId)
       const plugin = get().pluginById(pluginId)
       if (!instance || !plugin) return 'incomplete'
+      const root = useSettingsStore.getState().root
+      const action = selection ? '更新' : '安装'
       const key = pluginKey(instanceId, pluginId)
       if (get().pluginTransfers[key] || controllers.has(key)) return 'incomplete'
 
@@ -102,12 +104,21 @@ export function createPluginActions(
         set((current) => ({ pluginTransfers: { ...current.pluginTransfers, [key]: transfer } }))
 
       try {
-        const installed = instance.plugins.find((item) => matchesInstalledPlugin(plugin, item))
-        if (expectedInstalledVersion !== undefined && installed?.version !== expectedInstalledVersion) {
-          useUIStore.getState().toast({ kind: 'info', title: '已装版本发生变化，请刷新矩阵后重试' })
-          return 'incomplete'
+        const canInstall = () => {
+          const current = instanceState().byId(instanceId)
+          if (!current || useSettingsStore.getState().root !== root || current.managementMode === 'external') {
+            useUIStore.getState().toast({ kind: 'warn', title: '请重新选择可管理的实例' })
+            return false
+          }
+          if (!selection) return true
+          const row = findInstalledSelection(current.plugins, selection, isDesktop)
+          if (row && requestedVersion && !isProtectedPlugin(row) && matchesInstalledPlugin(plugin, row)) return true
+          useUIStore.getState().toast({ kind: 'info', title: '无法确认已装插件或版本，请刷新后重试' })
+          return false
         }
-        if (isDesktop && installed && instance.managementMode !== 'external') {
+        if (!canInstall()) return 'incomplete'
+        const installed = instance.plugins.find((item) => matchesInstalledPlugin(plugin, item))
+        if (isDesktop && installed) {
           const store = instanceState()
           if (isInstanceLiveForSnapshot(store.stateOf(instanceId).status)) {
             useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再保存恢复点并更新插件' })
@@ -117,6 +128,8 @@ export function createPluginActions(
         }
         patch({ stage: 'queued', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         if (!(await acquireTransferSlot(key, controller.signal))) throw new Cancelled()
+        // Taking the snapshot and waiting for a slot can outlive the selection.
+        if (!canInstall()) return 'incomplete'
         patch({ stage: 'preparing', progress: 0, bytesDone: 0, bytesPerSec: 0 })
         const { version, registryId, trust, enabled, cleanupWarning } = await repository.installPlugin(
           plugin,
@@ -135,7 +148,7 @@ export function createPluginActions(
             }),
           controller.signal,
           requestedVersion,
-          expectedInstalledVersion,
+          selection?.version,
         )
         // The badge must match what Rust just committed to disk: `trust`
         // arrives on the outcome and is patched straight onto the row, so
@@ -146,7 +159,7 @@ export function createPluginActions(
             ? plugins.map((installed) =>
                 matchesInstalledPlugin(plugin, installed)
                   ? { ...installed, pluginId, version, registryId: registryId ?? installed.registryId,
-                    enabled: enabled ?? (expectedInstalledVersion === undefined || installed.enabled), ...(trust ? { trust } : {}) }
+                    enabled: enabled ?? (!selection || installed.enabled), ...(trust ? { trust } : {}) }
                   : installed,
               )
             : [...plugins, { pluginId, version, registryId, enabled: enabled ?? true, ...(trust ? { trust } : {}) }],
@@ -154,7 +167,7 @@ export function createPluginActions(
         const live = processLive(instanceId)
         useUIStore.getState().toast({
           kind: cleanupWarning ? 'warn' : 'success',
-          title: `已安装到「${instance.name}」${cleanupWarning ? '，待清理' : ''}`,
+          title: `已${action}到「${instance.name}」${cleanupWarning ? '，待清理' : ''}`,
           message:
             (live
               ? `${plugin.name} ${version} · 实例正在运行，重启后由 DSH 决定是否加载`
@@ -163,14 +176,14 @@ export function createPluginActions(
         return cleanupWarning ? 'cleanup-pending' : 'installed'
       } catch (err) {
         if (err instanceof Cancelled) {
-          useUIStore.getState().toast({ kind: 'info', title: `已取消安装 ${plugin.name}` })
+          useUIStore.getState().toast({ kind: 'info', title: `已取消${action} ${plugin.name}` })
         } else {
           const reason = parseThrownError(err).message
           useUIStore.getState().toast({
             kind: 'error',
-            title: `${plugin.name} 安装失败`,
+            title: `${plugin.name} ${action}失败`,
             message: reason,
-            action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion, expectedInstalledVersion) },
+            action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion, selection) },
           })
         }
         return 'incomplete'

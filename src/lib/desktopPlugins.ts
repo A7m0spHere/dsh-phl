@@ -66,7 +66,7 @@ export interface InstallPluginArgs {
   source: RemotePluginSource
   /** Pin a version (npm); omitted means "latest dist-tag". */
   version?: string
-  /** Bulk updates only operate on the installed version selected in the matrix. */
+  /** Stable updates check the selected installation under the instance lock. */
   expectedInstalledVersion?: string
   /** npm registry used to resolve `npm` sources. */
   registryBase: string

@@ -56,7 +56,7 @@ export interface PluginInstalledViewProps {
   installStateFor: (pluginId: string) => PluginTransferState['stage'] | undefined
   setEnabled: (instanceId: string, selection: InstalledPluginSelection, enabled: boolean) => void
   uninstall: (instanceId: string, selection: InstalledPluginSelection) => void
-  install: (instanceId: string, pluginId: string) => Promise<PluginInstallResult>
+  install: (instanceId: string, pluginId: string, version: string, selection: InstalledPluginSelection) => Promise<PluginInstallResult>
   onGoUpdates: () => void
   onGoRegistry: () => void
   onRecheck: () => void
@@ -189,9 +189,9 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
         <motion.ul variants={stagger(0.03)} initial="hidden" animate="show" className="space-y-1.5">
           {rows.map((row) => {
             const installId = row.meta?.id ?? row.pluginId
+            const target = row.newest
             const transferId = uninstallPluginTransferId(row)
-            const activeTransferId = p.installStateFor(transferId) ? transferId
-              : p.installStateFor(installId) ? installId : row.pluginId
+            const activeTransferId = p.installStateFor(transferId) ? transferId : installId
             const stage = p.installStateFor(activeTransferId)
             const confirmationKey = installedPluginConfirmationKey(instanceId, row)
             const unconfirmed = row.manageable !== false && !row.linked && !row.canToggle
@@ -274,12 +274,12 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                     ) : (
                       row.manageable !== false &&
                       row.outdated &&
-                      row.newest && (
+                      target && (
                         <Button
                           size="sm"
                           variant="primary"
                           onClick={() =>
-                            void updateWithTrustWarning(row, () => p.install(instanceId, installId))
+                            void updateWithTrustWarning(row, () => p.install(instanceId, installId, target, row))
                           }
                         >
                           <ArrowUpCircle size={12} />

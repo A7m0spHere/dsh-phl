@@ -49,6 +49,12 @@ export function findUninstallSelection(
   return row?.linked ? undefined : row
 }
 
+/** The desktop stable-update guard excludes local links and DSH-owned packages. */
+export function isProtectedPlugin(row: InstalledPlugin): boolean {
+  return !!row.linked || row.manageable === false ||
+    (row.registryId ?? row.pluginId).toLowerCase().startsWith('@deepseek-ai/')
+}
+
 /** npm packages keep their Cordis id even when an older catalog used a repo URL as the plugin id. */
 export function matchesInstalledPlugin(plugin: Plugin, installed: InstalledPlugin): boolean {
   if (plugin.source.kind === 'npm' && installed.registryId) {
@@ -84,7 +90,8 @@ function byId(catalog: readonly Plugin[]) {
 export function catalogPluginForInstall(catalog: readonly Plugin[], installed: InstalledPlugin): Plugin | undefined {
   const index = byId(catalog)
   const pkg = installed.registryId?.toLowerCase()
-  const knownPackage = pkg && index.get(pkg)?.find((plugin) => plugin.source.kind === 'npm')
+  const knownPackage = pkg && index.get(pkg)?.find((plugin) =>
+    plugin.source.kind === 'npm' && matchesInstalledPlugin(plugin, installed))
   return knownPackage ||
     index.get(installed.pluginId)?.find((plugin) => matchesInstalledPlugin(plugin, installed))
 }
