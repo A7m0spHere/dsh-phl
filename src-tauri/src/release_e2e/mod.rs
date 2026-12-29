@@ -56,6 +56,7 @@ pub(crate) fn packument_json(base: &str, version: &str, integrity: &str) -> Stri
             version: {
                 "name": "@deepseek-ai/dsh",
                 "version": version,
+                "bin": { "dsh": "lib/bin.js" },
                 "dist": {
                     "tarball": format!("{base}/dsh-{version}.tgz"),
                     "integrity": integrity,
@@ -77,6 +78,7 @@ pub(crate) fn packument_json_no_integrity(base: &str, version: &str) -> String {
             version: {
                 "name": "@deepseek-ai/dsh",
                 "version": version,
+                "bin": { "dsh": "lib/bin.js" },
                 "dist": {
                     "tarball": format!("{base}/dsh-{version}.tgz"),
                 },

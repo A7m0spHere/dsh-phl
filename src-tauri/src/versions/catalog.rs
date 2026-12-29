@@ -80,6 +80,9 @@ pub async fn list_dsh_versions(registry_base: String) -> Result<Vec<DshVersionMe
         let Some(sem) = parse_semver(ver) else {
             continue;
         };
+        if is_zero_placeholder_version(ver, Some(&sem)) {
+            continue;
+        }
         // The 0.1.2-rc.1 line was published 15 minutes after each GitHub tag
         // historically; a day-old absence is an upstream decision, so say
         // *when* it was cut rather than implying it is imminent.
@@ -155,6 +158,42 @@ struct PackumentVersion {
     dist: NpmDist,
     #[serde(default)]
     engines: Engines,
+    /// Executable entrypoints declared by the package. Real `@deepseek-ai/dsh`
+    /// releases always publish `bin` (`{"dsh": "lib/bin.js"}`), while empty
+    /// trusted-publishing bootstrap packages (e.g. `0.0.0-stage.1`) omit it.
+    #[serde(default)]
+    bin: Option<serde_json::Value>,
+}
+
+impl PackumentVersion {
+    fn has_usable_bin(&self) -> bool {
+        match self.bin.as_ref() {
+            Some(serde_json::Value::String(s)) => !s.trim().is_empty(),
+            Some(serde_json::Value::Object(map)) => map.iter().any(|(k, v)| {
+                !k.trim().is_empty() && v.as_str().is_some_and(|s| !s.trim().is_empty())
+            }),
+            _ => false,
+        }
+    }
+}
+
+/// Placeholder versions such as `0.0.0-stage.1` used to bootstrap npm OIDC
+/// trusted publishing are never installable DSH releases.
+fn is_zero_placeholder_version(ver: &str, sem: Option<&semver::Version>) -> bool {
+    sem.is_some_and(|v| v.major == 0 && v.minor == 0 && v.patch == 0)
+        || ver == "0.0.0"
+        || ver.starts_with("0.0.0-")
+}
+
+/// Exclude npm placeholder/bootstrap packages (either `0.0.0` / `0.0.0-*` or
+/// lacking any usable `bin` declaration) so they never surface as installable
+/// DSH versions.
+fn is_placeholder_npm_version(
+    ver: &str,
+    sem: Option<&semver::Version>,
+    pv: &PackumentVersion,
+) -> bool {
+    is_zero_placeholder_version(ver, sem) || !pv.has_usable_bin()
 }
 
 #[derive(Deserialize, Default)]
@@ -197,10 +236,9 @@ pub(crate) fn majors_from_engines(range: &str) -> Vec<u32> {
         .collect()
 }
 
-pub(crate) async fn npm_catalog(
-    client: &reqwest::Client,
-    registry_base: &str,
-) -> Result<(Vec<(String, NpmEntry)>, Option<semver::Version>), String> {
+type NpmCatalogResult = Result<(Vec<(String, NpmEntry)>, Option<semver::Version>), String>;
+
+pub(crate) async fn npm_catalog(client: &reqwest::Client, registry_base: &str) -> NpmCatalogResult {
     let url = format!("{registry_base}/{DSH_PACKAGE}");
     let packument: Packument = client
         .get(&url)
@@ -214,9 +252,16 @@ pub(crate) async fn npm_catalog(
         .await
         .map_err(|e| format!("npm registry 响应解析失败: {e}"))?;
 
+    parse_npm_catalog(packument)
+}
+
+fn parse_npm_catalog(packument: Packument) -> NpmCatalogResult {
     let mut out = Vec::new();
     for (ver, pv) in packument.versions {
         let sem = parse_semver(&ver);
+        if is_placeholder_npm_version(&ver, sem.as_ref(), &pv) {
+            continue;
+        }
         let channel = match sem.as_ref().map(|s| s.pre.as_str()) {
             Some(pre) if pre.starts_with("rc") => "rc".to_string(),
             Some(pre) if pre.starts_with("alpha") || pre.starts_with("beta") => "alpha".to_string(),
@@ -403,6 +448,93 @@ mod latest_badge_tests {
         let newest = newest_semver(&out);
         assert_eq!(newest.map(|v| v.to_string()).as_deref(), Some("0.1.5-rc.2"));
         assert!(newest_semver(&[]).is_none());
+    }
+
+    #[test]
+    fn filters_trusted_publishing_placeholder_and_binless_versions() {
+        let packument: Packument = serde_json::from_value(serde_json::json!({
+            "dist-tags": {
+                "latest": "0.4.0-rc.1",
+                "stage": "0.0.0-stage.1"
+            },
+            "time": {
+                "0.4.0-rc.1": "2026-12-26T16:31:22.367Z",
+                "0.0.1-rc.1": "2026-08-01T00:00:00.000Z",
+                "0.0.0-stage.1": "2026-12-27T15:02:40.837Z",
+                "0.0.0-stage.2": "2026-12-27T16:00:00.000Z",
+                "0.4.0-empty.1": "2026-12-27T17:00:00.000Z",
+                "0.4.0-empty.2": "2026-12-27T17:01:00.000Z"
+            },
+            "versions": {
+                "0.4.0-rc.1": {
+                    "bin": { "dsh": "lib/bin.js" },
+                    "engines": { "node": "^24.22.3 || >=26.13.1" },
+                    "dist": {
+                        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.4.0-rc.1.tgz",
+                        "unpackedSize": 11300436
+                    }
+                },
+                "0.0.1-rc.1": {
+                    "bin": "lib/bin.js",
+                    "dist": {
+                        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.0.1-rc.1.tgz",
+                        "unpackedSize": 91756
+                    }
+                },
+                "0.0.0-stage.1": {
+                    "dist": {
+                        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.0.0-stage.1.tgz",
+                        "unpackedSize": 363
+                    }
+                },
+                "0.0.0-stage.2": {
+                    "bin": { "dsh": "lib/bin.js" },
+                    "dist": {
+                        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.0.0-stage.2.tgz",
+                        "unpackedSize": 500
+                    }
+                },
+                "0.4.0-empty.1": {
+                    "dist": {
+                        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.4.0-empty.1.tgz",
+                        "unpackedSize": 363
+                    }
+                },
+                "0.4.0-empty.2": {
+                    "bin": {},
+                    "dist": {
+                        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.4.0-empty.2.tgz",
+                        "unpackedSize": 363
+                    }
+                }
+            }
+        }))
+        .unwrap();
+
+        let (entries, newest) = parse_npm_catalog(packument).unwrap();
+        let mut names: Vec<&str> = entries.iter().map(|(v, _)| v.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, vec!["0.0.1-rc.1", "0.4.0-rc.1"]);
+        assert_eq!(newest.map(|v| v.to_string()).as_deref(), Some("0.4.0-rc.1"));
+    }
+
+    #[test]
+    fn placeholder_only_packument_errors_as_empty_catalog() {
+        let packument: Packument = serde_json::from_value(serde_json::json!({
+            "dist-tags": { "stage": "0.0.0-stage.1" },
+            "versions": {
+                "0.0.0-stage.1": {
+                    "dist": {
+                        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.0.0-stage.1.tgz",
+                        "unpackedSize": 363
+                    }
+                }
+            }
+        }))
+        .unwrap();
+
+        let err = parse_npm_catalog(packument).err().unwrap();
+        assert!(err.contains(DSH_PACKAGE_RAW));
     }
 }
 
