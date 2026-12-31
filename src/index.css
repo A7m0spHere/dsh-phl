@@ -206,13 +206,22 @@
     --c-accent-on: 220 20% 10%;
   }
 
-  /* ---------------- titlebar ----------------
-     Under this width the six tab labels no longer fit next to the window
-     controls; the controls are the part that must never be clipped, so the
-     labels step aside (the icons stay, with the tab still highlighted). */
-  @media (max-width: 860px) {
-    [data-titlebar-label] {
-      display: none;
+  /* Navigation shares the native title bar with platform-specific controls.
+     Reserve space for the running count and longer English labels. */
+  @container (max-width: 330px) {
+    [data-titlebar-label] { display: none; }
+  }
+  @container (max-width: 470px) {
+    :lang(en)[data-titlebar-label] { display: none; }
+  }
+  @container titlebar (max-width: 740px) {
+    [data-titlebar-extra] { display: none; }
+    [data-task-popover] { max-width: calc(100cqw - 300px); }
+    nav > button[aria-label] { padding-inline: 5px; }
+  }
+  @supports not (container-type: inline-size) {
+    @media (max-width: 960px) {
+      [data-titlebar-label] { display: none; }
     }
   }
 

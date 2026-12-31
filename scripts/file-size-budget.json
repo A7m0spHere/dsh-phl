@@ -21,7 +21,7 @@
     "src-tauri/src/paths.rs": 30471,
     "src-tauri/src/versions/download.rs": 29722,
     "src-tauri/src/launch/registry.rs": 29397,
-    "src/pages/AdoptDshPage.tsx": 29295,
+    "src/pages/AdoptDshPage.tsx": 28901,
     "src-tauri/src/pack/export.rs": 32767,
     "src-tauri/src/pack/install.rs": 27910,
     "src-tauri/src/instances/manifest.rs": 27816,

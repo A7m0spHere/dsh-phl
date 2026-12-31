@@ -1,3 +1,4 @@
+import { tr, useLanguage } from '@/i18n'
 import { useSetupStore } from '@/features/setup/setupStore'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -44,6 +45,7 @@ export function QuickSwitcher() {
 }
 
 function QuickSwitcherContent() {
+  const language = useLanguage()
   const setOpen = useUIStore((s) => s.setPaletteOpen)
   const navigate = useUIStore((s) => s.navigate)
   const push = useUIStore((s) => s.push)
@@ -82,15 +84,15 @@ function QuickSwitcherContent() {
           id: `open-${i.id}`,
           label: i.name,
           hint: `DSH ${version} · :${i.port}`,
-          group: '实例',
+          group: tr('实例'),
           icon: <InstanceTile name={i.name} hue={i.hue} status={status} size={22} />,
           run: go({ name: 'instance', id: i.id }),
         },
         {
           id: `toggle-${i.id}`,
-          label: `${status === 'running' ? '停止' : '启动'} ${i.name}`,
+          label: `${status === 'running' ? tr('停止') : tr('启动')} ${i.name}`,
           hint: `:${i.port}`,
-          group: '操作',
+          group: tr('操作'),
           icon:
             status === 'running' ? (
               <Square size={13} className="text-ink-faint" />
@@ -108,8 +110,8 @@ function QuickSwitcherContent() {
     const pageCommands: Command[] = [
       {
         id: 'new',
-        label: '新建实例',
-        group: '操作',
+        label: tr('新建实例'),
+        group: tr('操作'),
         icon: <Plus size={13} className="text-ink-faint" />,
         run: () => {
           setOpen(false)
@@ -118,56 +120,56 @@ function QuickSwitcherContent() {
       },
       {
         id: 'p-instances',
-        label: '实例',
-        group: '页面',
+        label: tr('实例'),
+        group: tr('页面'),
         icon: <Boxes size={13} className="text-ink-faint" />,
         run: go({ name: 'instances' }),
       },
       {
         id: 'p-versions',
-        label: 'DSH 版本',
-        hint: '环境',
-        group: '页面',
+        label: tr('DSH 版本'),
+        hint: tr('环境'),
+        group: tr('页面'),
         icon: <Package size={13} className="text-ink-faint" />,
         run: go({ name: 'versions' }),
       },
       {
         id: 'p-plugins',
-        label: '插件',
-        group: '页面',
+        label: tr('插件'),
+        group: tr('页面'),
         icon: <Blocks size={13} className="text-ink-faint" />,
         run: go({ name: 'plugins' }),
       },
       {
         id: 'p-runtimes',
-        label: 'Node 运行时',
-        hint: '环境',
-        group: '页面',
+        label: tr('Node 运行时'),
+        hint: tr('环境'),
+        group: tr('页面'),
         icon: <Cpu size={13} className="text-ink-faint" />,
         run: go({ name: 'runtimes' }),
       },
       {
         id: 'p-api',
-        label: '模型与 API',
-        group: '页面',
+        label: tr('模型与 API'),
+        group: tr('页面'),
         icon: <KeyRound size={13} className="text-ink-faint" />,
         run: go({ name: 'apiConfig' }),
       },
       {
         id: 'p-settings',
-        label: '设置',
-        group: '页面',
+        label: tr('设置'),
+        group: tr('页面'),
         icon: <Settings size={13} className="text-ink-faint" />,
         run: go({ name: 'settings' }),
       },
     ]
 
     return [...instanceCommands, ...pageCommands]
-  }, [instances, states, versions, navigate, push, setOpen, toggle])
+  }, [language, instances, states, versions, navigate, push, setOpen, toggle])
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return commands.filter((c) => c.group !== '操作' || c.id === 'new').slice(0, 9)
+    if (!q) return commands.filter((c) => c.group !== tr('操作') || c.id === 'new').slice(0, 9)
     return commands
       .filter((c) => c.label.toLowerCase().includes(q) || (c.hint ?? '').toLowerCase().includes(q))
       .slice(0, 10)
@@ -219,7 +221,7 @@ function QuickSwitcherContent() {
             exit="out"
             role="dialog"
             aria-modal="true"
-            aria-label="快速切换"
+            aria-label={tr('快速切换')}
             className="relative w-[520px] overflow-hidden rounded-xl bg-surface-raised shadow-pop ring-1 ring-inset ring-line"
           >
             <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-3">
@@ -228,8 +230,8 @@ function QuickSwitcherContent() {
                 ref={inputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索实例、页面或操作"
-                aria-label="搜索实例、页面或操作"
+                placeholder={tr('搜索实例、页面或操作')}
+                aria-label={tr('搜索实例、页面或操作')}
                 className="min-w-0 flex-1 bg-transparent text-md text-ink outline-none placeholder:text-ink-faint"
               />
               <Kbd>Esc</Kbd>
@@ -237,7 +239,7 @@ function QuickSwitcherContent() {
 
             <div ref={listRef} className="max-h-[336px] overflow-y-auto p-1.5">
               {results.length === 0 ? (
-                <div className="px-3 py-8 text-center text-base text-ink-faint">没有匹配的结果</div>
+                <div className="px-3 py-8 text-center text-base text-ink-faint">{tr('没有匹配的结果')}</div>
               ) : (
                 results.map((cmd, index) => {
                   const showGroup = cmd.group !== lastGroup

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { lazy, Suspense } from 'react'
 import { motion } from 'motion/react'
 import { useMotion } from '@/lib/motion'
@@ -8,7 +9,7 @@ import { InstancesPage, InstancesPanel, InstanceToolPanel } from '@/pages/Instan
 const InstanceDetailPage = lazy(() => import('@/pages/InstanceDetailPage').then((m) => ({ default: m.InstanceDetailPage })))
 const InstanceDetailPanel = lazy(() => import('@/pages/InstanceDetailPage').then((m) => ({ default: m.InstanceDetailPanel })))
 const AdoptDshPage = lazy(() => import('@/pages/AdoptDshPage').then((m) => ({ default: m.AdoptDshPage })))
-const AdoptDshPanel = lazy(() => import('@/pages/AdoptDshPage').then((m) => ({ default: m.AdoptDshPanel })))
+const AdoptDshPanel = lazy(() => import('@/features/adoption/AdoptDshPanel').then((m) => ({ default: m.AdoptDshPanel })))
 const TemplateImportPage = lazy(() => import('@/features/create/TemplateImport').then((m) => ({ default: m.TemplateImportPage })))
 const PackInstallPage = lazy(() => import('@/pages/PackInstallPage').then((m) => ({ default: m.PackInstallPage })))
 const PackInstallPanel = lazy(() => import('@/pages/PackInstallPage').then((m) => ({ default: m.PackInstallPanel })))
@@ -135,7 +136,7 @@ function LoadingPage() {
   // settles into the placeholder's footprint.
   return (
     <div role="status" aria-live="polite" className="flex h-full min-h-0 flex-col">
-      <span className="sr-only">加载页面…</span>
+      <span className="sr-only">{tr('加载页面…')}</span>
       <div className="shrink-0 px-[var(--page-pad)] pb-2 pt-3">
         <div className="mx-auto w-full" style={{ maxWidth: 'min(900px, 100%)' }}>
           <Skeleton className="h-[22px] w-40" />

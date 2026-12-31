@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { parseThrownError } from '@/lib/errorCodes'
 import { create } from 'zustand'
 import { repository, type CreateProgress } from '@/services'
@@ -226,8 +227,8 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     if (report.adopted.length > 0) {
       ui.toast({
         kind: 'info',
-        title: `已接管上次会话仍在本机运行的 ${report.adopted.length} 个 DSH 进程`,
-        message: '停止与「打开 WebUI」对这些实例照常可用。',
+        title: tr('已接管上次会话仍在本机运行的 {0} 个 DSH 进程', report.adopted.length),
+        message: tr('停止与「打开 WebUI」对这些实例照常可用。'),
         duration: 6000,
       })
     }
@@ -235,8 +236,8 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
       if (!d.keptRunning) continue
       ui.toast({
         kind: 'warn',
-        title: '发现无法确认的遗留 DSH 进程',
-        message: `${d.reason}（PID ${d.pid}）。PHL 不会接管或终止它。`,
+        title: tr('发现无法确认的遗留 DSH 进程'),
+        message: tr('{0}（PID {1}）。PHL 不会接管或终止它。', d.reason, d.pid),
         duration: 8000,
       })
     }
@@ -252,7 +253,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
 
   async createInstance(draft, signal = new AbortController().signal, onProgress) {
     // Creation and template imports share the same lock and admission path.
-    if (get().createProgress) throw new Error('已有实例创建任务进行中，请稍后重试。')
+    if (get().createProgress) throw new Error(tr('已有实例创建任务进行中，请稍后重试。'))
     // A download may have taken minutes since setup validated the draft.
     const issue = Object.values(draftIssues(draft, get().instances.map((row) => row.name)))[0]
     if (issue) throw new Error(issue)
@@ -265,7 +266,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
         onProgress?.(progress)
       }, signal)
       if (useSettingsStore.getState().root !== root) {
-        throw new Error('数据目录已变更，请回到原目录查看已创建的实例。')
+        throw new Error(tr('数据目录已变更，请回到原目录查看已创建的实例。'))
       }
       get().admitInstance(instance)
       return instance
@@ -292,7 +293,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
       const e = parseThrownError(err)
       useUIStore.getState().toast({
         kind: 'error',
-        title: `克隆「${source.name}」失败`,
+        title: tr('克隆「{0}」失败', source.name),
         message: e.message,
       })
     } finally {
@@ -306,10 +307,10 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     get().admitInstance(clone)
     useUIStore.getState().toast({
       kind: 'success',
-      title: `已克隆为「${clone.name}」`,
-      message: `版本、Runtime 与 ${source.plugins.length} 个插件均已复制，端口 :${clone.port}`,
+      title: tr('已克隆为「{0}」', clone.name),
+      message: tr('版本、Runtime 与 {0} 个插件均已复制，端口 :{1}', source.plugins.length, clone.port),
       action: {
-        label: '打开',
+        label: tr('打开'),
         run: () => useUIStore.getState().push({ name: 'instance', id: clone.id }),
       },
     })
@@ -352,7 +353,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
           versionId: previous.versionId, runtimeId: previous.runtimeId,
         }),
         onError: (err) => useUIStore.getState().toast({
-          kind: 'error', title: `保存「${before.name}」的修改失败`, message: parseThrownError(err).message,
+          kind: 'error', title: tr('保存「{0}」的修改失败', before.name), message: parseThrownError(err).message,
         }),
       })
       instanceWriters.set(id, writer)
@@ -365,7 +366,7 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     if (!instance) return false
     if (get().deleting[id]) return false // a teardown for this row is already walking
     if (instanceWriters.get(id)?.busy) {
-      useUIStore.getState().toast({ kind: 'info', title: '请等待实例配置保存完成后再删除' })
+      useUIStore.getState().toast({ kind: 'info', title: tr('请等待实例配置保存完成后再删除') })
       return false
     }
     lifecycle.cancelLaunch(id)
@@ -391,9 +392,9 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
       const parsed = parseThrownError(err)
       useUIStore.getState().toast({
         kind: 'error',
-        title: `删除「${instance.name}」失败`,
+        title: tr('删除「{0}」失败', instance.name),
         message: parsed.message,
-        action: { label: '重试', run: () => void get().deleteInstance(id) },
+        action: { label: tr('重试'), run: () => void get().deleteInstance(id) },
       })
       return false
     }
@@ -412,10 +413,10 @@ export const useInstanceStore = create<InstanceState>()((set, get) => {
     instanceWriters.delete(id)
     useUIStore.getState().toast({
       kind: 'info',
-      title: instance.managementMode === 'external' ? `已移除「${instance.name}」的登记` : `已删除「${instance.name}」`,
+      title: instance.managementMode === 'external' ? tr('已移除「{0}」的登记', instance.name) : tr('已删除「{0}」', instance.name),
       message: instance.managementMode === 'external'
-        ? '原目录保持不变。'
-        : '该实例的 DSH_HOME、插件与 workspace 已一并清理。',
+        ? tr('原目录保持不变。')
+        : tr('该实例的 DSH_HOME、插件与 workspace 已一并清理。'),
     })
     return true
   },

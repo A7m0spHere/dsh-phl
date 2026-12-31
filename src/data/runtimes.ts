@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import type { Runtime } from '@/types'
 
 export const runtimeSeed: Runtime[] = [
@@ -42,7 +43,7 @@ export const runtimeSeed: Runtime[] = [
   },
   {
     id: 'node-system',
-    name: '系统 Node',
+    get name() { return tr('系统 Node') },
     major: 22,
     version: '22.9.0',
     lts: false,

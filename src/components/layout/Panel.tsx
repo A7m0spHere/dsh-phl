@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useId, type ReactNode } from 'react'
 import { Cpu, Package } from 'lucide-react'
 import { useUIStore } from '@/stores/uiStore'
@@ -26,9 +27,9 @@ export function EnvironmentTabs() {
   return (
     <>
       <PanelGroup>
-        <PanelItem icon={<Package size={14} />} label="DSH 版本" active={active === 'versions'}
+        <PanelItem icon={<Package size={14} />} label={tr('DSH 版本')} active={active === 'versions'}
           onClick={() => navigate({ name: 'versions' })} />
-        <PanelItem icon={<Cpu size={14} />} label="Node 运行时" active={active === 'runtimes'}
+        <PanelItem icon={<Cpu size={14} />} label={tr('Node 运行时')} active={active === 'runtimes'}
           onClick={() => navigate({ name: 'runtimes' })} />
       </PanelGroup>
       <PanelDivider />

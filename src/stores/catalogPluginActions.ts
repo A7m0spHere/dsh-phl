@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { Cancelled, repository } from '@/services'
 import { isInstanceLiveForSnapshot, type InstalledPlugin } from '@/types'
 import { isDesktop } from '@/lib/desktop'
@@ -54,7 +55,7 @@ async function startLatestCheck(get: CatalogGet, set: CatalogSet, pluginId: stri
   const plugin = get().pluginById(pluginId)
   let state: LatestVersionState
   if (!plugin) {
-    state = { status: 'error', message: `插件 ${pluginId} 不在目录中` }
+    state = { status: 'error', message: tr('插件 {0} 不在目录中', pluginId) }
   } else {
     try {
       const latest = await repository.latestPluginVersion(plugin)
@@ -94,7 +95,7 @@ export function createPluginActions(
       const plugin = get().pluginById(pluginId)
       if (!instance || !plugin) return 'incomplete'
       const root = useSettingsStore.getState().root
-      const action = selection ? '更新' : '安装'
+      const action = selection ? tr('更新') : tr('安装')
       const key = pluginKey(instanceId, pluginId)
       if (get().pluginTransfers[key] || controllers.has(key)) return 'incomplete'
 
@@ -107,13 +108,13 @@ export function createPluginActions(
         const canInstall = () => {
           const current = instanceState().byId(instanceId)
           if (!current || useSettingsStore.getState().root !== root || current.managementMode === 'external') {
-            useUIStore.getState().toast({ kind: 'warn', title: '请重新选择可管理的实例' })
+            useUIStore.getState().toast({ kind: 'warn', title: tr('请重新选择可管理的实例') })
             return false
           }
           if (!selection) return true
           const row = findInstalledSelection(current.plugins, selection, isDesktop)
           if (row && requestedVersion && !isProtectedPlugin(row) && matchesInstalledPlugin(plugin, row)) return true
-          useUIStore.getState().toast({ kind: 'info', title: '无法确认已装插件或版本，请刷新后重试' })
+          useUIStore.getState().toast({ kind: 'info', title: tr('无法确认已装插件或版本，请刷新后重试') })
           return false
         }
         if (!canInstall()) return 'incomplete'
@@ -121,7 +122,7 @@ export function createPluginActions(
         if (isDesktop && installed) {
           const store = instanceState()
           if (isInstanceLiveForSnapshot(store.stateOf(instanceId).status)) {
-            useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再保存恢复点并更新插件' })
+            useUIStore.getState().toast({ kind: 'info', title: tr('先停止实例，再保存恢复点并更新插件') })
             return 'incomplete'
           }
           if (!(await store.createSnapshot(instanceId))) return 'incomplete'
@@ -167,23 +168,23 @@ export function createPluginActions(
         const live = processLive(instanceId)
         useUIStore.getState().toast({
           kind: cleanupWarning ? 'warn' : 'success',
-          title: `已${action}到「${instance.name}」${cleanupWarning ? '，待清理' : ''}`,
+          title: tr('已{0}到「{1}」{2}', action, instance.name, cleanupWarning ? tr('，待清理') : ''),
           message:
             (live
-              ? `${plugin.name} ${version} · 实例正在运行，重启后由 DSH 决定是否加载`
+              ? tr('{0} {1} · 实例正在运行，重启后由 DSH 决定是否加载', plugin.name, version)
               : `${plugin.name} ${version}`) + (cleanupWarning ? '\n' + cleanupWarning : ''),
         })
         return cleanupWarning ? 'cleanup-pending' : 'installed'
       } catch (err) {
         if (err instanceof Cancelled) {
-          useUIStore.getState().toast({ kind: 'info', title: `已取消${action} ${plugin.name}` })
+          useUIStore.getState().toast({ kind: 'info', title: tr('已取消{0} {1}', action, plugin.name) })
         } else {
           const reason = parseThrownError(err).message
           useUIStore.getState().toast({
             kind: 'error',
-            title: `${plugin.name} ${action}失败`,
+            title: tr('{0} {1}失败', plugin.name, action),
             message: reason,
-            action: { label: '重试', run: () => void get().installPlugin(instanceId, pluginId, requestedVersion, selection) },
+            action: { label: tr('重试'), run: () => void get().installPlugin(instanceId, pluginId, requestedVersion, selection) },
           })
         }
         return 'incomplete'
@@ -215,7 +216,7 @@ export function createPluginActions(
       if (!instance || instance.managementMode === 'external') return
       const installed = findInstalledSelection(instance.plugins, selection, isDesktop)
       if (!installed) {
-        useUIStore.getState().toast({ kind: 'warn', title: '无法确认选中的已装插件' })
+        useUIStore.getState().toast({ kind: 'warn', title: tr('无法确认选中的已装插件') })
         return
       }
       const root = useSettingsStore.getState().root
@@ -235,13 +236,13 @@ export function createPluginActions(
         const live = processLive(instanceId)
         useUIStore.getState().toast(
           live
-            ? { kind: 'info', title: `${label} ${enabled ? '启用' : '停用'}配置已保存，重启实例后生效` }
-            : { kind: 'success', title: `${label} ${enabled ? '已启用' : '已停用'}` },
+            ? { kind: 'info', title: tr('{0} {1}配置已保存，重启实例后生效', label, enabled ? tr('启用') : tr('停用')) }
+            : { kind: 'success', title: `${label} ${enabled ? tr('已启用') : tr('已停用')}` },
         )
       } catch (err) {
         useUIStore.getState().toast({
           kind: 'error',
-          title: `${label} ${enabled ? '启用' : '停用'}失败`,
+          title: tr('{0} {1}失败', label, enabled ? tr('启用') : tr('停用')),
           message: parseThrownError(err).message,
         })
       } finally {
@@ -254,7 +255,7 @@ export function createPluginActions(
       if (!instance) return
       const removed = findUninstallSelection(instance.plugins, selection, isDesktop)
       if (!removed || instance.managementMode === 'external') {
-        useUIStore.getState().toast({ kind: 'warn', title: '无法确认选中的已装插件', message: '退出并重新打开 PHL 后再选中该插件。' })
+        useUIStore.getState().toast({ kind: 'warn', title: tr('无法确认选中的已装插件'), message: tr('退出并重新打开 PHL 后再选中该插件。') })
         return
       }
       const label = catalogPluginForInstall(get().plugins, removed)?.name ?? removed.registryId ?? removed.pluginId
@@ -275,7 +276,7 @@ export function createPluginActions(
           return selected ? plugins.filter((plugin) => plugin !== selected) : plugins
         })
       } catch (err) {
-        useUIStore.getState().toast({ kind: 'error', title: `${label} 卸载失败`, message: parseThrownError(err).message })
+        useUIStore.getState().toast({ kind: 'error', title: tr('{0} 卸载失败', label), message: parseThrownError(err).message })
         return
       } finally {
         set((current) => {
@@ -287,8 +288,8 @@ export function createPluginActions(
       const live = processLive(instanceId)
       useUIStore.getState().toast({
         kind: 'info',
-        title: `已从「${instance.name}」移除 ${label}`,
-        ...(live ? { message: '实例正在运行，该插件已随进程加载，重启后不再出现' } : {}),
+        title: tr('已从「{0}」移除 {1}', instance.name, label),
+        ...(live ? { message: tr('实例正在运行，该插件已随进程加载，重启后不再出现') } : {}),
       })
     },
   }

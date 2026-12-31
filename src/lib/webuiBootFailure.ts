@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /**
  * The WebUI boot-failure card, read.
  *
@@ -28,7 +29,7 @@ const COUNT_LINE = /(\d+)\s+entr(?:y|ies)\s+did not activate/i
 
 /** Prefer the package id, fall back to the parenthesised name. */
 const pluginName = (id: string, pkg: string | undefined): string =>
-  id.trim() || (pkg ?? '').trim() || '未知插件'
+  id.trim() || (pkg ?? '').trim() || tr('未知插件')
 
 export function interpretBootFailure(detail: string): BootFailureReading {
   const lines = detail.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
@@ -40,31 +41,31 @@ export function interpretBootFailure(detail: string): BootFailureReading {
       const name = pluginName(pending[1], pending[2])
       const services = (pending[3] || 'unknown').trim()
       causes.push(
-        `插件「${name}」在等待服务 ${services} —— 当前 DSH 版本没有提供，` +
-          `这通常意味着该插件是为旧版本写的，与实例现用版本不兼容。`,
+        tr('插件「{0}」在等待服务 {1} —— 当前 DSH 版本没有提供，', name, services) +
+          tr('这通常意味着该插件是为旧版本写的，与实例现用版本不兼容。'),
       )
       continue
     }
     const failed = line.match(FAILED_LINE)
     if (failed) {
       const name = pluginName(failed[1], failed[2])
-      causes.push(`插件「${name}」加载时抛错：${failed[3]}`)
+      causes.push(tr('插件「{0}」加载时抛错：{1}', name, failed[3]))
     }
   }
 
   const counted = detail.match(COUNT_LINE)
   const headline =
     causes.length > 0
-      ? `WebUI 启动失败：${causes.length} 个插件未能加载`
+      ? tr('WebUI 启动失败：{0} 个插件未能加载', causes.length)
       : counted
-        ? `WebUI 启动失败：${counted[1]} 个插件条目未能加载`
-        : 'WebUI 页面报告启动失败'
+        ? tr('WebUI 启动失败：{0} 个插件条目未能加载', counted[1])
+        : tr('WebUI 页面报告启动失败')
 
   const hint =
     causes.length > 0
-      ? '处理：在这个实例里停用/卸载上面点名的插件再启动；或把实例切到该插件兼容的 DSH 版本。' +
-        '（实例进程本身是活的，坏的只是网页加载。）'
-      : '处理：页面未能完成加载，但原文没有被识别——把下面的原文连同实例的报错日志一起反馈。'
+      ? tr('处理：在这个实例里停用/卸载上面点名的插件再启动；或把实例切到该插件兼容的 DSH 版本。') +
+        tr('（实例进程本身是活的，坏的只是网页加载。）')
+      : tr('处理：页面未能完成加载，但原文没有被识别——把下面的原文连同实例的报错日志一起反馈。')
 
   return { headline, causes, hint }
 }

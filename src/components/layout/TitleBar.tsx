@@ -1,3 +1,5 @@
+import { tr } from '@/i18n'
+import { LanguageSwitch } from '@/components/ui/LanguageSwitch'
 import { useId } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -34,11 +36,11 @@ import { Logo } from './Logo'
 import { TaskCenter } from '@/features/tasks/TaskCenter'
 
 const TABS: { id: Tab; label: string; icon: typeof Boxes }[] = [
-  { id: 'instances', label: '实例', icon: Boxes },
-  { id: 'versions', label: '环境', icon: Package },
-  { id: 'plugins', label: '插件', icon: Blocks },
-  { id: 'apiConfig', label: '模型', icon: KeyRound },
-  { id: 'settings', label: '设置', icon: Settings },
+  { id: 'instances', get label() { return tr('实例') }, icon: Boxes },
+  { id: 'versions', get label() { return tr('环境') }, icon: Package },
+  { id: 'plugins', get label() { return tr('插件') }, icon: Blocks },
+  { id: 'apiConfig', get label() { return tr('模型') }, icon: KeyRound },
+  { id: 'settings', get label() { return tr('设置') }, icon: Settings },
 ]
 
 export function TitleBar() {
@@ -69,19 +71,17 @@ export function TitleBar() {
   const unavailable = () =>
     toast({
       kind: 'info',
-      title: '窗口控制仅在桌面端可用',
-      message: '用 npm run app:dev 启动 Tauri 窗口。',
+      title: tr('窗口控制仅在桌面端可用'),
+      message: tr('用 npm run app:dev 启动 Tauri 窗口。'),
       duration: 2800,
     })
 
   return (
-    // The tab labels drop away under 860px (see index.css): at a narrow window
-    // or a 110/125% UI scale the six labels pushed the window controls past the
-    // app's own overflow-hidden, which clipped 最小化/最大化/关闭 off the screen.
+    // At high zoom, collapse labels based on the actual space left for navigation.
     <header
       data-tauri-drag-region
       className={cn('relative flex shrink-0 select-none items-center gap-1 border-b border-line bg-chrome/90 px-2 backdrop-blur-xl', CHROME_Z)}
-      style={{ height: 'var(--titlebar-h)' }}
+      style={{ height: 'var(--titlebar-h)', container: 'titlebar / inline-size' }}
     >
       {/* macOS (and browser-preview-of-macOS): the native traffic lights sit
           over this corner — the Rust shell switches the main window to
@@ -97,7 +97,7 @@ export function TitleBar() {
         )}
       >
         <Logo size={16} />
-        <span className="select-none text-sm font-semibold tracking-tight text-ink">PHL</span>
+        <span data-titlebar-extra className="select-none text-sm font-semibold tracking-tight text-ink">PHL</span>
         {/* Browser/mock mode looks identical to a real run (install progress,
             link-plugins, "running"), so the only honest signal is a persistent
             badge here — it's visible on every page, including the plugin detail
@@ -107,13 +107,13 @@ export function TitleBar() {
             side="bottom"
             content={
               <span className="flex flex-col gap-1">
-                <span>浏览器模式（<Kbd>npm run dev</Kbd>）：演示数据，不写盘、不拉起真实进程。</span>
-                <span>安装/卸载插件、启动实例只会播放动画。桌面版请用 <Kbd>npm run app:dev</Kbd>。</span>
+                <span>{tr('浏览器模式（')}<Kbd>npm run dev</Kbd>{tr('）：演示数据，不写盘、不拉起真实进程。')}</span>
+                <span>{tr('安装/卸载插件、启动实例只会播放动画。桌面版请用')} <Kbd>npm run app:dev</Kbd>{tr('。')}</span>
               </span>
             }
           >
             <span className="rounded-xs bg-warn/[0.12] px-1.5 py-0.5 text-2xs font-semibold text-warn ring-1 ring-inset ring-warn/25">
-              浏览器模拟模式
+              {tr('浏览器模拟模式')}
             </span>
           </Tooltip>
         )}
@@ -124,19 +124,19 @@ export function TitleBar() {
           is nowhere to go — so the chevrons never jump and the hit target is
           always in the same spot. */}
       <div className="flex shrink-0 items-center">
-        <Tooltip content={<span className="flex items-center gap-1">返回 <Kbd>Alt</Kbd><Kbd>←</Kbd></span>} side="bottom">
-          <IconButton label="返回" size="sm" variant="ghost" disabled={!canGoBack} onClick={back}>
+        <Tooltip content={<span className="flex items-center gap-1">{tr('返回')} <Kbd>Alt</Kbd><Kbd>←</Kbd></span>} side="bottom">
+          <IconButton label={tr('返回')} size="sm" variant="ghost" disabled={!canGoBack} onClick={back}>
             <ArrowLeft size={14} />
           </IconButton>
         </Tooltip>
-        <Tooltip content={<span className="flex items-center gap-1">前进 <Kbd>Alt</Kbd><Kbd>→</Kbd></span>} side="bottom">
-          <IconButton label="前进" size="sm" variant="ghost" disabled={!canGoForward} onClick={forward}>
+        <Tooltip content={<span className="flex items-center gap-1">{tr('前进')} <Kbd>Alt</Kbd><Kbd>→</Kbd></span>} side="bottom">
+          <IconButton label={tr('前进')} size="sm" variant="ghost" disabled={!canGoForward} onClick={forward}>
             <ArrowRight size={14} />
           </IconButton>
         </Tooltip>
       </div>
 
-      <nav className="flex min-w-0 items-center gap-0.5">
+      <nav data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-0.5" style={{ containerType: 'inline-size' }}>
         {TABS.map((tab) => {
           const active = tab.id === activeTab
           const Icon = tab.icon
@@ -178,12 +178,14 @@ export function TitleBar() {
       <div data-tauri-drag-region className="ml-auto flex shrink-0 items-center gap-1 pr-1">
         <TaskCenter />
 
+        <LanguageSwitch compact />
+
         <Tooltip
-          content={<span className="flex items-center gap-1">快速跳转 <Kbd>{isMac ? '⌘' : 'Ctrl'}</Kbd><Kbd>K</Kbd></span>}
+          content={<span className="flex items-center gap-1">{tr('快速跳转')} <Kbd>{isMac ? '⌘' : 'Ctrl'}</Kbd><Kbd>K</Kbd></span>}
           side="bottom"
         >
           <IconButton
-            label="快速跳转"
+            label={tr('快速跳转')}
             size="sm"
             variant="ghost"
             onClick={() => setPaletteOpen(true)}
@@ -192,9 +194,9 @@ export function TitleBar() {
           </IconButton>
         </Tooltip>
 
-        <Tooltip content="入门指引" side="bottom">
+        <Tooltip content={tr('入门指引')} side="bottom">
           <IconButton
-            label="入门指引"
+            label={tr('入门指引')}
             size="sm"
             variant="ghost"
             onClick={() => setGuideOpen(true)}
@@ -203,9 +205,9 @@ export function TitleBar() {
           </IconButton>
         </Tooltip>
 
-        <Tooltip content={isDark ? '切换到浅色' : '切换到深色'} side="bottom">
+        <Tooltip content={isDark ? tr('切换到浅色') : tr('切换到深色')} side="bottom">
           <IconButton
-            label="切换主题"
+            label={tr('切换主题')}
             size="sm"
             variant="ghost"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -234,25 +236,25 @@ export function TitleBar() {
           <Tooltip
             content={
               <span className="flex items-center gap-1">
-                退出全屏 {isMac ? <><Kbd>⌃</Kbd><Kbd>⌘</Kbd><Kbd>F</Kbd></> : <><Kbd>Ctrl</Kbd><Kbd>Alt</Kbd><Kbd>F</Kbd></>}
+                {tr('退出全屏')} {isMac ? <><Kbd>⌃</Kbd><Kbd>⌘</Kbd><Kbd>F</Kbd></> : <><Kbd>Ctrl</Kbd><Kbd>Alt</Kbd><Kbd>F</Kbd></>}
               </span>
             }
             side="bottom"
           >
             <IconButton
-              label="退出全屏"
+              label={tr('退出全屏')}
               size="sm"
               variant="ghost"
               onClick={() =>
                 void desktop.exitFullscreen().catch(() =>
                   toast({
                     kind: 'error',
-                    title: '退出全屏失败',
+                    title: tr('退出全屏失败'),
                     // The chord differs per platform, and Windows has no green
                     // button to fall back on.
                     message: isMac
-                      ? '窗口未能退出全屏，请用 ⌃⌘F 或绿钮重试。'
-                      : '窗口未能退出全屏，请用 Ctrl+Alt+F 重试。',
+                      ? tr('窗口未能退出全屏，请用 ⌃⌘F 或绿钮重试。')
+                      : tr('窗口未能退出全屏，请用 Ctrl+Alt+F 重试。'),
                     duration: 4000,
                   }),
                 )
@@ -269,14 +271,14 @@ export function TitleBar() {
         {!isMac && (
           <div className="ml-1 flex shrink-0 items-center self-stretch">
             <button
-              aria-label="最小化"
+              aria-label={tr('最小化')}
               onClick={() => (desktop.isDesktop ? void desktop.minimize() : unavailable())}
               className="flex h-full w-10 items-center justify-center text-ink-faint transition-colors hover:bg-surface-hover hover:text-ink"
             >
               <Minus size={13} />
             </button>
             <button
-              aria-label={maximized ? '向下还原' : '最大化'}
+              aria-label={maximized ? tr('向下还原') : tr('最大化')}
               onClick={() => (desktop.isDesktop ? void desktop.toggleMaximize() : unavailable())}
               className="flex h-full w-10 items-center justify-center text-ink-faint transition-colors hover:bg-surface-hover hover:text-ink"
             >
@@ -284,7 +286,7 @@ export function TitleBar() {
               {maximized ? <Copy size={11} className="-scale-x-100" /> : <Square size={10.5} />}
             </button>
             <button
-              aria-label="关闭"
+              aria-label={tr('关闭')}
               onClick={() => (desktop.isDesktop ? void desktop.requestClose() : unavailable())}
               className="flex h-full w-10 items-center justify-center text-ink-faint transition-colors hover:bg-danger hover:text-danger-on"
             >

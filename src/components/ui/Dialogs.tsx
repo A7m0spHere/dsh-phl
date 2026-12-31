@@ -1,8 +1,10 @@
+import { tr } from '@/i18n'
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertTriangle } from 'lucide-react'
 import { useMotion, MODAL_SCRIM, MODAL_Z } from '@/lib/motion'
 import { useUIStore } from '@/stores/uiStore'
+import { LanguageSwitch } from './LanguageSwitch'
 import { Button } from './Button'
 import { Field, Input } from './Field'
 import { suppressTooltipOnFocus, SUPPRESS_FOCUS_ATTR } from './Tooltip'
@@ -136,6 +138,9 @@ export function DialogHost() {
             className="relative w-[380px] overflow-hidden rounded-xl bg-surface-raised shadow-pop ring-1 ring-inset ring-line outline-none"
           >
             <div className="px-4 pb-3 pt-3.5">
+              {dialog.kind === 'confirm' && dialog.spec.showLanguageSwitch && (
+                <div className="mb-2 flex justify-end"><LanguageSwitch /></div>
+              )}
               <div className="flex items-start gap-3">
                 {dialog.kind === 'confirm' && dialog.spec.tone === 'danger' && (
                   <span className="mt-px flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger/10 text-danger">
@@ -179,8 +184,8 @@ export function DialogHost() {
                   <Field
                     label={
                       <span>
-                        输入 <code className="font-mono text-ink">{dialog.spec.typeToConfirm}</code>{' '}
-                        以确认
+                        {tr('输入')} <code className="font-mono text-ink">{dialog.spec.typeToConfirm}</code>{' '}
+                        {tr('以确认')}
                       </span>
                     }
                   >
@@ -200,7 +205,7 @@ export function DialogHost() {
                 variant="ghost"
                 onClick={() => close(dialog.kind === 'confirm' ? false : null)}
               >
-                {(dialog.kind === 'confirm' && dialog.spec.cancelLabel) || '取消'}
+                {(dialog.kind === 'confirm' && dialog.spec.cancelLabel) || tr('取消')}
               </Button>
               <Button
                 variant={
@@ -212,8 +217,8 @@ export function DialogHost() {
                 onClick={submit}
               >
                 {dialog.kind === 'confirm'
-                  ? (dialog.spec.confirmLabel ?? '确定')
-                  : (dialog.spec.confirmLabel ?? '确定')}
+                  ? (dialog.spec.confirmLabel ?? tr('确定'))
+                  : (dialog.spec.confirmLabel ?? tr('确定'))}
               </Button>
             </div>
           </motion.div>

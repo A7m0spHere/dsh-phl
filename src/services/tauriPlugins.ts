@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { withDesktopTransfer } from './desktopTransfer'
 import { parseThrownError } from '@/lib/errorCodes'
 import * as desktop from '@/lib/desktop'
@@ -159,11 +160,11 @@ export const tauriPluginOverrides: Pick<
   pluginHealthCheck,
   pluginHealthRepair,
   setPluginEnabled: async (instance, installed, enabled) => {
-    if (!installed.registryId) throw new Error('无法确认已装插件的 registryId')
+    if (!installed.registryId) throw new Error(tr('无法确认已装插件的 registryId'))
     await desktop.setPluginEnabled(instance.id, installed.registryId, enabled)
   },
   uninstallPlugin: async (instance, installed) => {
-    if (!installed.registryId) throw new Error('缺少已装插件的注册标识；请退出并重新打开 PHL 后再选中该插件')
+    if (!installed.registryId) throw new Error(tr('缺少已装插件的注册标识；请退出并重新打开 PHL 后再选中该插件'))
     await desktop.uninstallPlugin(instance.id, {
       registryId: installed.registryId,
       pluginId: installed.pluginId,

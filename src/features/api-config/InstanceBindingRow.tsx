@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /** One instance row in the binding scope list. */
 import { RefreshCw, Unplug } from 'lucide-react'
 import { isDesktop } from '@/lib/desktopCore'
@@ -40,9 +41,9 @@ export function InstanceBindingRow({
   const onSync = async () => {
     if (localChanges) {
       const ok = await confirm({
-        title: `覆盖「${name}」的本地修改`,
-        message: '该实例的托管配置在 DSH 侧有过改动，同步会按全局库重写回去；非托管内容不受影响。',
-        confirmLabel: '覆盖并同步',
+        title: tr('覆盖「{0}」的本地修改', name),
+        message: tr('该实例的托管配置在 DSH 侧有过改动，同步会按全局库重写回去；非托管内容不受影响。'),
+        confirmLabel: tr('覆盖并同步'),
       })
       if (!ok) return
     }
@@ -53,19 +54,19 @@ export function InstanceBindingRow({
   const onAdopt = async () => {
     const plan = planAdoption(binding, config, snapshot?.live ?? null)
     const lines = [
-      ...plan.add.map((p) => `新增：${p.name}`),
-      ...plan.update.map((u) => `更新：${u.name}`),
+      ...plan.add.map((p) => tr('新增：{0}', p.name)),
+      ...plan.update.map((u) => tr('更新：{0}', u.name)),
     ]
     const ok = await confirm({
-      title: `采纳「${name}」到全局库`,
-      message: '把实例的实际配置合入全局库；只写库，不改动任何实例文件。',
+      title: tr('采纳「{0}」到全局库', name),
+      message: tr('把实例的实际配置合入全局库；只写库，不改动任何实例文件。'),
       detail: lines.join('\n') || undefined,
-      confirmLabel: '采纳',
+      confirmLabel: tr('采纳'),
     })
     if (!ok) return
     const applied = await adoptFromInstance(instanceId, { removeMissing: false, updateDefault: true })
     if (applied) {
-      toast({ kind: 'success', title: '已采纳到全局库', message: `新增 ${applied.add.length} 项 · 更新 ${applied.update.length} 项` })
+      toast({ kind: 'success', title: tr('已采纳到全局库'), message: tr('新增 {0} 项 · 更新 {1} 项', applied.add.length, applied.update.length) })
     }
   }
 
@@ -73,9 +74,9 @@ export function InstanceBindingRow({
     if (binding.inheritance !== 'none') return
     const next: ApiBinding = { ...binding, inheritance: 'default' }
     if (snapshot?.live && !await confirm({
-      title: '接管实例并同步模型配置',
-      message: '实例已有模型配置。同步将按全局库改写对应的供应商与默认模型。',
-      confirmLabel: '接管并同步',
+      title: tr('接管实例并同步模型配置'),
+      message: tr('实例已有模型配置。同步将按全局库改写对应的供应商与默认模型。'),
+      confirmLabel: tr('接管并同步'),
     })) return
     if (!await updateInstance(instanceId, { api: next })) return
     const applied = await syncInstance(instanceId, next)
@@ -100,48 +101,48 @@ export function InstanceBindingRow({
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-faint">
           {binding.inheritance === 'none' ? (
             <span className="inline-flex items-center gap-1">
-              <Unplug size={11} /> 未托管
+              <Unplug size={11} /> {tr('未托管')}
             </span>
           ) : (
             <>
-              <span>生效 {views.filter((v) => v.state !== 'missing').length} 个</span>
+              <span>{tr('生效 {0} 个', views.filter((v) => v.state !== 'missing').length)}</span>
               {views
                 .filter((v) => v.state !== 'matched' && v.state !== 'missing')
                 .map((v) => (
                   <Badge key={v.provider.name} tone={v.state === 'unbound' ? 'neutral' : 'accent'}>
                     {v.provider.name}
-                    {v.state === 'local-only' && ' 新增'}
-                    {v.state === 'modified' && ' 改'}
+                    {v.state === 'local-only' && ' ' + tr('新增')}
+                    {v.state === 'modified' && ' ' + tr('改')}
                   </Badge>
                 ))}
-              {localModels > 0 && <span>· 仅本地模型 {localModels} 个</span>}
-              <span>· 同步于 {formatSynced(binding.syncedAt)}</span>
-              {localChanges && <span className="text-warn">· 有本地改动</span>}
+              {localModels > 0 && <span>{tr('· 仅本地模型 {0} 个', localModels)}</span>}
+              <span>{tr('· 同步于')} {formatSynced(binding.syncedAt)}</span>
+              {localChanges && <span className="text-warn">{tr('· 有本地改动')}</span>}
             </>
           )}
         </span>
       </span>
-      {readOnly && !snapshot && <Badge tone="warn">配置未读取</Badge>}
-      {snapshot?.conflict && <Tooltip content={snapshot.conflict}><Badge tone="warn">配置冲突</Badge></Tooltip>}
+      {readOnly && !snapshot && <Badge tone="warn">{tr('配置未读取')}</Badge>}
+      {snapshot?.conflict && <Tooltip content={snapshot.conflict}><Badge tone="warn">{tr('配置冲突')}</Badge></Tooltip>}
       {snapshot && snapshot.missingKeys.length > 0 && (
-        <Tooltip content={`以下密钥变量既无系统环境值、供应商也未在 PHL 内存密钥：${snapshot.missingKeys.join('、')}。请在对应供应商里填入密钥，或配置同名环境变量。`}>
-          <Badge tone="warn">密钥待配置</Badge>
+        <Tooltip content={tr('以下密钥变量既无系统环境值、供应商也未在 PHL 内存密钥：{0}。请在对应供应商里填入密钥，或配置同名环境变量。', snapshot.missingKeys.join(tr('、')))}>
+          <Badge tone="warn">{tr('密钥待配置')}</Badge>
         </Tooltip>
       )}
       {adoptable && binding.inheritance === 'none' && (
         <Button size="sm" variant="ghost" onClick={() => void onAdopt()}>
-          采纳
+          {tr('采纳')}
         </Button>
       )}
       {binding.inheritance === 'none' ? (
         <Button size="sm" variant="secondary" disabled={!config || running || syncing || readOnly} onClick={() => void onTakeover()}>
-          接管本实例
+          {tr('接管本实例')}
         </Button>
       ) : (
         <>
           {adoptable && (
             <Button size="sm" variant="ghost" onClick={() => void onAdopt()}>
-              采纳到库
+              {tr('采纳到库')}
             </Button>
           )}
           <Button
@@ -151,7 +152,7 @@ export function InstanceBindingRow({
             onClick={() => void onSync()}
           >
             <RefreshCw size={12} className={cn(syncing && 'animate-spin')} />
-            {running ? '运行中' : syncing ? '同步中' : localChanges ? '覆盖同步' : '同步'}
+            {running ? tr('运行中') : syncing ? tr('同步中') : localChanges ? tr('覆盖同步') : tr('同步')}
           </Button>
         </>
       )}

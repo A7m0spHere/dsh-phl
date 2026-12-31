@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { create } from 'zustand'
 import { parseThrownError } from '@/lib/errorCodes'
 import { normalizeRoot } from '@/lib/paths'
@@ -85,9 +86,9 @@ interface DataRootState {
  */
 export function rootProblem(raw: string): string | null {
   const path = raw.trim()
-  if (!path) return '请输入目录路径。'
-  if (!/^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(path)) return '请填写绝对路径，例如 D:\\PHL。'
-  if (/[\\/]\.{1,2}(?:[\\/]|$)/.test(path)) return '路径里不能包含 . 或 .. 这样的相对段。'
+  if (!path) return tr('请输入目录路径。')
+  if (!/^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(path)) return tr('请填写绝对路径，例如 D:\\PHL。')
+  if (/[\\/]\.{1,2}(?:[\\/]|$)/.test(path)) return tr('路径里不能包含 . 或 .. 这样的相对段。')
   return null
 }
 
@@ -141,19 +142,19 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
       try {
         await run()
       } catch (err) {
-        failures.push(`${label}：${parseThrownError(err).message}`)
+        failures.push(tr('{0}：{1}', label, parseThrownError(err).message))
       }
     }
     await Promise.all([
-      attempt('实例列表', () => useInstanceStore.getState().reload()),
-      attempt('版本与 Runtime', () => useCatalogStore.getState().load()),
-      attempt('API 配置', () => useApiConfigStore.getState().load()),
+      attempt(tr('实例列表'), () => useInstanceStore.getState().reload()),
+      attempt(tr('版本与 Runtime'), () => useCatalogStore.getState().load()),
+      attempt(tr('API 配置'), () => useApiConfigStore.getState().load()),
     ])
     // `loaded`/`loading` guards inside the stores make repeat `load()` calls
     // no-ops after the first success, but the reload above is exactly what a
     // root switch needs; the instance reload is the only one that can throw
     // today (catalog and API config toast their own section failures).
-    return failures.length ? failures.join('；') : null
+    return failures.length ? failures.join(tr('；')) : null
   },
 
   async switchRootTo(next) {
@@ -164,8 +165,8 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
     if (!(await settings.setRootVerified(next))) {
       useUIStore.getState().toast({
         kind: 'error',
-        title: '无法切换数据目录',
-        message: `PHL 没有接受 ${next}。路径必须是绝对路径（例如 D:\\PHL），且配置目录可写；当前数据目录保持不变。`,
+        title: tr('无法切换数据目录'),
+        message: tr('PHL 没有接受 {0}。路径必须是绝对路径（例如 D:\\PHL），且配置目录可写；当前数据目录保持不变。', next),
         duration: 8000,
       })
       return false
@@ -174,8 +175,8 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
     if (refreshError) {
       useUIStore.getState().toast({
         kind: 'warn',
-        title: '数据目录已切换，但部分列表未能刷新',
-        message: `${refreshError} 目录已由后端切换；重启 PHL 可恢复显示。`,
+        title: tr('数据目录已切换，但部分列表未能刷新'),
+        message: tr('{0} 目录已由后端切换；重启 PHL 可恢复显示。', refreshError),
         duration: 9000,
       })
     }
@@ -192,14 +193,14 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
       if (summary.cancelled) {
         ui.toast({
           kind: 'info',
-          title: '迁移已取消',
-          message: `已完成 ${formatBytes(summary.bytes)}，数据目录未更改。进度已记录，可在「存储」页继续或撤销。`,
+          title: tr('迁移已取消'),
+          message: tr('已完成 {0}，数据目录未更改。进度已记录，可在「存储」页继续或撤销。', formatBytes(summary.bytes)),
           duration: 6000,
         })
         return
       }
       if (!summary.root) {
-        throw new Error('迁移结果缺少已提交的数据目录，请重启 PHL 重新读取目录状态。')
+        throw new Error(tr('迁移结果缺少已提交的数据目录，请重启 PHL 重新读取目录状态。'))
       }
       // The move committed the pointer backend-side; mirror it into the
       // settings store (never a second root write) and re-read the views.
@@ -211,15 +212,15 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
         // The honest shape: the data moved, the view may not follow.
         ui.toast({
           kind: 'warn',
-          title: '数据已迁移，但部分列表未能刷新',
-          message: `${refreshError} 新目录已由后端生效；重启 PHL 可恢复显示。`,
+          title: tr('数据已迁移，但部分列表未能刷新'),
+          message: tr('{0} 新目录已由后端生效；重启 PHL 可恢复显示。', refreshError),
           duration: 9000,
         })
       } else {
         ui.toast({
           kind: 'success',
-          title: '数据迁移完成',
-          message: `已迁移 ${summary.moved.length} 个目录（${formatBytes(summary.bytes)}），新目录即刻生效。`,
+          title: tr('数据迁移完成'),
+          message: tr('已迁移 {0} 个目录（{1}），新目录即刻生效。', summary.moved.length, formatBytes(summary.bytes)),
           duration: 6000,
         })
       }
@@ -230,15 +231,15 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
       if (parseThrownError(err).message.trim() === 'cancelled') {
         ui.toast({
           kind: 'info',
-          title: '迁移已取消',
-          message: '数据目录未更改；已完成的部分保留在新目录，可在本页继续或撤销。',
+          title: tr('迁移已取消'),
+          message: tr('数据目录未更改；已完成的部分保留在新目录，可在本页继续或撤销。'),
           duration: 6000,
         })
       } else {
         ui.toast({
           kind: 'error',
-          title: '迁移失败',
-          message: `${parseThrownError(err).message} 数据目录未更改；已完成的部分保留在新目录，处理后可重新迁移续传。`,
+          title: tr('迁移失败'),
+          message: tr('{0} 数据目录未更改；已完成的部分保留在新目录，处理后可重新迁移续传。', parseThrownError(err).message),
           duration: 8000,
         })
       }
@@ -260,31 +261,31 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
     if (!journal || journalBusy) return
     const ui = useUIStore.getState()
     const ok = await ui.confirm({
-      title: '撤销未完成的迁移',
-      message: '已复制到新目录的数据将全部搬回旧目录，新目录恢复迁移前的状态。期间不要移动这两个目录。',
+      title: tr('撤销未完成的迁移'),
+      message: tr('已复制到新目录的数据将全部搬回旧目录，新目录恢复迁移前的状态。期间不要移动这两个目录。'),
       detail: `${journal.from}\n  ↑\n${journal.to}`,
       tone: 'danger',
-      confirmLabel: '撤销迁移',
+      confirmLabel: tr('撤销迁移'),
     })
     if (!ok) return
     set({ journalBusy: 'undo' })
     try {
       await migrationUndo()
-      ui.toast({ kind: 'success', title: '迁移已撤销', message: '数据已回到旧目录。' })
+      ui.toast({ kind: 'success', title: tr('迁移已撤销'), message: tr('数据已回到旧目录。') })
       set({ journal: null })
       const refreshError = await get().reloadViewsAfterRootSwitch()
       if (refreshError) {
         ui.toast({
           kind: 'warn',
-          title: '迁移已撤销，但部分列表未能刷新',
-          message: `${refreshError} 数据已回到旧目录；重启 PHL 可恢复显示。`,
+          title: tr('迁移已撤销，但部分列表未能刷新'),
+          message: tr('{0} 数据已回到旧目录；重启 PHL 可恢复显示。', refreshError),
           duration: 9000,
         })
       }
     } catch (err) {
       ui.toast({
         kind: 'error',
-        title: '撤销失败',
+        title: tr('撤销失败'),
         message: parseThrownError(err).message,
         duration: 8000,
       })
@@ -309,8 +310,8 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
         if (refreshError) {
           ui.toast({
             kind: 'warn',
-            title: '数据目录已切换，但部分列表未能刷新',
-            message: `${refreshError} 重启 PHL 可恢复显示。`,
+            title: tr('数据目录已切换，但部分列表未能刷新'),
+            message: tr('{0} 重启 PHL 可恢复显示。', refreshError),
             duration: 9000,
           })
           return
@@ -318,14 +319,14 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
       }
       ui.toast({
         kind: 'success',
-        title: '数据目录已切换',
-        message: '迁移早已完成数据搬运，目录指针现已指向新目录。',
+        title: tr('数据目录已切换'),
+        message: tr('迁移早已完成数据搬运，目录指针现已指向新目录。'),
       })
       set({ journal: null })
     } catch (err) {
       ui.toast({
         kind: 'error',
-        title: '完成切换失败',
+        title: tr('完成切换失败'),
         message: parseThrownError(err).message,
         duration: 8000,
       })
@@ -342,7 +343,7 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
     if (!next || next === settings.root) return
     const problem = rootProblem(next)
     if (problem) {
-      ui.toast({ kind: 'warn', title: '数据目录无效', message: problem })
+      ui.toast({ kind: 'warn', title: tr('数据目录无效'), message: problem })
       return
     }
     set({ applying: true })
@@ -350,32 +351,32 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
       if (await rootSwitchBlocked()) {
         ui.toast({
           kind: 'warn',
-          title: '暂时无法更改数据目录',
-          message: '请先停止所有实例，并等待下载、快照和配置保存完成。',
+          title: tr('暂时无法更改数据目录'),
+          message: tr('请先停止所有实例，并等待下载、快照和配置保存完成。'),
         })
         return
       }
       const ok = await ui.confirm({
-        title: '更改数据目录',
-        message: 'PHL 之后会从新目录读写版本、Runtime 与实例。',
+        title: tr('更改数据目录'),
+        message: tr('PHL 之后会从新目录读写版本、Runtime 与实例。'),
         detail: `${settings.root}\n  ↓\n${next}`,
         tone: 'danger',
-        confirmLabel: '仍要更改',
+        confirmLabel: tr('仍要更改'),
       })
       if (!ok) return
       const summary = await rootDataSummary(settings.root).catch(() => null)
       if (summary?.hasData) {
         const parts = [
-          summary.instances.entries && `${summary.instances.entries} 个实例`,
-          summary.versions.entries && `${summary.versions.entries} 个版本`,
-          summary.runtimes.entries && `${summary.runtimes.entries} 个 Runtime`,
-          summary.config.entries && 'API 配置库',
+          summary.instances.entries && tr('{0} 个实例', summary.instances.entries),
+          summary.versions.entries && tr('{0} 个版本', summary.versions.entries),
+          summary.runtimes.entries && tr('{0} 个 Runtime', summary.runtimes.entries),
+          summary.config.entries && tr('API 配置库'),
         ].filter(Boolean)
         const move = await ui.confirm({
-          title: '立即迁移现有数据？',
-          message: `旧目录中仍有 ${parts.join('、') || '数据'}。迁移会把它们连同下载缓存完整搬到新目录；不迁移的话它们将留在原处，且不再出现在 PHL 的列表里。`,
-          confirmLabel: '立即迁移',
-          cancelLabel: '以后再说',
+          title: tr('立即迁移现有数据？'),
+          message: tr('旧目录中仍有 {0}。迁移会把它们连同下载缓存完整搬到新目录；不迁移的话它们将留在原处，且不再出现在 PHL 的列表里。', parts.join(tr('、')) || tr('数据')),
+          confirmLabel: tr('立即迁移'),
+          cancelLabel: tr('以后再说'),
         })
         if (move) {
           await get().startMigration(settings.root, next)
@@ -385,8 +386,8 @@ export const useDataRootStore = create<DataRootState>()((set, get) => ({
       if (await get().switchRootTo(next)) {
         ui.toast({
           kind: 'info',
-          title: '数据目录已更新',
-          message: '旧目录的数据仍在原处，之后可在本页重新迁移。',
+          title: tr('数据目录已更新'),
+          message: tr('旧目录的数据仍在原处，之后可在本页重新迁移。'),
         })
       }
     } finally {

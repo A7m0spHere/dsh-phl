@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useSetupStore } from '@/features/setup/setupStore'
 import {
   useEffect,
@@ -73,14 +74,14 @@ export function PluginsPanel() {
   const updatable = useInstalledPluginRows(instance).filter((row) => row.outdated).length
 
   const tabs: { id: PluginTab; label: string; count?: number }[] = [
-    { id: 'installed', label: '已安装', count: instance?.plugins.length },
-    { id: 'registry', label: '插件库', count: plugins.length },
-    { id: 'updates', label: '可更新', count: updatable },
+    { id: 'installed', label: tr('已安装'), count: instance?.plugins.length },
+    { id: 'registry', label: tr('插件库'), count: plugins.length },
+    { id: 'updates', label: tr('可更新'), count: updatable },
   ]
 
   return (
     <PanelShell>
-      <PanelGroup title="作用实例">
+      <PanelGroup title={tr('作用实例')}>
         {instances.map((i) => (
           <PanelItem
             key={i.id}
@@ -103,7 +104,7 @@ export function PluginsPanel() {
 
       <PanelDivider />
 
-      <PanelGroup title="视图">
+      <PanelGroup title={tr('视图')}>
         {tabs.map((tb) => (
           <PanelItem
             key={tb.id}
@@ -122,14 +123,14 @@ export function PluginsPanel() {
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索插件"
+          placeholder={tr('搜索插件')}
           prefix={<Search size={13} />}
         />
       </div>
 
       <div className="mt-auto p-3">
         <div className="rounded-lg bg-surface-sunken p-3 text-sm leading-relaxed text-ink-faint ring-1 ring-inset ring-line">
-          插件安装在实例内部而不是全局。同一个插件的不同版本可以同时存在于不同实例中。
+          {tr('插件安装在实例内部而不是全局。同一个插件的不同版本可以同时存在于不同实例中。')}
         </div>
       </div>
     </PanelShell>
@@ -270,7 +271,7 @@ export function PluginsPage() {
       try {
         setHealth(await repairPluginHealth(instance.id, actions))
       } catch (err) {
-        useUIStore.getState().toast({ kind: 'error', title: '插件修复失败', message: parseThrownError(err).message })
+        useUIStore.getState().toast({ kind: 'error', title: tr('插件修复失败'), message: parseThrownError(err).message })
       } finally {
         setHealthBusy(false)
       }
@@ -374,14 +375,14 @@ export function PluginsPage() {
   // instance becomes necessary.
   if (!instance && tab !== 'registry') {
     return (
-      <PageShell title="插件">
+      <PageShell title={tr('插件')}>
         <EmptyState
           icon={<Blocks size={20} />}
-          title="还没有实例"
-          description="插件必须安装到某个实例里。先创建一个实例，再回来管理插件。"
+          title={tr('还没有实例')}
+          description={tr('插件必须安装到某个实例里。先创建一个实例，再回来管理插件。')}
           action={
             <Button variant="primary" onClick={() => useSetupStore.getState().show()}>
-              新建实例
+              {tr('新建实例')}
             </Button>
           }
         />
@@ -401,9 +402,9 @@ export function PluginsPage() {
     if (!instance) {
       useUIStore.getState().toast({
         kind: 'info',
-        title: '先创建一个实例',
-        message: '插件安装在实例内部；创建后即可一键安装。',
-        action: { label: '新建实例', run: () => useSetupStore.getState().show() },
+        title: tr('先创建一个实例'),
+        message: tr('插件安装在实例内部；创建后即可一键安装。'),
+        action: { label: tr('新建实例'), run: () => useSetupStore.getState().show() },
       })
       return
     }
@@ -438,30 +439,30 @@ export function PluginsPage() {
 
   return (
     <PageShell
-      title="插件"
+      title={tr('插件')}
       subtitle={
         instance ? (
           <span className="flex flex-wrap items-center gap-1.5">
-            当前作用于
+            {tr('当前作用于')}
             <span className="font-medium text-ink">{instance.name}</span>
             <Chip>DSH {dshVersion?.name}</Chip>
-            <span className="text-ink-faint">插件只影响这一个实例。</span>
+            <span className="text-ink-faint">{tr('插件只影响这一个实例。')}</span>
           </span>
         ) : (
-          <span className="text-ink-faint">自由浏览插件市场，安装时再选择目标实例。</span>
+          <span className="text-ink-faint">{tr('自由浏览插件市场，安装时再选择目标实例。')}</span>
         )
       }
       actions={
         <div className="flex items-center gap-2">
           <Button size="sm" variant="secondary" onClick={openDiscovery}>
             <Shuffle size={12} />
-            随便看看
+            {tr('随便看看')}
           </Button>
           {instance && (
             <>
               <InstanceTile name={instance.name} hue={instance.hue} size={30} />
               <Dropdown
-                ariaLabel="作用实例"
+                ariaLabel={tr('作用实例')}
                 align="end"
                 className="w-40"
                 value={scope}

@@ -1,5 +1,17 @@
+import { setLanguage } from '@/i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DshVersion, Instance, InstanceDraft, Runtime } from '@/types'
+
+// Node 26 can share a single localStorage file across Vitest workers. Keep
+// wizard preferences (especially autoOpenWebUi) local to this suite.
+vi.hoisted(() => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+})
 
 const mocks = vi.hoisted(() => ({
   installVersion: vi.fn(), installRuntime: vi.fn(), createInstance: vi.fn(),
@@ -58,6 +70,22 @@ beforeEach(async () => {
 })
 
 describe('instance setup', () => {
+  it('updates only the suggested name when switching language', () => {
+    const setup = useSetupStore.getState()
+    try {
+      setup.configure({ note: '项目', autoPort: false, port: 5200 })
+      setLanguage('en')
+      setup.refreshSuggestedName()
+      expect(useSetupStore.getState()).toMatchObject({ name: 'My DSH', note: '项目', port: 5200 })
+      setup.configure({ name: 'My DSH' })
+      setLanguage('zh-CN')
+      setup.refreshSuggestedName()
+      expect(useSetupStore.getState().name).toBe('My DSH')
+    } finally {
+      setLanguage('zh-CN')
+    }
+  })
+
   it('creates without launching, then offers a new draft with safe defaults', async () => {
     const options = { autoPort: false, port: 4111, note: 'test', hue: 4, apiInheritance: 'none' } as const
     useSetupStore.getState().configure(options)

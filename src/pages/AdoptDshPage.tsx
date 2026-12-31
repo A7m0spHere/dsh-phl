@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useEffect } from 'react'
 import {
   AlertTriangle,
@@ -31,60 +32,6 @@ import {
   Spinner,
 } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
-import { PanelGroup, PanelShell } from '@/components/layout/Panel'
-
-/* ------------------------------------------------------------------ *
- * context panel — a live stepper; the main tree and this panel share
- * `step` through the store, so it always reads "where am I in the flow".
- * ------------------------------------------------------------------ */
-
-const STEPS: { key: string; label: string }[] = [
-  { key: 'discover', label: '发现环境' },
-  { key: 'configure', label: '接入方式' },
-  { key: 'preview', label: '预览确认' },
-  { key: 'progress', label: '执行接入' },
-]
-
-export function AdoptDshPanel() {
-  const step = useAdoptionStore((s) => s.step)
-  const index = STEPS.findIndex((st) => st.key === step)
-  return (
-    <PanelShell>
-      <PanelGroup title="接入步骤">
-        <div className="mt-1 flex flex-col gap-0.5">
-          {STEPS.map((st, i) => {
-            const done = i < index
-            const active = i === index
-            return (
-              <div
-                key={st.key}
-                className={`flex items-center gap-2.5 rounded-sm px-1.5 py-1.5 text-base ${
-                  active ? 'text-ink' : 'text-ink-muted'
-                }`}
-              >
-                <span
-                  className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[11px] ring-1 transition-colors ${
-                    done
-                      ? 'bg-ok/15 text-ok ring-ok/40'
-                      : active
-                        ? 'bg-accent/10 text-accent ring-accent/40'
-                        : 'bg-surface text-ink-faint ring-line-strong'
-                  }`}
-                >
-                  {done ? '✓' : i + 1}
-                </span>
-                {st.label}
-              </div>
-            )
-          })}
-        </div>
-      </PanelGroup>
-      <div className="p-3 text-sm text-ink-faint">
-        推荐“复制到 PHL”：原 DSH 保持不变，接入只多占磁盘，不会动你的环境。
-      </div>
-    </PanelShell>
-  )
-}
 
 /* ------------------------------------------------------------------ *
  * page — one screen per wizard step
@@ -100,12 +47,12 @@ export function AdoptDshPage() {
 
   return (
     <PageShell
-      title="接入本机 DSH"
-      subtitle="扫描这台机器上已有的 DSH，选一个接入成 PHL 实例。推荐复制到 PHL，原环境保持不变。"
+      title={tr('接入本机 DSH')}
+      subtitle={tr('扫描这台机器上已有的 DSH，选一个接入成 PHL 实例。推荐复制到 PHL，原环境保持不变。')}
       actions={
         <Button variant="ghost" onClick={() => push({ name: 'instances' })}>
           <ArrowLeft size={13} />
-          返回
+          {tr('返回')}
         </Button>
       }
     >
@@ -141,8 +88,8 @@ function DiscoverStep() {
       {!isDesktop && (
         <EmptyState
           icon={<FolderSearch size={20} />}
-          title="桌面端功能"
-          description="自动发现与接入需要桌面版 PHL 访问本机文件系统。在浏览器模式（npm run dev）下此流程不可用。"
+          title={tr('桌面端功能')}
+          description={tr('自动发现与接入需要桌面版 PHL 访问本机文件系统。在浏览器模式（npm run dev）下此流程不可用。')}
         />
       )}
 
@@ -151,15 +98,15 @@ function DiscoverStep() {
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => void rescan()} disabled={scanState === 'scanning'}>
               <RefreshCw size={13} className={scanState === 'scanning' ? 'animate-spin' : undefined} />
-              {scanState === 'scanning' ? '扫描中…' : '重新扫描'}
+              {scanState === 'scanning' ? tr('扫描中…') : tr('重新扫描')}
             </Button>
             <Button variant="ghost" onClick={() => void addHomeManually()}>
               <FolderSearch size={13} />
-              选择 DSH_HOME
+              {tr('选择 DSH_HOME')}
             </Button>
             <Button variant="ghost" onClick={() => void addExecutableManually()}>
               <ScanSearch size={13} />
-              选择 DSH 可执行文件
+              {tr('选择 DSH 可执行文件')}
             </Button>
           </div>
 
@@ -167,7 +114,7 @@ function DiscoverStep() {
             <Card tone="danger" className="p-3 text-sm text-ink">
               <div className="flex items-start gap-2">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" />
-                <span>扫描失败：{scanError}</span>
+                <span>{tr('扫描失败：')}{scanError}</span>
               </div>
             </Card>
           )}
@@ -181,14 +128,14 @@ function DiscoverStep() {
           ) : candidates.length === 0 ? (
             <EmptyState
               icon={<HardDriveDownload size={20} />}
-              title="未发现本机 DSH"
-              description="没有扫描到已存在的 DSH 环境。如果你的 DSH 不在默认位置，用上方“选择 DSH_HOME”手动指定它。"
+              title={tr('未发现本机 DSH')}
+              description={tr('没有扫描到已存在的 DSH 环境。如果你的 DSH 不在默认位置，用上方“选择 DSH_HOME”手动指定它。')}
             />
           ) : (
             <>
               <p className="text-xs text-ink-faint">
-                发现 {candidates.length} 个 DSH 环境
-                {candidates.some((c) => c.alreadyManaged) && '（灰色为已被 PHL 管理的实例）'}
+                {tr('发现')} {candidates.length} {tr('个 DSH 环境')}
+                {candidates.some((c) => c.alreadyManaged) && tr('（灰色为已被 PHL 管理的实例）')}
               </p>
               {candidates.map((c) => (
                 <CandidateRow
@@ -204,7 +151,7 @@ function DiscoverStep() {
                   onClick={() => void toConfigure()}
                   disabled={!selectedId}
                 >
-                  下一步
+                  {tr('下一步')}
                   <ArrowRight size={13} />
                 </Button>
               </div>
@@ -217,10 +164,10 @@ function DiscoverStep() {
 }
 
 const SOURCE_LABEL: Record<RemoteDshCandidate['source'], string> = {
-  env: '环境变量',
-  defaultHome: '默认目录',
-  path: 'PATH 命令',
-  manual: '手动选择',
+  get env() { return tr('环境变量') },
+  get defaultHome() { return tr('默认目录') },
+  get path() { return tr('PATH 命令') },
+  get manual() { return tr('手动选择') },
 }
 
 function CandidateRow({
@@ -245,24 +192,24 @@ function CandidateRow({
           <div className="flex items-center gap-2">
             <h3 className="truncate text-sm font-semibold text-ink">{candidate.displayName}</h3>
             <Badge tone="neutral">{SOURCE_LABEL[candidate.source]}</Badge>
-            {candidate.confidence !== 'high' && <Badge tone="warn">低置信度</Badge>}
+            {candidate.confidence !== 'high' && <Badge tone="warn">{tr('低置信度')}</Badge>}
           </div>
           <p className="mt-0.5 truncate font-mono text-[11px] text-ink-faint">{candidate.dshHome}</p>
         </div>
         {candidate.alreadyManaged ? (
           <span className="shrink-0 text-xs text-ink-faint">
-            {candidate.managedInstance ? `已由「${candidate.managedInstance.name}」管理` : '已被 PHL 管理'}
+            {candidate.managedInstance ? tr('已由「{0}」管理', candidate.managedInstance.name) : tr('已被 PHL 管理')}
           </span>
         ) : (
-          selected && <Badge tone="accent">已选择</Badge>
+          selected && <Badge tone="accent">{tr('已选择')}</Badge>
         )}
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
-        <span>版本 {candidate.detectedVersion ?? '未知'}</span>
-        <span>插件 {candidate.pluginCount}</span>
-        <span>历史对话 {candidate.sessionCount}</span>
-        <span>约 {formatBytes(candidate.sizeBytes)}</span>
+        <span>{tr('版本')} {candidate.detectedVersion ?? tr('未知')}</span>
+        <span>{tr('插件')} {candidate.pluginCount}</span>
+        <span>{tr('历史对话')} {candidate.sessionCount}</span>
+        <span>{tr('约')} {formatBytes(candidate.sizeBytes)}</span>
       </div>
 
       {candidate.warnings.length > 0 && (
@@ -298,12 +245,12 @@ function ConfigureStep() {
     return (
       <EmptyState
         icon={<AlertTriangle size={20} />}
-        title="未选择 DSH 环境"
-        description="会话状态已丢失，请回到发现步骤重新选择一个环境。"
+        title={tr('未选择 DSH 环境')}
+        description={tr('会话状态已丢失，请回到发现步骤重新选择一个环境。')}
         action={
           <Button variant="secondary" onClick={back}>
             <ArrowLeft size={13} />
-            返回发现
+            {tr('返回发现')}
           </Button>
         }
       />
@@ -313,41 +260,41 @@ function ConfigureStep() {
 
   return (
     <div className="flex flex-col gap-3">
-      <SectionCard title="实例名称" description="接入后在 PHL 里显示的名字。">
+      <SectionCard title={tr('实例名称')} description={tr('接入后在 PHL 里显示的名字。')}>
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={candidate.displayName} />
       </SectionCard>
 
       <DSHVersionCard candidate={candidate} />
 
-      <SectionCard title="接入模式" description="两种模式都让原 DSH 可以继续在 PHL 之外单独使用。">
+      <SectionCard title={tr('接入模式')} description={tr('两种模式都让原 DSH 可以继续在 PHL 之外单独使用。')}>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <ModeCard
             active={copy}
             icon={<Copy size={15} />}
-            title="复制到 PHL"
+            title={tr('复制到 PHL')}
             recommended
-            description="把环境复制进 PHL 实例目录，原 DSH 完全不变。误操作只损失磁盘。"
+            description={tr('把环境复制进 PHL 实例目录，原 DSH 完全不变。误操作只损失磁盘。')}
             onSelect={() => setMode('managed-copy')}
           />
           <ModeCard
             active={!copy}
             icon={<Link2 size={15} />}
-            title="原地接入"
+            title={tr('原地接入')}
             advanced
-            description="PHL 直接管理这个目录：能启动、能看，但快照还原、插件改动等写操作会被禁用。"
+            description={tr('PHL 直接管理这个目录：能启动、能看，但快照还原、插件改动等写操作会被禁用。')}
             onSelect={() => setMode('external')}
           />
         </div>
         {!copy && (
           <div className="mt-2 flex items-start gap-2 rounded-lg bg-sunken p-2.5 text-xs text-ink-muted">
             <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" />
-            <span>原地接入会继续使用现有 DSH_HOME，因此现有历史对话仍然存在——PHL 不会、也无法隐藏它。</span>
+            <span>{tr('原地接入会继续使用现有 DSH_HOME，因此现有历史对话仍然存在——PHL 不会、也无法隐藏它。')}</span>
           </div>
         )}
       </SectionCard>
 
       {copy && (
-        <SectionCard title="历史对话" description="决定是否把源 DSH 的会话数据一起复制进来。">
+        <SectionCard title={tr('历史对话')} description={tr('决定是否把源 DSH 的会话数据一起复制进来。')}>
           <div className="flex flex-col gap-2">
             <label className="flex items-center gap-2 text-sm text-ink">
               <input
@@ -356,7 +303,7 @@ function ConfigureStep() {
                 checked={strategy === 'all'}
                 onChange={() => setStrategy('all')}
               />
-              全部迁移（含 sessions 数据）
+              {tr('全部迁移（含 sessions 数据）')}
             </label>
             <label className="flex items-center gap-2 text-sm text-ink">
               <input
@@ -365,7 +312,7 @@ function ConfigureStep() {
                 checked={strategy === 'none'}
                 onChange={() => setStrategy('none')}
               />
-              不迁移（只复制配置与插件环境）
+              {tr('不迁移（只复制配置与插件环境）')}
             </label>
             <label className="flex items-center gap-2 text-sm text-ink">
               <input
@@ -374,27 +321,27 @@ function ConfigureStep() {
                 checked={strategy === 'selected'}
                 onChange={() => setStrategy('selected')}
               />
-              按对话选择迁移（只带走勾选的对话）
+              {tr('按对话选择迁移（只带走勾选的对话）')}
             </label>
           </div>
           {strategy === 'selected' && <SessionPicker />}
         </SectionCard>
       )}
 
-      <SectionCard title="将随环境一起接入" description="这些不单独可选——复制保持环境完整可用。">
+      <SectionCard title={tr('将随环境一起接入')} description={tr('这些不单独可选——复制保持环境完整可用。')}>
         <div className="flex flex-col gap-1.5 text-sm text-ink-muted">
-          <span className="flex items-center gap-2"><Check size={13} className="text-ok" /> 配置（settings.yaml、profile）</span>
-          <span className="flex items-center gap-2"><Check size={13} className="text-ok" /> 插件（{candidate.pluginCount} 个已安装）</span>
-          <span className="flex items-center gap-2"><Check size={13} className="text-ok" /> 会话数据（按上方策略）</span>
-          <span className="flex items-center gap-2"><X size={13} className="text-ink-faint" /> API Key / 凭据不自动迁移，接入后需重新确认</span>
-          <span className="flex items-center gap-2"><X size={13} className="text-ink-faint" /> 不复制工作区（workspace）里的项目文件</span>
+          <span className="flex items-center gap-2"><Check size={13} className="text-ok" /> {tr('配置（settings.yaml、profile）')}</span>
+          <span className="flex items-center gap-2"><Check size={13} className="text-ok" /> {tr('插件（')}{candidate.pluginCount} {tr('个已安装）')}</span>
+          <span className="flex items-center gap-2"><Check size={13} className="text-ok" /> {tr('会话数据（按上方策略）')}</span>
+          <span className="flex items-center gap-2"><X size={13} className="text-ink-faint" /> {tr('API Key / 凭据不自动迁移，接入后需重新确认')}</span>
+          <span className="flex items-center gap-2"><X size={13} className="text-ink-faint" /> {tr('不复制工作区（workspace）里的项目文件')}</span>
         </div>
       </SectionCard>
 
       <div className="flex justify-between">
         <Button variant="ghost" onClick={back}>
           <ArrowLeft size={13} />
-          上一步
+          {tr('上一步')}
         </Button>
         <Button
           variant="primary"
@@ -404,7 +351,7 @@ function ConfigureStep() {
           }
           onClick={() => void toPreview()}
         >
-          预览
+          {tr('预览')}
           <ArrowRight size={13} />
         </Button>
       </div>
@@ -434,26 +381,26 @@ function DSHVersionCard({ candidate }: { candidate: RemoteDshCandidate }) {
     : undefined
 
   const hint = matched
-    ? `检测到源环境使用 DSH ${detected}，已为你预选。`
+    ? tr('检测到源环境使用 DSH {0}，已为你预选。', detected)
     : detected
-      ? `检测到版本 ${detected}，但它不在 PHL 版本库中——上方所选版本将运行这份环境；想保持一致可先到「环境 → DSH 版本」页下载。`
-      : '未能检测到源环境的版本，请选择一个用于运行的版本。'
+      ? tr('检测到版本 {0}，但它不在 PHL 版本库中——上方所选版本将运行这份环境；想保持一致可先到「环境 → DSH 版本」页下载。', detected)
+      : tr('未能检测到源环境的版本，请选择一个用于运行的版本。')
 
   return (
-    <SectionCard title="DSH 版本" description="实例启动时使用的 DSH 程序版本；接入只带走配置、插件与对话。">
+    <SectionCard title={tr('DSH 版本')} description={tr('实例启动时使用的 DSH 程序版本；接入只带走配置、插件与对话。')}>
       {installed.length === 0 ? (
         <div className="flex items-start justify-between gap-3 rounded-lg bg-sunken p-2.5">
           <span className="text-xs text-ink-muted">
-            版本库里还没有已安装的 DSH 版本。先到「环境 → DSH 版本」页下载一个，再回来继续接入。
+            {tr('版本库里还没有已安装的 DSH 版本。先到「环境 → DSH 版本」页下载一个，再回来继续接入。')}
           </span>
           <Button size="sm" variant="secondary" onClick={() => navigate({ name: 'versions' })}>
             <HardDriveDownload size={13} />
-            去下载
+            {tr('去下载')}
           </Button>
         </div>
       ) : (
         <div>
-          <div className="mb-1 text-sm font-medium text-ink">运行版本</div>
+          <div className="mb-1 text-sm font-medium text-ink">{tr('运行版本')}</div>
           <Select value={versionId} onChange={(e) => setVersionId(e.target.value)}>
             {installed.map((v) => (
               <option key={v.id} value={v.id}>
@@ -490,26 +437,26 @@ function SessionPicker() {
     <div className="mt-2 rounded-lg bg-surface-sunken p-2.5 ring-1 ring-inset ring-line">
       {error && (
         <div className="flex items-center justify-between gap-2 text-xs text-warn">
-          <span>读取源对话失败：{error}</span>
+          <span>{tr('读取源对话失败：')}{error}</span>
           <Button size="sm" variant="ghost" onClick={() => void reload()}>
             <RefreshCw size={12} />
-            重试
+            {tr('重试')}
           </Button>
         </div>
       )}
       {!error && sessions === null && (
         <div className="flex items-center gap-2 text-xs text-ink-faint">
-          <Spinner size={13} /> 正在列出历史对话…
+          <Spinner size={13} /> {tr('正在列出历史对话…')}
         </div>
       )}
       {!error && sessions !== null && sessions.length === 0 && unreadable.length === 0 && (
-        <p className="text-xs text-ink-faint">源目录中没有可迁移的历史对话。</p>
+        <p className="text-xs text-ink-faint">{tr('源目录中没有可迁移的历史对话。')}</p>
       )}
       {!error && sessions !== null && (sessions.length > 0 || unreadable.length > 0) && (
         <>
           <div className="mb-1 flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-ink-muted">
-              选择对话（{sessions.length}）· 已选 {selected.length}
+              {tr('选择对话（')}{sessions.length}{tr('）· 已选')} {selected.length}
             </p>
             {/* 全选/取消全选 — a long conversation list must not cost one
                 click per row (same affordance as the detail page panel). */}
@@ -524,7 +471,7 @@ function SessionPicker() {
                   )
                 }
               >
-                {selected.length === sessions.length ? '取消全选' : `全选（${sessions.length}）`}
+                {selected.length === sessions.length ? tr('取消全选') : tr('全选（{0}）', sessions.length)}
               </button>
             )}
           </div>
@@ -538,13 +485,13 @@ function SessionPicker() {
                 <span className="min-w-0 flex-1 truncate">
                   <span className="block truncate text-ink">
                     {s.id.replace(/^session-/, '').slice(0, 8)}
-                    {s.parent ? ' · 由复制而来' : ''}
+                    {s.parent ? ' ' + tr('· 由复制而来') : ''}
                   </span>
                   <span className="block truncate text-xs text-ink-faint">
                     {s.cwd ?? s.project} · {formatDateTime(s.createdAtMs)}
                   </span>
                 </span>
-                {s.originSubagent && <Badge tone="neutral">子代理</Badge>}
+                {s.originSubagent && <Badge tone="neutral">{tr('子代理')}</Badge>}
               </label>
             ))}
             {/* Unreadable conversations stay visible with their reason (#6):
@@ -560,20 +507,19 @@ function SessionPicker() {
                   checked={false}
                   disabled
                   onChange={() => {}}
-                  aria-label={`不可读取的会话 ${u.sessionDir}`}
+                  aria-label={tr('不可读取的会话 {0}', u.sessionDir)}
                 />
                 <span className="min-w-0 flex-1 truncate">
                   <span className="block truncate text-ink">{u.sessionDir}</span>
                   <span className="block truncate text-xs text-ink-faint">{u.reason}</span>
                 </span>
-                <Badge tone="danger">无法读取</Badge>
+                <Badge tone="danger">{tr('无法读取')}</Badge>
               </div>
             ))}
           </div>
           {unreadable.length > 0 && (
             <p className="mt-1 text-xs text-warn">
-              另有 {unreadable.length} 条对话无法读取（格式过新、损坏或读取失败），无法选择迁移；
-              以「全部对话」方式接入时它们仍会随目录整体复制。
+              {tr('另有')} {unreadable.length} {tr('条对话无法读取（格式过新、损坏或读取失败），无法选择迁移； 以「全部对话」方式接入时它们仍会随目录整体复制。')}
             </p>
           )}
         </>
@@ -609,8 +555,8 @@ function ModeCard({
       <div className="flex items-center gap-2">
         <span className="text-ink-muted">{icon}</span>
         <h4 className="text-sm font-semibold text-ink">{title}</h4>
-        {recommended && <Badge tone="accent">推荐</Badge>}
-        {advanced && <Badge tone="neutral">高级</Badge>}
+        {recommended && <Badge tone="accent">{tr('推荐')}</Badge>}
+        {advanced && <Badge tone="neutral">{tr('高级')}</Badge>}
       </div>
       <p className="mt-1 text-xs leading-relaxed text-ink-muted">{description}</p>
     </Card>
@@ -633,9 +579,9 @@ function PreviewStep() {
   if (previewState === 'error') {
     return (
       <Card tone="danger" className="p-4">
-        <p className="text-sm text-ink">预览失败：{previewError}</p>
+        <p className="text-sm text-ink">{tr('预览失败：')}{previewError}</p>
         <Button variant="secondary" className="mt-3" onClick={back}>
-          返回修改
+          {tr('返回修改')}
         </Button>
       </Card>
     )
@@ -645,25 +591,25 @@ function PreviewStep() {
   const copy = preview.mode === 'managed-copy'
   return (
     <div className="flex flex-col gap-3">
-      <SectionCard title="接入预览" description={preview.sourceHome}>
+      <SectionCard title={tr('接入预览')} description={preview.sourceHome}>
         <div className="grid grid-cols-2 gap-3 text-sm">
-          <Field label="模式" value={copy ? '复制到 PHL' : '原地接入'} />
-          <Field label="DSH 版本" value={preview.detectedVersion ?? '未知'} />
+          <Field label={tr('模式')} value={copy ? tr('复制到 PHL') : tr('原地接入')} />
+          <Field label={tr('DSH 版本')} value={preview.detectedVersion ?? tr('未知')} />
           <Field label="Profile" value={preview.profile} />
-          <Field label="插件" value={`${preview.pluginCount} 个`} />
+          <Field label={tr('插件')} value={tr('{0} 个', preview.pluginCount)} />
           <Field
-            label="历史对话"
+            label={tr('历史对话')}
             value={
               preview.keepsExistingSessions
-                ? '保持现状（原地）'
+                ? tr('保持现状（原地）')
                 : preview.sessionStrategy === 'none'
-                  ? '不迁移'
+                  ? tr('不迁移')
                   : preview.sessionStrategy === 'selected'
-                    ? `迁移选定的 ${preview.selectedSessionCount} / ${preview.sessionCount} 条`
-                    : `迁移 ${preview.sessionCount} 条`
+                    ? tr('迁移选定的 {0} / {1} 条', preview.selectedSessionCount, preview.sessionCount)
+                    : tr('迁移 {0} 条', preview.sessionCount)
             }
           />
-          <Field label="预计复制" value={copy ? formatBytes(preview.copyBytes) : '0 B（原地）'} />
+          <Field label={tr('预计复制')} value={copy ? formatBytes(preview.copyBytes) : tr('0 B（原地）')} />
         </div>
       </SectionCard>
 
@@ -683,17 +629,17 @@ function PreviewStep() {
       {mode === 'external' && (
         <div className="flex items-start gap-2 rounded-lg bg-sunken p-2.5 text-xs text-ink-muted">
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" />
-          <span>原地接入：删除该实例时只从 PHL 移除登记，绝不删除你的 DSH_HOME。</span>
+          <span>{tr('原地接入：删除该实例时只从 PHL 移除登记，绝不删除你的 DSH_HOME。')}</span>
         </div>
       )}
 
       <div className="flex justify-between">
         <Button variant="ghost" onClick={back}>
           <ArrowLeft size={13} />
-          上一步
+          {tr('上一步')}
         </Button>
         <Button variant="primary" onClick={() => void commit()}>
-          {copy ? '复制并接入' : '原地接入'}
+          {copy ? tr('复制并接入') : tr('原地接入')}
         </Button>
       </div>
     </div>
@@ -734,10 +680,10 @@ function ProgressStep() {
   if (submitError) {
     return (
       <Card tone="danger" className="p-4">
-        <p className="text-sm text-ink">接入失败：{submitError}</p>
-        <p className="mt-1 text-xs text-ink-faint">已回滚，未留下半个实例。</p>
+        <p className="text-sm text-ink">{tr('接入失败：')}{submitError}</p>
+        <p className="mt-1 text-xs text-ink-faint">{tr('已回滚，未留下半个实例。')}</p>
         <Button variant="secondary" className="mt-3" onClick={() => useAdoptionStore.getState().back()}>
-          返回修改
+          {tr('返回修改')}
         </Button>
       </Card>
     )
@@ -747,10 +693,10 @@ function ProgressStep() {
   return (
     <Card className="p-5">
       <h3 className="text-sm font-semibold text-ink">
-        {copy ? '正在复制环境到 PHL 实例…' : '正在登记原地接入…'}
+        {copy ? tr('正在复制环境到 PHL 实例…') : tr('正在登记原地接入…')}
       </h3>
       <p className="mt-1 text-xs text-ink-muted">
-        {copy ? '大环境可能需要一会儿；完成后原 DSH 保持不变。' : '即将完成。'}
+        {copy ? tr('大环境可能需要一会儿；完成后原 DSH 保持不变。') : tr('即将完成。')}
       </p>
       <div className="mt-4">
         <ProgressBar value={submitting ? progress : 1} active={submitting} />

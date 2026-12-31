@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /**
  * Session migration bridge (domain module, roadmap O-13).
  *
@@ -90,7 +91,7 @@ export async function listSessions(instanceId: string): Promise<RemoteSessionLis
  * of the desktop surface.
  */
 export async function listHomeSessions(sourceHome: string): Promise<RemoteSessionListing> {
-  if (!isDesktop) throw new Error('会话迁移仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('会话迁移仅在桌面端可用'))
   return invoke<RemoteSessionListing>('list_adoption_sessions', { path: sourceHome })
 }
 
@@ -99,7 +100,7 @@ export async function inspectSession(
   instanceId: string,
   sessionDir: string,
 ): Promise<RemoteSessionDetail> {
-  if (!isDesktop) throw new Error('会话迁移仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('会话迁移仅在桌面端可用'))
   return invoke<RemoteSessionDetail>('inspect_session', { id: instanceId, sessionDir })
 }
 
@@ -109,7 +110,7 @@ export async function copySession(
   sessionDir: string,
   targetId: string,
 ): Promise<RemoteSessionCopyOutcome> {
-  if (!isDesktop) throw new Error('会话迁移仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('会话迁移仅在桌面端可用'))
   return invoke<RemoteSessionCopyOutcome>('copy_session', { sourceId, sessionDir, targetId })
 }
 
@@ -120,7 +121,7 @@ export async function copySessions(
   targetIds: string[],
   onProgress?: (p: RemoteSessionProgress) => void,
 ): Promise<RemoteSessionCopyOutcome[]> {
-  if (!isDesktop) throw new Error('会话迁移仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('会话迁移仅在桌面端可用'))
   const channel = new Channel<RemoteSessionProgress>()
   if (onProgress) channel.onmessage = onProgress
   return invoke<RemoteSessionCopyOutcome[]>('copy_sessions', {
@@ -170,12 +171,12 @@ export interface SessionBrowserRead {
 }
 
 export function indexSessionBrowser(instanceIds: string[], includeUsage: boolean): Promise<SessionBrowserIndex> {
-  if (!isDesktop) throw new Error('会话索引仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('会话索引仅在桌面端可用'))
   return invoke('session_browser_index', { instanceIds, includeUsage })
 }
 
 export function readSessionBrowser({ instanceId, project, sessionDir }: SessionIndexRow): Promise<SessionBrowserRead> {
-  if (!isDesktop) throw new Error('阅读会话仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('阅读会话仅在桌面端可用'))
   return invoke('session_browser_read', { instanceId, project, sessionDir })
 }
 
@@ -187,6 +188,6 @@ export interface SessionExportPreview {
 }
 
 export function previewSessionExport({ instanceId, project, sessionDir }: SessionIndexRow): Promise<SessionExportPreview> {
-  if (!isDesktop) throw new Error('会话导出预览仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('会话导出预览仅在桌面端可用'))
   return invoke('session_browser_export_preview', { instanceId, project, sessionDir })
 }

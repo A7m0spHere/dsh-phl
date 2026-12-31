@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { appVersion } from '@/lib/desktopUpdate'
 import type { PluginHealthReport } from '@/lib/desktopPlugins'
 import { parsePhlError } from '@/lib/errorCodes'
@@ -31,7 +32,7 @@ export function makeRecoveryReport(
   }
   const safeMode = failure.kind === 'webui' ? failure.safeMode : launch?.safeMode
 
-  return `PHL 启动诊断（脱敏）\n${JSON.stringify({
+  return tr('PHL 启动诊断（脱敏）\n{0}', JSON.stringify({
     schemaVersion: 1,
     phlVersion: appVersion() || null,
     dshVersion: DSH_VERSION.exec(instance.versionId)?.[1] ?? null,
@@ -43,5 +44,5 @@ export function makeRecoveryReport(
     errorCode: code ? parsePhlError(`[${code}] `).code : null,
     exitCode: Number.isInteger(exitCode) ? exitCode : null,
     pluginChecks,
-  }, null, 2)}`
+  }, null, 2))
 }

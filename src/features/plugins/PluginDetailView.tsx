@@ -1,3 +1,4 @@
+import { language, tr } from '@/i18n'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Github, Package2 } from 'lucide-react'
 import { openExternal } from '@/lib/desktop'
@@ -9,7 +10,7 @@ import { latestRelease, PLUGIN_CATEGORY_LABELS, type InstalledPlugin, type Plugi
 import { Badge, Button, Dropdown, Field, Select } from '@/components/ui'
 import { PageShell } from '@/components/layout/Page'
 import { InstanceTile } from '@/components/instance'
-import { AuthorBadge, PluginAvatar, Popularity, SourceBadge, TransferInline } from './visuals'
+import { pluginSummary, AuthorBadge, PluginAvatar, Popularity, SourceBadge, TransferInline } from './visuals'
 import { PluginMatrix } from './PluginMatrix'
 import { stableUpdateState } from './updateState'
 
@@ -31,7 +32,7 @@ export interface PluginDetailProps {
   onCreateInstance: () => void
 }
 
-const CHANNEL_LABELS = { stable: '稳定版', beta: '测试版', alpha: '开发版' } as const
+const CHANNEL_LABELS = { get stable() { return tr('稳定版') }, get beta() { return tr('测试版') }, get alpha() { return tr('开发版') } } as const
 
 export function PluginDetailView(props: PluginDetailProps) {
   const {
@@ -78,16 +79,16 @@ export function PluginDetailView(props: PluginDetailProps) {
   const requestedVersion = offerDefaultBranch ? 'HEAD' : choice?.version
   const updating = installed && choice?.channel === 'stable' &&
     stableUpdateState(installed.version, choice.version) === 'available'
-  const installLabel = offerDefaultBranch ? '安装默认分支（版本可能变化）'
-    : updating ? `更新到 ${selectedLabel}` : ('安装 ' + (selectedLabel ?? '')).trim()
+  const installLabel = offerDefaultBranch ? tr('安装默认分支（版本可能变化）')
+    : updating ? tr('更新到 {0}', selectedLabel) : (tr('安装') + ' ' + (selectedLabel ?? '')).trim()
 
   return (
     <PageShell
       title={
         <span className="flex items-center gap-2.5">
           <button
-            title="返回插件库"
-            aria-label="返回插件库"
+            title={tr('返回插件库')}
+            aria-label={tr('返回插件库')}
             onClick={() => setDetailId(null)}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-surface text-ink-muted ring-1 ring-inset ring-line transition-colors duration-150 hover:bg-surface-hover hover:text-ink"
           >
@@ -97,7 +98,7 @@ export function PluginDetailView(props: PluginDetailProps) {
             className="text-base text-ink-faint transition-colors duration-150 hover:text-ink"
             onClick={() => setDetailId(null)}
           >
-            插件库
+            {tr('插件库')}
           </button>
           <span className="text-base text-ink-faint/50">/</span>
           <span className="max-w-[320px] truncate text-lg font-medium text-ink">{detail.name}</span>
@@ -112,15 +113,15 @@ export function PluginDetailView(props: PluginDetailProps) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <h2 className="text-lg font-medium text-ink">{detail.name}</h2>
-                  {detail.official && <Badge tone="accent">官方</Badge>}
+                  {detail.official && <Badge tone="accent">{tr('官方')}</Badge>}
                   <SourceBadge plugin={detail} />
                   {detail.catalogs?.map((source) => <Badge key={source} tone="neutral">{source}</Badge>)}
                   <Badge tone="outline">
                     {PLUGIN_CATEGORY_LABELS[detail.category as PluginCategory] ?? detail.category}
                   </Badge>
                 </div>
-                <p className="mt-2 text-base leading-relaxed text-ink">{detail.summary}</p>
-                {detail.summaryEn && (
+                <p className="mt-2 text-base leading-relaxed text-ink">{pluginSummary(detail)}</p>
+                {language() === 'zh-CN' && detail.summaryEn && (
                   <p className="mt-1 text-sm leading-relaxed text-ink-faint">{detail.summaryEn}</p>
                 )}
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-ink-faint">
@@ -129,7 +130,7 @@ export function PluginDetailView(props: PluginDetailProps) {
                   {detail.addedAt && (
                     <>
                       <span className="text-ink-faint/50">·</span>
-                      <span>收录于 {formatDate(detail.addedAt)}</span>
+                      <span>{tr('收录于')} {formatDate(detail.addedAt)}</span>
                     </>
                   )}
                 </div>
@@ -141,7 +142,7 @@ export function PluginDetailView(props: PluginDetailProps) {
                         onClick={() => void openExternal(detail.repoUrl!)}
                       >
                         <Github size={12} />
-                        仓库主页
+                        {tr('仓库主页')}
                       </button>
                     )}
                     {detailNpmPkg && (
@@ -152,7 +153,7 @@ export function PluginDetailView(props: PluginDetailProps) {
                         }
                       >
                         <Package2 size={12} />
-                        npm 页面
+                        {tr('npm 页面')}
                       </button>
                     )}
                   </div>
@@ -170,18 +171,18 @@ export function PluginDetailView(props: PluginDetailProps) {
             if (shots.length === 0) return null
             return (
               <div className="mt-4">
-                <div className="text-sm font-medium text-ink">效果预览</div>
+                <div className="text-sm font-medium text-ink">{tr('效果预览')}</div>
                 <div className="mt-2 flex gap-3 overflow-x-auto pb-1">
                   {shots.map((src) => (
                     <button
                       key={src}
                       className="shrink-0 overflow-hidden rounded-lg bg-surface-sunken ring-1 ring-inset ring-line transition-shadow duration-200 hover:shadow-lift"
                       onClick={() => void openExternal(src)}
-                      title="点击查看原图"
+                      title={tr('点击查看原图')}
                     >
                       <img
                         src={src}
-                        alt={`${detail.name} 效果图`}
+                        alt={tr('{0} 效果图', detail.name)}
                         loading="lazy"
                         className="h-48 max-w-[420px] object-contain"
                         onError={(e) => {
@@ -192,7 +193,7 @@ export function PluginDetailView(props: PluginDetailProps) {
                   ))}
                 </div>
                 {!detail.screenshots?.length && (
-                  <div className="mt-1 text-xs text-ink-faint">来自插件仓库的 README</div>
+                  <div className="mt-1 text-xs text-ink-faint">{tr('来自插件仓库的 README')}</div>
                 )}
               </div>
             )
@@ -201,13 +202,13 @@ export function PluginDetailView(props: PluginDetailProps) {
 
         <div className="w-full shrink-0 xl:w-72">
           <div className="rounded-lg bg-surface p-4 ring-1 ring-inset ring-line">
-            <div className="text-sm font-medium text-ink">安装到</div>
+            <div className="text-sm font-medium text-ink">{tr('安装到')}</div>
             {instance ? (
               <>
                 <div className="mt-2 flex items-center gap-2">
                   <InstanceTile name={instance.name} hue={instance.hue} size={28} />
                   <Dropdown
-                    ariaLabel="安装到实例"
+                    ariaLabel={tr('安装到实例')}
                     className="min-w-0 flex-1"
                     value={scope}
                     onChange={setScope}
@@ -215,22 +216,22 @@ export function PluginDetailView(props: PluginDetailProps) {
                   />
                 </div>
                 <div className="mt-2 text-sm leading-relaxed text-ink-faint">
-                  插件只装入这个实例的 profile（{instance.profile}），不影响其他实例。
+                  {tr('插件只装入这个实例的 profile（')}{instance.profile}{tr('），不影响其他实例。')}
                 </div>
                 <div className="mt-3">
-                  {installedVersion && <Badge tone="neutral">当前版本 {installedVersion}</Badge>}
+                  {installedVersion && <Badge tone="neutral">{tr('当前版本')} {installedVersion}</Badge>}
                   {canChooseChannel && (
                     <div className="mt-2 space-y-2">
-                      <Field label="版本通道">
+                      <Field label={tr('版本通道')}>
                         <Select value={selection} onChange={(event) => setSelection(event.target.value)} disabled={installing || !channels?.length}>
-                          <option value="">{channels ? '请选择可用版本' : channelError ? '查询失败' : '正在查询版本…'}</option>
+                          <option value="">{channels ? tr('请选择可用版本') : channelError ? tr('查询失败') : tr('正在查询版本…')}</option>
                           {channels?.map((item) => (
                             <option key={item.channel} value={item.version}>{CHANNEL_LABELS[item.channel]} · {item.label}</option>
                           ))}
                         </Select>
                       </Field>
-                      {channelError && <div className="text-xs text-warn">版本查询失败。<Button size="xs" variant="ghost" onClick={() => setRequest((n) => n + 1)}>重试</Button></div>}
-                      {channels?.length === 0 && <p className="text-xs text-ink-faint">该来源暂无可选版本。</p>}
+                      {channelError && <div className="text-xs text-warn">{tr('版本查询失败。')}<Button size="xs" variant="ghost" onClick={() => setRequest((n) => n + 1)}>{tr('重试')}</Button></div>}
+                      {channels?.length === 0 && <p className="text-xs text-ink-faint">{tr('该来源暂无可选版本。')}</p>}
                     </div>
                   )}
                   {(installed || choice) && (
@@ -244,17 +245,17 @@ export function PluginDetailView(props: PluginDetailProps) {
                   <Button className="mt-2" variant="primary" block
                     disabled={installing || alreadyInstalled || (installed && isProtectedPlugin(installed)) || (canChooseChannel && !requestedVersion)}
                     onClick={() => onRequireInstance((target) => onInstall(target.id, requestedVersion, updating ? installed : undefined))}>
-                    {installing ? '正在安装…' : alreadyInstalled ? '已安装此版本' : installLabel}
+                    {installing ? tr('正在安装…') : alreadyInstalled ? tr('已安装此版本') : installLabel}
                   </Button>
                 </div>
               </>
             ) : (
               <>
                 <div className="mt-2 text-sm leading-relaxed text-ink-faint">
-                  插件必须装入某个实例的 profile。创建实例后回来，一键安装到这里。
+                  {tr('插件必须装入某个实例的 profile。创建实例后回来，一键安装到这里。')}
                 </div>
                 <Button variant="primary" block className="mt-3" onClick={onCreateInstance}>
-                  新建实例
+                  {tr('新建实例')}
                 </Button>
               </>
             )}
@@ -292,10 +293,10 @@ function PluginTechnicalInfo({ instanceId, installed, choice }: {
   return (
     <details className="mt-2 break-words text-xs leading-relaxed text-ink-faint"
       onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer">技术信息</summary>
-      <p className="mt-1">插件声明的 engines.dsh 范围，实际加载结果以 DSH 为准。</p>
-      {installed && <p>已装 {installed.version} · {range === undefined ? '正在读取…' : range || '未获取到声明'}</p>}
-      {choice && <p>所选 {choice.label} · {choice.dshRange || '未获取到声明'}</p>}
+      <summary className="cursor-pointer">{tr('技术信息')}</summary>
+      <p className="mt-1">{tr('插件声明的 engines.dsh 范围，实际加载结果以 DSH 为准。')}</p>
+      {installed && <p>{tr('已装')} {installed.version} · {range === undefined ? tr('正在读取…') : range || tr('未获取到声明')}</p>}
+      {choice && <p>{tr('所选')} {choice.label} · {choice.dshRange || tr('未获取到声明')}</p>}
     </details>
   )
 }

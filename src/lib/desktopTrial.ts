@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type { RemoteInstanceRecord } from './desktopInstances'
@@ -129,7 +130,7 @@ export interface TrialUpgradeReport {
 
 export async function trialUpgradeReport(instanceId: string, bootFailed?: boolean): Promise<TrialUpgradeReport> {
   if (!isDesktop) {
-    throw new Error('升级报告仅在桌面应用内可用（浏览器模式没有真实副本）')
+    throw new Error(tr('升级报告仅在桌面应用内可用（浏览器模式没有真实副本）'))
   }
   return invoke<TrialUpgradeReport>('trial_upgrade_report', { instanceId, bootFailed })
 }

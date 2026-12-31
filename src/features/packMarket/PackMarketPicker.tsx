@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useState } from 'react'
 import { Button, Card, Input } from '@/components/ui'
 import { listPackMarket, type MarketCatalog } from '@/lib/desktopPackMarket'
@@ -30,29 +31,29 @@ export function PackMarketPicker() {
   )
 
   return (
-    <section className="mt-4 space-y-3" aria-label="PackMarket 整合包">
+    <section className="mt-4 space-y-3" aria-label={tr('PackMarket 整合包')}>
       <Card className="space-y-2 p-4">
-        <h2 className="text-base font-semibold text-ink">社区整合包 · PackMarket</h2>
+        <h2 className="text-base font-semibold text-ink">{tr('社区整合包 · PackMarket')}</h2>
         <p className="text-sm text-ink-muted">
-          目录不是推荐，只展示本版可尝试预览的包。下载后会核对文件，再让你决定是否安装。
+          {tr('目录不是推荐，只展示本版可尝试预览的包。下载后会核对文件，再让你决定是否安装。')}
         </p>
         <Button variant="secondary" onClick={() => void load()} disabled={waiting}>
-          {waiting ? '正在读取目录…' : catalog ? '刷新目录' : '浏览社区目录'}
+          {waiting ? tr('正在读取目录…') : catalog ? tr('刷新目录') : tr('浏览社区目录')}
         </Button>
       </Card>
-      {error && <p className="text-sm text-ink" role="alert">{error}。仍可选择本地整合包。</p>}
+      {error && <p className="text-sm text-ink" role="alert">{error}{tr('。仍可选择本地整合包。')}</p>}
       {catalog && (
         <>
           <Input
-            aria-label="筛选社区整合包"
-            placeholder="按名称、发布者或版本筛选"
+            aria-label={tr('筛选社区整合包')}
+            placeholder={tr('按名称、发布者或版本筛选')}
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
           {catalog.excluded > 0 && (
-            <p className="text-xs text-ink-muted">有 {catalog.excluded} 项不符合本版预览范围，未列出。</p>
+            <p className="text-xs text-ink-muted">{tr('有')} {catalog.excluded} {tr('项不符合本版预览范围，未列出。')}</p>
           )}
-          {rows.length === 0 && <p className="text-sm text-ink-muted">没有匹配的整合包。</p>}
+          {rows.length === 0 && <p className="text-sm text-ink-muted">{tr('没有匹配的整合包。')}</p>}
           <ul className="space-y-2">
             {rows.map((pack) => (
               <li key={pack.id}>
@@ -65,7 +66,7 @@ export function PackMarketPicker() {
                     </p>
                   </div>
                   <Button variant="secondary" disabled={waiting} onClick={() => void pickMarketPack(pack)}>
-                    下载并预览
+                    {tr('下载并预览')}
                   </Button>
                 </Card>
               </li>

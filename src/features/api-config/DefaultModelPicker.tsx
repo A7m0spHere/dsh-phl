@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /** The agent default-model picker for a binding. */
 import { ApiDefaultModel, ApiProvider } from '@/types'
 import { Select } from '@/components/ui'
@@ -26,7 +27,7 @@ export function DefaultModelPicker({
         }}
         className="w-[160px]"
       >
-        <option value="">未选择</option>
+        <option value="">{tr('未选择')}</option>
         {providers.map((p) => (
           <option key={p.id} value={p.name}>
             {p.name}
@@ -39,7 +40,7 @@ export function DefaultModelPicker({
           onChange={(e) => value && onChange({ ...value, model: e.target.value })}
           className="w-[200px]"
         >
-          {provider.models.length === 0 && <option value="">（无模型清单）</option>}
+          {provider.models.length === 0 && <option value="">{tr('（无模型清单）')}</option>}
           {provider.models.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}

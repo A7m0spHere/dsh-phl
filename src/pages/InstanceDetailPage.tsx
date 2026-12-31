@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { nodeVerdict, runtimeConflict } from '@/lib/nodeCompatibility'
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -78,7 +79,7 @@ export function InstanceDetailPanel({ id }: { id: string }) {
 
   return (
     <PanelShell>
-      <PanelGroup title="所有实例">
+      <PanelGroup title={tr('所有实例')}>
         {instances.map((i) => (
           <PanelItem
             key={i.id}
@@ -106,12 +107,12 @@ export function InstanceDetailPanel({ id }: { id: string }) {
       {instance && (
         <>
           <PanelDivider />
-          <PanelGroup title="环境摘要">
-            <PanelStat label="DSH" value={version?.name ?? '未知'} />
-            <PanelStat label="Runtime" value={runtime?.name ?? '未知'} />
-            <PanelStat label="插件" value={instance.plugins.length} />
-            <PanelStat label="端口" value={`:${instance.port}`} />
-            <PanelStat label="占用" value={formatBytes(instance.diskUsage)} />
+          <PanelGroup title={tr('环境摘要')}>
+            <PanelStat label="DSH" value={version?.name ?? tr('未知')} />
+            <PanelStat label="Runtime" value={runtime?.name ?? tr('未知')} />
+            <PanelStat label={tr('插件')} value={instance.plugins.length} />
+            <PanelStat label={tr('端口')} value={`:${instance.port}`} />
+            <PanelStat label={tr('占用')} value={formatBytes(instance.diskUsage)} />
           </PanelGroup>
         </>
       )}
@@ -218,7 +219,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
       const current = useInstanceStore.getState().byId(instance.id)
       const { id, versionId, runtimeId } = edit.baseline
       if (current?.id === id && current.versionId === versionId && current.runtimeId === runtimeId) return true
-      toast({ kind: 'warn', title: '实例绑定已改变', message: '请退出当前编辑，再打开配置后重选版本和 Runtime。' })
+      toast({ kind: 'warn', title: tr('实例绑定已改变'), message: tr('请退出当前编辑，再打开配置后重选版本和 Runtime。') })
       return false
     }
     if (!bindingStillCurrent()) return
@@ -229,15 +230,15 @@ export function InstanceDetailPage({ id }: { id: string }) {
     if (!edit.autoPort && (!Number.isInteger(edit.port) || edit.port < MIN_WEB_PORT || edit.port > 65535)) {
       toast({
         kind: 'error',
-        title: '端口不可用',
-        message: `端口必须是 ${MIN_WEB_PORT}–65535 之间的整数，或改用自动分配。`,
+        title: tr('端口不可用'),
+        message: tr('端口必须是 {0}–65535 之间的整数，或改用自动分配。', MIN_WEB_PORT),
       })
       return
     }
     const bindingChanged = (resolveBoundVersion(versions, instance.versionId)?.id ?? instance.versionId) !== edit.versionId ||
       instance.runtimeId !== edit.runtimeId
     if (bindingChanged && editConflict) {
-      toast({ kind: 'error', title: 'Runtime 与 DSH 版本不匹配', message: editConflict })
+      toast({ kind: 'error', title: tr('Runtime 与 DSH 版本不匹配'), message: editConflict })
       return
     }
     setSaving(true)
@@ -265,8 +266,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
     setEditing(false)
     toast({
       kind: 'success',
-      title: '实例配置已更新',
-      message: bindingChanged && canBackUpBinding ? '已保留更新前的恢复快照，下次启动时生效。' : '下次启动时生效。',
+      title: tr('实例配置已更新'),
+      message: bindingChanged && canBackUpBinding ? tr('已保留更新前的恢复快照，下次启动时生效。') : tr('下次启动时生效。'),
     })
   }
 
@@ -278,13 +279,13 @@ export function InstanceDetailPage({ id }: { id: string }) {
 
   if (!instance) {
     return (
-      <PageShell title="实例不存在">
+      <PageShell title={tr('实例不存在')}>
         <EmptyState
-          title="找不到这个实例"
-          description="它可能已经被删除了。"
+          title={tr('找不到这个实例')}
+          description={tr('它可能已经被删除了。')}
           action={
             <Button variant="primary" onClick={() => navigate({ name: 'instances' })}>
-              返回实例列表
+              {tr('返回实例列表')}
             </Button>
           }
         />
@@ -305,7 +306,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
 
   const copy = (text: string, label: string) => {
     void navigator.clipboard?.writeText(text)
-    toast({ kind: 'info', title: `已复制${label}`, message: text, duration: 2400 })
+    toast({ kind: 'info', title: tr('已复制{0}', label), message: text, duration: 2400 })
   }
 
   return (
@@ -323,25 +324,25 @@ export function InstanceDetailPage({ id }: { id: string }) {
             <div className="flex items-center gap-2.5">
               <span className="truncate">{instance.name}</span>
               <StatusPill status={status} startedAt={state.startedAt} />
-              {state.safeMode && (running || busy) && <Badge tone="warn">安全模式</Badge>}
+              {state.safeMode && (running || busy) && <Badge tone="warn">{tr('安全模式')}</Badge>}
               {state.lastExit && (
                 <Tooltip
-                  content={`进程异常退出（退出码 ${state.lastExit.code ?? '未知'}，运行 ${state.lastExit.ranFor}s）；日志在实例目录 logs/ 下，下次启动后消失`}
+                  content={tr('进程异常退出（退出码 {0}，运行 {1}s）；日志在实例目录 logs/ 下，下次启动后消失', state.lastExit.code ?? tr('未知'), state.lastExit.ranFor)}
                 >
-                  <Badge tone="danger">上次退出 {state.lastExit.code ?? '?'}</Badge>
+                  <Badge tone="danger">{tr('上次退出')} {state.lastExit.code ?? '?'}</Badge>
                 </Tooltip>
               )}
               {instance?.managementMode === 'external' && (
-                  <Tooltip content="DSH_HOME 在你的目录下，PHL 负责启动与查看；写操作被禁用。">
-                  <Badge tone="warn">原地接入</Badge>
+                  <Tooltip content={tr('DSH_HOME 在你的目录下，PHL 负责启动与查看；写操作被禁用。')}>
+                  <Badge tone="warn">{tr('原地接入')}</Badge>
                 </Tooltip>
               )}
               {instance?.source === 'adopted' && instance?.managementMode === 'managed-copy' && (
-                <Badge tone="neutral">接入的副本</Badge>
+                <Badge tone="neutral">{tr('接入的副本')}</Badge>
               )}
             </div>
             <div className="mt-1 truncate text-base font-normal text-ink-muted">
-              {instance.note ?? '没有备注'}
+              {instance.note ?? tr('没有备注')}
             </div>
           </div>
         </div>
@@ -352,13 +353,13 @@ export function InstanceDetailPage({ id }: { id: string }) {
             <Tooltip content={`localhost:${state.activePort ?? instance.port}`}>
               <Button variant="secondary" onClick={actions.openWebUI}>
                 <ExternalLink size={13} />
-                打开 WebUI
+                {tr('打开 WebUI')}
               </Button>
             </Tooltip>
           )}
           {running && (
-            <Tooltip content="在浏览器中打开">
-              <IconButton label="在浏览器中打开" variant="ghost" onClick={actions.openWebUIInBrowser}>
+            <Tooltip content={tr('在浏览器中打开')}>
+              <IconButton label={tr('在浏览器中打开')} variant="ghost" onClick={actions.openWebUIInBrowser}>
                 <Globe size={14} />
               </IconButton>
             </Tooltip>
@@ -377,19 +378,19 @@ export function InstanceDetailPage({ id }: { id: string }) {
           >
             {running ? (
               <>
-                <Square size={13} /> 停止
+                <Square size={13} /> {tr('停止')}
               </>
             ) : busy ? (
               <>
-                <X size={13} /> 取消
+                <X size={13} /> {tr('取消')}
               </>
             ) : failed ? (
               <>
-                <RotateCcw size={13} /> {state.safeMode ? '正常启动' : '重试'}
+                <RotateCcw size={13} /> {state.safeMode ? tr('正常启动') : tr('重试')}
               </>
             ) : (
               <>
-                <Play size={13} className="fill-current" /> 启动
+                <Play size={13} className="fill-current" /> {tr('启动')}
               </>
             )}
           </Button>
@@ -422,8 +423,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
       <RecoveryPendingNotices instance={instance} />
 
       {running && state.safeMode && (
-        <Notice tone="warn" title="正在使用安全模式" className="mb-4">
-          本次使用 DSH 随包组件、临时设置与工作目录。停止后会清理临时目录，你可以修复原配置并重试普通启动。
+        <Notice tone="warn" title={tr('正在使用安全模式')} className="mb-4">
+          {tr('本次使用 DSH 随包组件、临时设置与工作目录。停止后会清理临时目录，你可以修复原配置并重试普通启动。')}
         </Notice>
       )}
 
@@ -439,39 +440,39 @@ export function InstanceDetailPage({ id }: { id: string }) {
         {/* ---- 环境 ---- */}
         <motion.div variants={riseItem}>
           <SectionCard
-            title="运行环境"
+            title={tr('运行环境')}
             icon={<Terminal size={14} />}
             extra={
               editing ? (
                 <>
                   <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>
-                    取消
+                    {tr('取消')}
                   </Button>
                   <Button size="xs" variant="primary" disabled={saving || !!snapshotOp} onClick={() => void saveEdit()}>
-                    {saving ? '保存中…' : '保存'}
+                    {saving ? tr('保存中…') : tr('保存')}
                   </Button>
                 </>
               ) : (
                 <div className="flex items-center gap-1">
                   <Button size="xs" variant="quiet" onClick={() => useEnvCompareStore.getState().open(instance.id)}>
-                    <GitCompare size={11} /> 比较环境
+                    <GitCompare size={11} /> {tr('比较环境')}
                   </Button>
                   {instance.managementMode !== 'external' && (
-                    <Tooltip content="复制到隔离副本试用新版本，原实例不受影响">
+                    <Tooltip content={tr('复制到隔离副本试用新版本，原实例不受影响')}>
                       <Button
                         size="xs"
                         variant="quiet"
                         onClick={() => useTrialWizardStore.getState().open(instance.id)}
                       >
                         <FlaskConical size={11} />
-                        试升级
+                        {tr('试升级')}
                       </Button>
                     </Tooltip>
                   )}
-                  <Tooltip content={running || busy ? '停止实例后才能修改绑定' : '修改版本、Runtime 与端口'}>
+                  <Tooltip content={running || busy ? tr('停止实例后才能修改绑定') : tr('修改版本、Runtime 与端口')}>
                     <Button size="xs" variant="ghost" onClick={beginEdit} disabled={running || busy}>
                       <Pencil size={11} />
-                      编辑
+                      {tr('编辑')}
                     </Button>
                   </Tooltip>
                 </div>
@@ -489,8 +490,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
                   className="grid gap-4 md:grid-cols-2"
                 >
                   <Field
-                    label="DSH 版本"
-                    hint="直接切换前建议先用「试升级」在隔离副本验证，原实例不受影响"
+                    label={tr('DSH 版本')}
+                    hint={tr('直接切换前建议先用「试升级」在隔离副本验证，原实例不受影响')}
                   >
                     <Select
                       value={edit.versionId}
@@ -503,13 +504,13 @@ export function InstanceDetailPage({ id }: { id: string }) {
                           empty mystery. */}
                       {!versions.some((v) => v.id === edit.versionId) && (
                         <option value={edit.versionId}>
-                          {edit.versionId ? `当前绑定：${edit.versionId}（未识别）` : '未绑定版本'}
+                          {edit.versionId ? tr('当前绑定：{0}（未识别）', edit.versionId) : tr('未绑定版本')}
                         </option>
                       )}
                       {versions.map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.name}
-                          {v.state.kind === 'installed' ? '' : '（未安装）'}
+                          {v.state.kind === 'installed' ? '' : tr('（未安装）')}
                         </option>
                       ))}
                     </Select>
@@ -526,7 +527,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                       {runtimes.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.name} (v{r.version})
-                          {r.state.kind === 'installed' ? '' : ' — 未安装'}
+                          {r.state.kind === 'installed' ? '' : ' ' + tr('— 未安装')}
                         </option>
                       ))}
                     </Select>
@@ -534,12 +535,12 @@ export function InstanceDetailPage({ id }: { id: string }) {
 
                   <Field
                     label="Profile"
-                    hint="PHL 以 `dsh web` 启动实例，Profile 固定为 web，不可修改"
+                    hint={tr('PHL 以 `dsh web` 启动实例，Profile 固定为 web，不可修改')}
                   >
                     <Input value="web" readOnly disabled />
                   </Field>
 
-                  <Field label="端口" hint={edit.autoPort ? '启动时自动选择空闲端口' : undefined}>
+                  <Field label={tr('端口')} hint={edit.autoPort ? tr('启动时自动选择空闲端口') : undefined}>
                     <div className="flex items-center gap-3">
                       <Input
                         type="number"
@@ -552,11 +553,11 @@ export function InstanceDetailPage({ id }: { id: string }) {
                         className="flex-1"
                       />
                       <span className="flex shrink-0 items-center gap-2 text-sm text-ink-muted">
-                        自动
+                        {tr('自动')}
                         <Switch
                           checked={edit.autoPort}
                           onChange={(v) => setEdit({ ...edit, autoPort: v })}
-                          label="自动分配端口"
+                          label={tr('自动分配端口')}
                         />
                       </span>
                     </div>
@@ -573,20 +574,20 @@ export function InstanceDetailPage({ id }: { id: string }) {
                 >
               <div>
                 <DataRow
-                  label="DSH 版本"
+                  label={tr('DSH 版本')}
                   value={
                     <span className="flex items-center gap-2">
-                      {version?.name ?? (instance.versionId || '未绑定版本')}
+                      {version?.name ?? (instance.versionId || tr('未绑定版本'))}
                       {version ? (
                         version.state.kind === 'installed' ? (
-                          <Badge tone="ok">已安装</Badge>
+                          <Badge tone="ok">{tr('已安装')}</Badge>
                         ) : isVersionBusy(version) ? (
-                          <Badge tone="warn">安装中</Badge>
+                          <Badge tone="warn">{tr('安装中')}</Badge>
                         ) : (
-                          <Badge tone="warn">未安装</Badge>
+                          <Badge tone="warn">{tr('未安装')}</Badge>
                         )
                       ) : (
-                        <Badge tone="warn">未绑定</Badge>
+                        <Badge tone="warn">{tr('未绑定')}</Badge>
                       )}
                       {version?.legacy && <Badge tone="neutral">Legacy</Badge>}
                     </span>
@@ -598,8 +599,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
                     <span className="flex items-center gap-2">
                       {runtime?.name ?? instance.runtimeId}
                       <span className="font-mono text-sm text-ink-faint">v{runtime?.version}</span>
-                      {nodeStatus === 'mismatch' && <Badge tone="warn">版本不匹配</Badge>}
-                      {nodeStatus === 'unknown' && <Badge tone="neutral">未验证</Badge>}
+                      {nodeStatus === 'mismatch' && <Badge tone="warn">{tr('版本不匹配')}</Badge>}
+                      {nodeStatus === 'unknown' && <Badge tone="neutral">{tr('未验证')}</Badge>}
                     </span>
                   }
                 />
@@ -622,27 +623,27 @@ export function InstanceDetailPage({ id }: { id: string }) {
                 )}
                 {instance.managementMode === 'external' && (
                   <p className="mt-1 text-xs leading-relaxed text-ink-faint">
-                    原地接入：源 DSH 自带的可执行程序不在 PHL 管理范围内，其版本也不会被读取；启动时由上方绑定的版本运行这份环境。
+                    {tr('原地接入：源 DSH 自带的可执行程序不在 PHL 管理范围内，其版本也不会被读取；启动时由上方绑定的版本运行这份环境。')}
                   </p>
                 )}
               </div>
               <div>
                 <DataRow
-                  label="端口"
+                  label={tr('端口')}
                   value={
                     <span className="flex items-center gap-2">
                       {instance.port ? (
                         <Chip>:{instance.port}</Chip>
                       ) : (
-                        <span className="text-sm text-ink-faint">未分配</span>
+                        <span className="text-sm text-ink-faint">{tr('未分配')}</span>
                       )}
-                      {instance.autoPort && <span className="text-sm text-ink-faint">自动分配</span>}
+                      {instance.autoPort && <span className="text-sm text-ink-faint">{tr('自动分配')}</span>}
                     </span>
                   }
                   action={
-                    <Tooltip content="复制地址">
+                    <Tooltip content={tr('复制地址')}>
                       <IconButton
-                        label="复制地址"
+                        label={tr('复制地址')}
                         size="xs"
                         variant="ghost"
                         onClick={actions.copyPort}
@@ -653,17 +654,17 @@ export function InstanceDetailPage({ id }: { id: string }) {
                   }
                 />
                 <DataRow
-                  label="进程"
+                  label={tr('进程')}
                   value={
                     running && state.pid ? (
                       <span className="num">PID {state.pid}</span>
                     ) : (
-                      <span className="text-ink-faint">未运行</span>
+                      <span className="text-ink-faint">{tr('未运行')}</span>
                     )
                   }
                 />
                 <DataRow
-                  label="本次运行"
+                  label={tr('本次运行')}
                   value={
                     running ? (
                       <InstanceUptime startedAt={state.startedAt} />
@@ -682,13 +683,13 @@ export function InstanceDetailPage({ id }: { id: string }) {
         {/* ---- 隔离路径 ---- */}
         <motion.div variants={riseItem}>
           <SectionCard
-            title="隔离路径"
+            title={tr('隔离路径')}
             icon={<FolderOpen size={14} />}
             collapsible
             defaultOpen={false}
             extra={
               <Button size="xs" variant="ghost" onClick={actions.revealFolder}>
-                打开目录
+                {tr('打开目录')}
               </Button>
             }
           >
@@ -697,9 +698,9 @@ export function InstanceDetailPage({ id }: { id: string }) {
               value={instance.dshHome}
               mono
               action={
-                <Tooltip content="复制">
+                <Tooltip content={tr('复制')}>
                   <IconButton
-                    label="复制"
+                    label={tr('复制')}
                     size="xs"
                     variant="ghost"
                     onClick={() => copy(instance.dshHome, 'DSH_HOME')}
@@ -714,12 +715,12 @@ export function InstanceDetailPage({ id }: { id: string }) {
               value={instance.workspace}
               mono
               action={
-                <Tooltip content="复制">
+                <Tooltip content={tr('复制')}>
                   <IconButton
-                    label="复制"
+                    label={tr('复制')}
                     size="xs"
                     variant="ghost"
-                    onClick={() => copy(instance.workspace, 'Workspace 路径')}
+                    onClick={() => copy(instance.workspace, tr('Workspace 路径'))}
                   >
                     <Copy size={11} />
                   </IconButton>
@@ -727,17 +728,17 @@ export function InstanceDetailPage({ id }: { id: string }) {
               }
             />
             <DataRow
-              label="启动参数"
+              label={tr('启动参数')}
               value={
                 instance.args.length ? (
                   <span className="font-mono text-sm">{instance.args.join(' ')}</span>
                 ) : (
-                  <span className="text-ink-faint">无</span>
+                  <span className="text-ink-faint">{tr('无')}</span>
                 )
               }
             />
             <DataRow
-              label="环境变量"
+              label={tr('环境变量')}
               value={
                 Object.keys(instance.env).length ? (
                   <span className="flex flex-wrap gap-1.5">
@@ -748,7 +749,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                     ))}
                   </span>
                 ) : (
-                  <span className="text-ink-faint">继承默认值</span>
+                  <span className="text-ink-faint">{tr('继承默认值')}</span>
                 )
               }
             />
@@ -758,29 +759,29 @@ export function InstanceDetailPage({ id }: { id: string }) {
         {/* ---- 数据：会话真源在 DSH，这里只提供迁移视角 ---- */}
         <motion.div variants={riseItem}>
           <SectionCard
-            title="会话"
+            title={tr('会话')}
             icon={<MessageSquare size={14} />}
-            description="可在 WebUI 继续对话。"
+            description={tr('可在 WebUI 继续对话。')}
           >
             <DataRow
-              label="历史对话"
+              label={tr('历史对话')}
               value={
                 sessionCount === null ? (
-                  <span className="text-ink-faint">{isDesktopFlag ? '统计中…' : '桌面端可查'}</span>
+                  <span className="text-ink-faint">{isDesktopFlag ? tr('统计中…') : tr('桌面端可查')}</span>
                 ) : (
-                  `${sessionCount} 条`
+                  tr('{0} 条', sessionCount)
                 )
               }
             />
             {instance.adoptedFrom && (
               <DataRow
-                label="来源"
+                label={tr('来源')}
                 value={
                   <span className="text-sm">
-                    {instance.adoptedFrom.mode === 'external' ? '原地接入' : '接入副本'}：
+                    {instance.adoptedFrom.mode === 'external' ? tr('原地接入') : tr('接入副本')}{tr('：')}
                     {instance.adoptedFrom.dshHome}
                     {instance.adoptedFrom.detectedVersion
-                      ? `（DSH ${instance.adoptedFrom.detectedVersion}）`
+                      ? tr('（DSH {0}）', instance.adoptedFrom.detectedVersion)
                       : ''}
                   </span>
                 }
@@ -788,12 +789,12 @@ export function InstanceDetailPage({ id }: { id: string }) {
             )}
             {instance.managementMode === 'external' && (
               <p className="mt-1 text-xs text-ink-faint">
-                原地接入的会话数据始终保存在你自己的 DSH_HOME；「移除实例登记」只会移除 PHL 中的记录。
+                {tr('原地接入的会话数据始终保存在你自己的 DSH_HOME；「移除实例登记」只会移除 PHL 中的记录。')}
               </p>
             )}
             {isDesktopFlag && (
               <details className="mt-1 text-sm text-ink-muted">
-                <summary className="cursor-pointer">复制会话到其他实例</summary>
+                <summary className="cursor-pointer">{tr('复制会话到其他实例')}</summary>
                 <SessionCopyPanel
                   instanceId={instance.id}
                   onCopied={() => setSessionCountTick((t) => t + 1)}
@@ -811,16 +812,16 @@ export function InstanceDetailPage({ id }: { id: string }) {
         {/* ---- 插件 ---- */}
         <motion.div variants={riseItem}>
           <SectionCard
-            title="插件"
+            title={tr('插件')}
             icon={<Plug size={14} />}
-            description={`${instance.plugins.filter((p) => p.enabled).length} / ${instance.plugins.length} 已启用`}
+            description={tr('{0} / {1} 已启用', instance.plugins.filter((p) => p.enabled).length, instance.plugins.length)}
             collapsible
             defaultOpen={false}
             extra={
               <>
-                {outdatedCount > 0 && <Badge tone="accent">{outdatedCount} 个可更新</Badge>}
+                {outdatedCount > 0 && <Badge tone="accent">{tr('{0} 个可更新', outdatedCount)}</Badge>}
                 <Button size="xs" variant="ghost" onClick={() => openPlugins('installed')}>
-                  管理插件
+                  {tr('管理插件')}
                 </Button>
               </>
             }
@@ -829,11 +830,11 @@ export function InstanceDetailPage({ id }: { id: string }) {
             {pluginRows.length === 0 ? (
               <EmptyState
                 compact
-                title="这个实例还没有插件"
-                description="插件安装在实例内部，不会影响其他实例。"
+                title={tr('这个实例还没有插件')}
+                description={tr('插件安装在实例内部，不会影响其他实例。')}
                 action={
                   <Button size="sm" variant="secondary" onClick={() => openPlugins('registry')}>
-                    浏览插件
+                    {tr('浏览插件')}
                   </Button>
                 }
               />
@@ -858,13 +859,13 @@ export function InstanceDetailPage({ id }: { id: string }) {
                     >
                       {p.name}
                     </span>
-                    {p.linked && <Badge tone="accent">本地链接</Badge>}
+                    {p.linked && <Badge tone="accent">{tr('本地链接')}</Badge>}
                     {p.outdated && <Badge tone="accent">→ {p.newest}</Badge>}
                     <span className="num w-14 shrink-0 text-right font-mono text-sm text-ink-faint">
                       {p.version}
                     </span>
                     {p.manageable === false ? (
-                      <Tooltip content="该插件由 DSH bundle 层管理；请在 DSH profile 中修改。">
+                      <Tooltip content={tr('该插件由 DSH bundle 层管理；请在 DSH profile 中修改。')}>
                         <Badge tone="neutral">DSH bundle</Badge>
                       </Tooltip>
                     ) : (
@@ -872,7 +873,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                         checked={p.enabled}
                         disabled={!p.canToggle}
                         onChange={(v) => void setPluginEnabled(instance.id, p, v)}
-                        label={`启用 ${p.name}`}
+                        label={tr('启用 {0}', p.name)}
                       />
                     )}
                   </li>
@@ -890,20 +891,20 @@ export function InstanceDetailPage({ id }: { id: string }) {
         {/* ---- 快照 ---- */}
         <motion.div variants={riseItem}>
           <SectionCard
-            title="快照"
+            title={tr('快照')}
             icon={<Camera size={14} />}
-            description={`${instance.snapshots.length} 个`}
+            description={tr('{0} 个', instance.snapshots.length)}
             collapsible
             defaultOpen={instance.snapshots.length > 0}
             extra={
-              <Tooltip content={running || busy ? '请先停止实例，再创建快照' : ''}>
+              <Tooltip content={running || busy ? tr('请先停止实例，再创建快照') : ''}>
                 <Button
                   size="xs"
                   variant="ghost"
                   disabled={!!snapshotOp || running || busy}
                   onClick={actions.snapshot}
                 >
-                  {snapshotOp === 'create' ? '创建中…' : '创建快照'}
+                  {snapshotOp === 'create' ? tr('创建中…') : tr('创建快照')}
                 </Button>
               </Tooltip>
             }
@@ -914,8 +915,8 @@ export function InstanceDetailPage({ id }: { id: string }) {
                 <div className="mt-1.5 flex items-center justify-between text-sm text-ink-faint">
                   <span>
                     {snapshotOp === 'restore'
-                      ? '正在还原 dsh-home…（交换阶段不可取消）'
-                      : '正在复制 dsh-home…'}
+                      ? tr('正在还原 dsh-home…（交换阶段不可取消）')
+                      : tr('正在复制 dsh-home…')}
                   </span>
                   <span className="flex items-center gap-2">
                     <span className="num">
@@ -923,7 +924,7 @@ export function InstanceDetailPage({ id }: { id: string }) {
                       {formatBytes(snapshotTransfer.bytesTotal)}
                     </span>
                     <Button size="xs" variant="ghost" onClick={() => cancelSnapshot(instance.id)}>
-                      取消
+                      {tr('取消')}
                     </Button>
                   </span>
                 </div>
@@ -932,17 +933,17 @@ export function InstanceDetailPage({ id }: { id: string }) {
             {instance.snapshots.length === 0 ? (
               <EmptyState
                 compact
-                title="还没有快照"
-                description="快照会记录当前的 DSH 版本、Runtime、插件与配置。回滚只替换 dsh-home（插件与配置），会话与附件保留现网，也不会改变实例引用的 DSH 与 Runtime。"
+                title={tr('还没有快照')}
+                description={tr('快照会记录当前的 DSH 版本、Runtime、插件与配置。回滚只替换 dsh-home（插件与配置），会话与附件保留现网，也不会改变实例引用的 DSH 与 Runtime。')}
                 action={
-                  <Tooltip content={running || busy ? '请先停止实例，再创建快照' : ''}>
+                  <Tooltip content={running || busy ? tr('请先停止实例，再创建快照') : ''}>
                     <Button
                       size="sm"
                       variant="secondary"
                       disabled={running || busy}
                       onClick={actions.snapshot}
                     >
-                      创建第一个快照
+                      {tr('创建第一个快照')}
                     </Button>
                   </Tooltip>
                 }
@@ -959,11 +960,11 @@ export function InstanceDetailPage({ id }: { id: string }) {
                       <div className="mt-0.5 text-sm text-ink-faint">
                         {formatDateTime(snap.createdAt)} · DSH{' '}
                         {versions.find((v) => v.id === snap.versionId)?.name} · {snap.pluginCount}{' '}
-                        插件 · {formatBytes(snap.size)}
+                        {tr('插件 ·')} {formatBytes(snap.size)}
                       </div>
                     </div>
                     <div className="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover/snap:opacity-100">
-                      <Tooltip content={running || busy ? '请先停止实例，再回滚' : ''}>
+                      <Tooltip content={running || busy ? tr('请先停止实例，再回滚') : ''}>
                         <Button
                           size="xs"
                           variant="secondary"
@@ -973,21 +974,21 @@ export function InstanceDetailPage({ id }: { id: string }) {
                           }
                           onClick={() => void confirmRestoreSnapshot(instance.id, snap)}
                         >
-                          回滚
+                          {tr('回滚')}
                         </Button>
                       </Tooltip>
-                      <Tooltip content="删除快照">
+                      <Tooltip content={tr('删除快照')}>
                         <IconButton
-                          label="删除快照"
+                          label={tr('删除快照')}
                           size="xs"
                           variant="ghost"
                           disabled={!!deletingSnapshots[`${instance.id}:${snap.id}`] || !!snapshotOp}
                           onClick={async () => {
                             const ok = await confirm({
-                              title: '删除快照',
-                              message: `删除「${snap.label}」？快照目录会从磁盘移除，不可恢复。`,
+                              title: tr('删除快照'),
+                              message: tr('删除「{0}」？快照目录会从磁盘移除，不可恢复。', snap.label),
                               tone: 'danger',
-                              confirmLabel: '删除',
+                              confirmLabel: tr('删除'),
                             })
                             if (ok) await deleteSnapshot(instance.id, snap.id)
                           }}
@@ -1007,15 +1008,15 @@ export function InstanceDetailPage({ id }: { id: string }) {
         <motion.div variants={riseItem}>
           <RecentOperations instanceId={instance.id} />
 
-          <SectionCard title="统计" collapsible defaultOpen={false}>
+          <SectionCard title={tr('统计')} collapsible defaultOpen={false}>
             <div className="grid gap-x-8 md:grid-cols-2">
               <div>
-                <DataRow label="创建于" value={formatDateTime(instance.createdAt)} />
-                <DataRow label="最近运行" value={formatRelative(instance.lastRunAt)} />
+                <DataRow label={tr('创建于')} value={formatDateTime(instance.createdAt)} />
+                <DataRow label={tr('最近运行')} value={formatRelative(instance.lastRunAt)} />
               </div>
               <div>
-                <DataRow label="累计运行" value={formatDuration(instance.totalRuntime)} />
-                <DataRow label="磁盘占用" value={formatBytes(instance.diskUsage)} />
+                <DataRow label={tr('累计运行')} value={formatDuration(instance.totalRuntime)} />
+                <DataRow label={tr('磁盘占用')} value={formatBytes(instance.diskUsage)} />
               </div>
             </div>
           </SectionCard>

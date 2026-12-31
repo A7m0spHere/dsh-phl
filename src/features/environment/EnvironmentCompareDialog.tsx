@@ -1,3 +1,5 @@
+import { reportText } from '@/i18n/reports'
+import { tr } from '@/i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ClipboardCopy, GitCompare, X } from 'lucide-react'
@@ -11,11 +13,11 @@ import type { EnvironmentDiff, EnvironmentDiffItem } from '@/lib/desktop'
 import { useEnvCompareStore } from './compareStore'
 
 const STATE_BADGE: Record<EnvironmentDiffItem['state'], { tone: 'neutral' | 'warn' | 'accent' | 'danger' | 'ok'; label: string }> = {
-  same: { tone: 'neutral', label: '相同' },
-  different: { tone: 'warn', label: '不同' },
-  'left-only': { tone: 'danger', label: '仅左侧' },
-  'right-only': { tone: 'accent', label: '仅右侧' },
-  unknown: { tone: 'danger', label: '未知' },
+  same: { tone: 'neutral', get label() { return tr('相同') } },
+  different: { tone: 'warn', get label() { return tr('不同') } },
+  'left-only': { tone: 'danger', get label() { return tr('仅左侧') } },
+  'right-only': { tone: 'accent', get label() { return tr('仅右侧') } },
+  unknown: { tone: 'danger', get label() { return tr('未知') } },
 }
 
 const CATEGORY_ORDER = ['DSH', 'Node', 'Profile', '端口', '环境变量', '插件', 'API 配置来源', '工作目录', '共享边界', '已知冲突']
@@ -60,7 +62,7 @@ export function EnvironmentCompareDialog() {
       .then((result) => {
         if (requestRef.current !== request) return // stale response — drop it
         setDiff(result)
-        if (!result) setError('环境比较仅在桌面端可用（浏览器为模拟模式）')
+        if (!result) setError(tr('环境比较仅在桌面端可用（浏览器为模拟模式）'))
       })
       .catch((err) => {
         if (requestRef.current !== request) return
@@ -97,27 +99,27 @@ export function EnvironmentCompareDialog() {
   const copySummary = () => {
     if (!diff) return
     const lines: string[] = [
-      'PHL 环境差异摘要（脱敏）',
+      tr('PHL 环境差异摘要（脱敏）'),
       `${diff.leftName} vs ${diff.rightName}`,
-      `检查时间：${diff.leftObservedAt} / ${diff.rightObservedAt}`,
+      tr('检查时间：{0} / {1}', diff.leftObservedAt, diff.rightObservedAt),
       '',
     ]
     for (const item of diff.items.filter((i) => i.state !== 'same')) {
       const badge = STATE_BADGE[item.state]
       lines.push(
-        `【${badge.label}】${item.category} · ${item.key}${item.source ? `（来源 ${item.source}）` : ''}`,
+        tr('【{0}】{1} · {2}{3}', badge.label, reportText(item.category), item.key, item.source ? tr('（来源 {0}）', reportText(item.source)) : ''),
       )
-      if (item.left) lines.push(`  左：${item.left}`)
-      if (item.right) lines.push(`  右：${item.right}`)
-      if (item.note) lines.push(`  注：${item.note}`)
+      if (item.left) lines.push('  ' + tr('左：{0}', reportText(item.left)))
+      if (item.right) lines.push('  ' + tr('右：{0}', reportText(item.right)))
+      if (item.note) lines.push('  ' + tr('注：{0}', reportText(item.note)))
     }
     lines.push('')
-    lines.push('环境变量值以单向摘要比对，密钥与变量值不在摘要中。')
+    lines.push(tr('环境变量值以单向摘要比对，密钥与变量值不在摘要中。'))
     void navigator.clipboard
       .writeText(lines.join('\n'))
-      .then(() => useUIStore.getState().toast({ kind: 'success', title: '已复制脱敏差异摘要' }))
+      .then(() => useUIStore.getState().toast({ kind: 'success', title: tr('已复制脱敏差异摘要') }))
       .catch(() =>
-        useUIStore.getState().toast({ kind: 'error', title: '复制失败', message: '剪贴板不可用' }),
+        useUIStore.getState().toast({ kind: 'error', title: tr('复制失败'), message: tr('剪贴板不可用') }),
       )
   }
 
@@ -150,7 +152,7 @@ export function EnvironmentCompareDialog() {
           exit="out"
           role="dialog"
           aria-modal="true"
-          aria-label="比较环境"
+          aria-label={tr('比较环境')}
           tabIndex={-1}
           onKeyDown={(e) => {
             if (e.key !== 'Tab') return
@@ -175,8 +177,8 @@ export function EnvironmentCompareDialog() {
         >
           <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
             <GitCompare size={15} className="text-ink-faint" />
-            <h2 className="text-md font-medium text-ink">比较环境</h2>
-            <Button size="sm" variant="ghost" onClick={close} className="ml-auto" aria-label="关闭">
+            <h2 className="text-md font-medium text-ink">{tr('比较环境')}</h2>
+            <Button size="sm" variant="ghost" onClick={close} className="ml-auto" aria-label={tr('关闭')}>
               <X size={14} />
             </Button>
           </div>
@@ -191,9 +193,9 @@ export function EnvironmentCompareDialog() {
                 value={rightId ?? ''}
                 onChange={(e) => setRightId(e.target.value || null)}
                 className="min-w-0 flex-1 rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
-                aria-label="选择对照实例"
+                aria-label={tr('选择对照实例')}
               >
-                <option value="">选择对照实例…</option>
+                <option value="">{tr('选择对照实例…')}</option>
                 {others.map((i) => (
                   <option key={i.id} value={i.id}>
                     {i.name}
@@ -203,31 +205,31 @@ export function EnvironmentCompareDialog() {
             </div>
             {diff && (
               <div className="flex items-center gap-2 text-sm text-ink-faint">
-                <span>检查时间：{formatDateTime(diff.leftObservedAt)} / {formatDateTime(diff.rightObservedAt)}</span>
-                {diff.hasUnknown && <Badge tone="danger">含未知项</Badge>}
+                <span>{tr('检查时间：')}{formatDateTime(diff.leftObservedAt)} / {formatDateTime(diff.rightObservedAt)}</span>
+                {diff.hasUnknown && <Badge tone="danger">{tr('含未知项')}</Badge>}
               </div>
             )}
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             {!rightId ? (
-              <p className="py-8 text-center text-sm text-ink-faint">选择一个对照实例开始比较。</p>
+              <p className="py-8 text-center text-sm text-ink-faint">{tr('选择一个对照实例开始比较。')}</p>
             ) : loading ? (
               <p className="flex items-center justify-center gap-2 py-8 text-sm text-ink-faint">
-                <Spinner size={14} /> 正在采集环境事实…
+                <Spinner size={14} /> {tr('正在采集环境事实…')}
               </p>
             ) : error ? (
               <p className="py-8 text-center text-sm text-danger">{error}</p>
             ) : diff ? (
               grouped.length === 0 ? (
                 <p className="py-8 text-center text-sm text-ink-faint">
-                  没有可见差异 — 所有已比较项都相同。
+                  {tr('没有可见差异 — 所有已比较项都相同。')}
                 </p>
               ) : (
                 <div className="space-y-4">
                   {grouped.map(([category, items]) => (
                     <section key={category}>
-                      <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-ink-faint">{category}</h3>
+                      <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-ink-faint">{reportText(category)}</h3>
                       <ul className="space-y-1">
                         {items.map((item) => {
                           const badge = STATE_BADGE[item.state]
@@ -239,18 +241,18 @@ export function EnvironmentCompareDialog() {
                               <div className="flex flex-wrap items-center gap-2">
                                 <Badge tone={badge.tone}>{badge.label}</Badge>
                                 {item.source && (
-                                  <span className="text-xs text-ink-faint/80">来源 {item.source}</span>
+                                  <span className="text-xs text-ink-faint/80">{tr('来源')} {reportText(item.source)}</span>
                                 )}
-                                {item.note && <span className="text-sm text-ink-faint">{item.note}</span>}
+                                {item.note && <span className="text-sm text-ink-faint">{reportText(item.note)}</span>}
                               </div>
                               <div className="mt-1.5 grid grid-cols-2 gap-2 text-sm">
                                 <div className="min-w-0">
-                                  <span className="block text-xs text-ink-faint">左侧</span>
-                                  <span className="block break-words text-ink-muted">{item.left ?? '—'}</span>
+                                  <span className="block text-xs text-ink-faint">{tr('左侧')}</span>
+                                  <span className="block break-words text-ink-muted">{reportText(item.left ?? '—')}</span>
                                 </div>
                                 <div className="min-w-0">
-                                  <span className="block text-xs text-ink-faint">右侧</span>
-                                  <span className="block break-words text-ink-muted">{item.right ?? '—'}</span>
+                                  <span className="block text-xs text-ink-faint">{tr('右侧')}</span>
+                                  <span className="block break-words text-ink-muted">{reportText(item.right ?? '—')}</span>
                                 </div>
                               </div>
                             </li>
@@ -267,16 +269,16 @@ export function EnvironmentCompareDialog() {
           <div className="flex items-center gap-3 border-t border-line px-4 py-2.5">
             <label className="flex cursor-pointer items-center gap-1.5 text-sm text-ink-muted">
               <input type="checkbox" checked={showSame} onChange={(e) => setShowSame(e.target.checked)} />
-              显示相同项
+              {tr('显示相同项')}
             </label>
             {diff && diff.items.some((i) => i.state !== 'same') && (
               <Button size="sm" variant="ghost" onClick={copySummary}>
                 <ClipboardCopy size={12} />
-                复制脱敏摘要
+                {tr('复制脱敏摘要')}
               </Button>
             )}
             <span className="ml-auto text-xs text-ink-faint">
-              {isDesktop ? '只读比较，不修改任何实例' : '浏览器为模拟展示'}
+              {isDesktop ? tr('只读比较，不修改任何实例') : tr('浏览器为模拟展示')}
             </span>
           </div>
         </motion.div>

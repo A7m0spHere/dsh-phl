@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type { PluginSource, PluginEngineCompat, PluginCatalogSource, PluginChannelVersion, PluginRequirements, PluginMatrixTarget } from '@/types'
@@ -101,7 +102,7 @@ export async function installPlugin(args: InstallPluginArgs): Promise<{
         installedVersion: '',
         engineRange: null,
         verdict: 'unknown',
-        reason: '浏览器模式下没有真实安装，不产生 engines.dsh 结论',
+        reason: tr('浏览器模式下没有真实安装，不产生 engines.dsh 结论'),
       },
     }
   }
@@ -173,7 +174,7 @@ export async function pluginHealthRepair(
   instanceId: string,
   actions: string[],
 ): Promise<PluginHealthReport & { installedPlugins?: RemoteInstanceRecord['plugins'] }> {
-  if (!isDesktop) throw new Error('插件体检修复仅在桌面应用内可用')
+  if (!isDesktop) throw new Error(tr('插件体检修复仅在桌面应用内可用'))
   return invoke<PluginHealthReport>('plugin_health_repair', { instanceId, actions })
 }
 

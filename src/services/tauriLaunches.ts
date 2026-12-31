@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { parseThrownError } from '@/lib/errorCodes'
 import * as desktop from '@/lib/desktop'
@@ -49,9 +50,9 @@ async function launch(
     // missing download — say which, so the hint points at the picker.
     if (!(instance.versionId ?? '').trim()) {
       throw new LaunchError(
-        '尚未选择 DSH 版本',
-        '这个实例还没有绑定 DSH 版本。',
-        '在「运行环境」里选择一个已安装版本，或到「环境 → DSH 版本」页面先下载。',
+        tr('尚未选择 DSH 版本'),
+        tr('这个实例还没有绑定 DSH 版本。'),
+        tr('在「运行环境」里选择一个已安装版本，或到「环境 → DSH 版本」页面先下载。'),
       )
     }
     // A version that is mid-install is not "未安装": telling the user to go
@@ -59,47 +60,47 @@ async function launch(
     // and sends them off to start a second download of the same version.
     if (ctx.version && isVersionBusy(ctx.version)) {
       throw new LaunchError(
-        'DSH 版本正在安装',
-        `实例绑定的 ${ctx.version.name} 正在安装中，还不能用于启动。`,
-        '等「环境 → DSH 版本」页面的安装进度完成后重试。',
+        tr('DSH 版本正在安装'),
+        tr('实例绑定的 {0} 正在安装中，还不能用于启动。', ctx.version.name),
+        tr('等「环境 → DSH 版本」页面的安装进度完成后重试。'),
       )
     }
     throw new LaunchError(
-      'DSH 版本未安装',
-      `实例固定使用 ${ctx.version?.name ?? instance.versionId}，但它还没有安装到本机。`,
-      '前往「环境 → DSH 版本」页面安装该版本后重试。',
+      tr('DSH 版本未安装'),
+      tr('实例固定使用 {0}，但它还没有安装到本机。', ctx.version?.name ?? instance.versionId),
+      tr('前往「环境 → DSH 版本」页面安装该版本后重试。'),
     )
   }
   if (!ctx.runtime || ctx.runtime.state.kind !== 'installed') {
     throw new LaunchError(
-      'Runtime 未安装',
-      `实例需要 ${ctx.runtime?.name ?? instance.runtimeId}，但它还没有安装。`,
-      '前往「环境 → Node 运行时」页面安装后重试。',
+      tr('Runtime 未安装'),
+      tr('实例需要 {0}，但它还没有安装。', ctx.runtime?.name ?? instance.runtimeId),
+      tr('前往「环境 → Node 运行时」页面安装后重试。'),
     )
   }
   // A system path may now resolve a different binary. Let Rust re-probe it.
   const conflict = !ctx.runtime.system && runtimeConflict(ctx.runtime, ctx.version)
   if (conflict) {
     throw new LaunchError(
-      'Runtime 与 DSH 版本不匹配',
+      tr('Runtime 与 DSH 版本不匹配'),
       conflict,
-      '在实例设置里更换 Runtime，或安装匹配的 Node 版本。',
+      tr('在实例设置里更换 Runtime，或安装匹配的 Node 版本。'),
     )
   }
   if (instance.profile !== WEB_PROFILE) {
     throw new LaunchError(
-      '暂不支持从该 profile 启动',
-      `PHL 以 DSH 的 web 面启动实例（只有它解析 --port），而实例的 profile 是「${instance.profile}」。`,
-      '把实例的 profile 改回 web 后重试。',
+      tr('暂不支持从该 profile 启动'),
+      tr('PHL 以 DSH 的 web 面启动实例（只有它解析 --port），而实例的 profile 是「{0}」。', instance.profile),
+      tr('把实例的 profile 改回 web 后重试。'),
     )
   }
   // 固定端口的冲突在进入 Rust 前就给出带实例名的报错；autoPort 的实例交给
   // Rust 向上扫描，这里不拦。
   if (!instance.autoPort && ctx.portsInUse.has(instance.port)) {
     throw new LaunchError(
-      '端口被占用',
-      `端口 ${instance.port} 正在被实例「${ctx.portsInUse.get(instance.port)}」使用。`,
-      '开启自动分配端口，或先停止占用该端口的实例。',
+      tr('端口被占用'),
+      tr('端口 {0} 正在被实例「{1}」使用。', instance.port, ctx.portsInUse.get(instance.port)),
+      tr('开启自动分配端口，或先停止占用该端口的实例。'),
       'port-conflict',
     )
   }
@@ -142,7 +143,7 @@ async function launch(
     if (kept) throw kept
     if (parsed.message === 'cancelled') throw new Cancelled()
     if (err instanceof LaunchError) throw err
-    throw new LaunchError('启动失败', parsed.message, parsed.hint ?? undefined, parsed.code ?? undefined)
+    throw new LaunchError(tr('启动失败'), parsed.message, parsed.hint ?? undefined, parsed.code ?? undefined)
   } finally {
     signal.removeEventListener('abort', onAbort)
   }

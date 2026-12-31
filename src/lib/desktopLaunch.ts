@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop, currentWindow, type Unlisten } from './desktopCore'
 import { parseThrownError } from './errorCodes'
@@ -49,7 +50,7 @@ export interface LaunchResult {
 }
 
 export async function launchInstance(args: LaunchInstanceArgs): Promise<LaunchResult> {
-  if (!isDesktop) throw new Error('启动仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('启动仅在桌面端可用'))
   const channel = new Channel<LaunchEventMsg>()
   channel.onmessage = args.onProgress
   return invoke('launch_instance', {
@@ -207,7 +208,7 @@ export async function openDshWebUi(
   } catch (fallbackError) {
     return {
       ok: false,
-      reason: `内嵌窗口失败：${parseThrownError(windowError).message}；改用系统浏览器也失败：${parseThrownError(fallbackError).message}`,
+      reason: tr('内嵌窗口失败：{0}；改用系统浏览器也失败：{1}', parseThrownError(windowError).message, parseThrownError(fallbackError).message),
     }
   }
 }

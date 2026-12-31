@@ -1,3 +1,4 @@
+import { tr, useLanguage } from '@/i18n'
 import { memo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpRight, ExternalLink, Play, RotateCcw, Square, Star, X } from 'lucide-react'
@@ -34,6 +35,7 @@ interface Props {
  * real buttons — nesting them inside a button role would misdescribe it.
  */
 export const InstanceCard = memo(function InstanceCard({ instance, layout = 'grid' }: Props) {
+  useLanguage()
   const state = useInstanceStore((s) => s.states[instance.id]) ?? { status: 'stopped' as const }
   const toggle = useInstanceStore((s) => s.toggle)
   const launch = useInstanceStore((s) => s.launch)
@@ -61,7 +63,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
   const failed = status === 'error'
   const enabledPlugins = instance.plugins.filter((p) => p.enabled).length
 
-  const primaryLabel = running ? '停止' : busy ? '取消' : failed ? '重试' : '启动'
+  const primaryLabel = running ? tr('停止') : busy ? tr('取消') : failed ? tr('重试') : tr('启动')
   const PrimaryIcon = running ? Square : busy ? X : failed ? RotateCcw : Play
 
   const openDetail = () => push({ name: 'instance', id: instance.id })
@@ -74,7 +76,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
       layout={scale === 0 ? false : 'position'}
       transition={t(0.26)}
       tabIndex={0}
-      aria-label={`${instance.name}，${STATUS_LABEL[status]}。回车查看详情，空格${primaryLabel}。`}
+      aria-label={tr('{0}，{1}。回车查看详情，空格{2}。', instance.name, STATUS_LABEL[status], primaryLabel)}
       data-card
       onClick={() => setFocus(instance.id)}
       onFocus={() => setFocus(instance.id)}
@@ -123,7 +125,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
           <div className="flex items-center gap-1.5">
             <h3 className="truncate text-md font-medium leading-4 text-ink">{instance.name}</h3>
             {instance.favorite && (
-              <Star size={10} className="shrink-0 fill-warn text-warn" aria-label="已置顶" />
+              <Star size={10} className="shrink-0 fill-warn text-warn" aria-label={tr('已置顶')} />
             )}
             {/* Grid cards lead with status on the title row: it is the fact the
                 eye looks for first, and it used to sit one row lower beside
@@ -150,7 +152,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
                   className="absolute inset-0 flex items-center gap-1.5 text-sm text-warn"
                 >
                   <Spinner size={11} weight={2.6} />
-                  <span className="truncate">{deleting ? '正在删除实例目录…' : '正在克隆到新实例…'}</span>
+                  <span className="truncate">{deleting ? tr('正在删除实例目录…') : tr('正在克隆到新实例…')}</span>
                 </motion.div>
               ) : busy ? (
                 <motion.div
@@ -163,7 +165,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
                 >
                   <span className="truncate">
                     {status === 'stopping'
-                      ? '正在停止进程'
+                      ? tr('正在停止进程')
                       : LAUNCH_PHASE_LABEL[state.phase ?? 'resolve-version']}
                   </span>
                   <span className="num shrink-0 text-2xs text-ink-faint">
@@ -194,7 +196,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
                   <span className="text-ink-faint/50">·</span>
                   <span className="shrink-0">{runtime?.name ?? instance.runtimeId}</span>
                   <span className="text-ink-faint/50">·</span>
-                  <span className="shrink-0">{enabledPlugins} 插件</span>
+                  <span className="shrink-0">{tr('{0} 插件', enabledPlugins)}</span>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -213,7 +215,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
         {deleting ? (
           <span className="flex shrink-0 items-center gap-1.5 text-sm text-ink-faint">
             <Spinner size={12} weight={2.6} />
-            删除中…
+            {tr('删除中…')}
           </span>
         ) : (
         <div
@@ -230,7 +232,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
               the pill here would be a duplicate. */}
           {layout === 'grid' && (
             <span className="flex min-w-0 items-center gap-1.5 text-sm text-ink-faint">
-              <Tooltip content={instance.autoPort ? `端口 ${instance.port}（自动分配）` : `端口 ${instance.port}`}>
+              <Tooltip content={instance.autoPort ? tr('端口 {0}（自动分配）', instance.port) : tr('端口 {0}', instance.port)}>
                 <Chip>:{instance.port}</Chip>
               </Tooltip>
               {!running && <span className="truncate">{formatRelative(instance.lastRunAt)}</span>}
@@ -247,10 +249,10 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
               until the next launch replaces the runtime state. */}
           {state.lastExit && (
             <Tooltip
-              content={`进程异常退出（退出码 ${state.lastExit.code ?? '未知'}，运行 ${state.lastExit.ranFor}s）；日志在实例目录 logs/ 下，下次启动后消失`}
+              content={tr('进程异常退出（退出码 {0}，运行 {1}s）；日志在实例目录 logs/ 下，下次启动后消失', state.lastExit.code ?? tr('未知'), state.lastExit.ranFor)}
             >
               <span className="num shrink-0 rounded-xs border border-danger/40 px-1.5 py-0.5 text-2xs text-danger">
-                上次退出 {state.lastExit.code ?? '?'}
+                {tr('上次退出')} {state.lastExit.code ?? '?'}
               </span>
             </Tooltip>
           )}
@@ -263,7 +265,7 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
             <Tooltip
               content={
                 <div className="max-w-[320px] space-y-1 text-left">
-                  <div className="font-medium">{state.lastWebuiError.headline}（进程仍在运行）</div>
+                  <div className="font-medium">{state.lastWebuiError.headline}{tr('（进程仍在运行）')}</div>
                   {state.lastWebuiError.causes.map((c, i) => (
                     <div key={i} className="text-ink-muted">
                       {c}
@@ -274,13 +276,13 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
               }
             >
               <span className="num shrink-0 rounded-xs border border-danger/40 px-1.5 py-0.5 text-2xs text-danger">
-                页面未加载
+                {tr('页面未加载')}
               </span>
             </Tooltip>
           )}
 
           {running && (
-            <Button size="sm" variant="primary" aria-label="打开 WebUI" onClick={openWebUI}
+            <Button size="sm" variant="primary" aria-label={tr('打开 WebUI')} onClick={openWebUI}
               className={layout === 'grid' ? 'ml-auto' : undefined}>
               <ExternalLink size={11} />WebUI
             </Button>
@@ -299,9 +301,9 @@ export const InstanceCard = memo(function InstanceCard({ instance, layout = 'gri
             {primaryLabel}
           </Button>
 
-          <Tooltip content="查看详情" side="top">
+          <Tooltip content={tr('查看详情')} side="top">
             <IconButton
-              label="查看详情"
+              label={tr('查看详情')}
               size="sm"
               variant="ghost"
               onClick={openDetail}

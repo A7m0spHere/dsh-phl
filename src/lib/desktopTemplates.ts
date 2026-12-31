@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type { PluginSource } from '@/types'
@@ -71,13 +72,13 @@ export async function exportInstanceTemplate(
   instanceId: string,
   dest: string | null,
 ): Promise<InstanceTemplateFile> {
-  if (!isDesktop) throw new Error('实例模板仅在桌面应用内可用')
+  if (!isDesktop) throw new Error(tr('实例模板仅在桌面应用内可用'))
   return invoke<InstanceTemplateFile>('export_instance_template', { instanceId, dest })
 }
 
 /** Read a template file. Newer format versions are refused explicitly. */
 export async function readInstanceTemplate(path: string): Promise<InstanceTemplateFile> {
-  if (!isDesktop) throw new Error('实例模板仅在桌面应用内可用')
+  if (!isDesktop) throw new Error(tr('实例模板仅在桌面应用内可用'))
   return invoke<InstanceTemplateFile>('read_instance_template', { path })
 }
 
@@ -95,10 +96,10 @@ export async function chooseTemplateFile(): Promise<string | null> {
   try {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const picked = await open({
-      title: '选择实例模板文件',
+      title: tr('选择实例模板文件'),
       multiple: false,
       directory: false,
-      filters: [{ name: 'PHL 实例模板', extensions: ['json'] }],
+      filters: [{ name: tr('PHL 实例模板'), extensions: ['json'] }],
     })
     return typeof picked === 'string' ? picked : null
   } catch {

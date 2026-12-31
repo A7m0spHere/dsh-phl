@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useEffect } from 'react'
 import { AppWindow, ChevronDown, FolderOpen, Power, RefreshCw, Rocket } from 'lucide-react'
 import { Badge, Button } from '@/components/ui'
@@ -50,14 +51,14 @@ export function OfficialDesktopCard() {
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-surface-sunken text-ink-faint">
           <AppWindow size={13} />
         </span>
-        <span className="text-md font-medium text-ink">官方桌面端</span>
+        <span className="text-md font-medium text-ink">{tr('官方桌面端')}</span>
         {info.version && <Badge tone="outline">v{info.version}</Badge>}
         {running === true ? (
-          <Badge tone="ok"><RunningDot />运行中</Badge>
+          <Badge tone="ok"><RunningDot />{tr('运行中')}</Badge>
         ) : running === false ? (
-          <Badge tone="neutral">未运行</Badge>
+          <Badge tone="neutral">{tr('未运行')}</Badge>
         ) : (
-          <Badge tone="warn">{loading ? '正在检测' : '状态未知'}</Badge>
+          <Badge tone="warn">{loading ? tr('正在检测') : tr('状态未知')}</Badge>
         )}
         <ChevronDown size={14} className="ml-auto text-ink-faint group-open:rotate-180" />
       </summary>
@@ -65,13 +66,13 @@ export function OfficialDesktopCard() {
         {running === false && (
           <Button variant="primary" size="sm" loading={launching} onClick={() => void launch()}>
             <Rocket size={13} />
-            启动
+            {tr('启动')}
           </Button>
         )}
         {running === true && (
           <Button variant="secondary" size="sm" loading={quitting} onClick={() => void requestQuit()}>
             <Power size={13} />
-            请求退出
+            {tr('请求退出')}
           </Button>
         )}
         {info.root && (
@@ -83,16 +84,16 @@ export function OfficialDesktopCard() {
             }}
           >
             <FolderOpen size={13} />
-            打开安装目录
+            {tr('打开安装目录')}
           </Button>
         )}
         <Button variant="secondary" size="sm" loading={loading} onClick={() => void refresh()}>
           <RefreshCw size={13} />
-          重新检测
+          {tr('重新检测')}
         </Button>
       </div>
       <p className="mt-1 truncate text-2xs text-ink-faint">
-        {error ?? [info.root, '由官方安装与更新 · PHL 只读管理'].filter(Boolean).join(' · ')}
+        {error ?? [info.root, tr('由官方安装与更新 · PHL 只读管理')].filter(Boolean).join(' · ')}
       </p>
     </details>
   )

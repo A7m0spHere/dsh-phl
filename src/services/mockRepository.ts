@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { instanceSeed } from '@/data/instances'
 import { pluginSeed } from '@/data/plugins'
@@ -124,11 +125,17 @@ class MockRepository implements PhlRepository {
   }
   async listVersions() {
     await sleep(90)
-    return structuredClone(versionSeed)
+    return versionSeed.map((version) => ({
+      ...structuredClone(version),
+      get notes() { return version.notes },
+    }))
   }
   async listRuntimes() {
     await sleep(80)
-    return structuredClone(runtimeSeed)
+    return runtimeSeed.map((runtime) => ({
+      ...structuredClone(runtime),
+      get name() { return runtime.name },
+    }))
   }
   async listPlugins() {
     await sleep(110)
@@ -146,9 +153,9 @@ class MockRepository implements PhlRepository {
     const root = instanceRoot(slug)
 
     const steps: [CreateProgress['step'], number, string][] = [
-      ['create', 380, '写入 instance.json'],
-      ['environment', 900, '关联 DSH 版本与 Node'],
-      ['configure', 620, '写入 DSH_HOME 与端口配置'],
+      ['create', 380, tr('写入 instance.json')],
+      ['environment', 900, tr('关联 DSH 版本与 Node')],
+      ['configure', 620, tr('写入 DSH_HOME 与端口配置')],
     ]
 
     const total = steps.reduce((a, s) => a + s[1], 0)
@@ -198,7 +205,7 @@ class MockRepository implements PhlRepository {
       ...structuredClone(source),
       id: `${slug}-${Math.random().toString(36).slice(2, 6)}`,
       name,
-      note: `从 ${source.name} 克隆`,
+      note: tr('从 {0} 克隆', source.name),
       port,
       dshHome: childPath(root, 'dsh-home'),
       workspace: childPath(root, 'workspace'),
@@ -239,7 +246,7 @@ class MockRepository implements PhlRepository {
     await ramp(900, (p) => onProgress({ progress: p, bytesDone: Math.round(size * p), bytesTotal: size }), signal)
     return {
       id: `snap-${Date.now()}`,
-      label: `快照 ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+      label: tr('快照 {0}', new Date().toISOString().slice(0, 16).replace('T', ' ')),
       createdAt: new Date().toISOString(),
       versionId: instance.versionId,
       runtimeId: instance.runtimeId,
@@ -320,16 +327,16 @@ class MockRepository implements PhlRepository {
           if (ctx.version && isVersionBusy(ctx.version)) {
             await sleep(340, signal)
             throw new LaunchError(
-              'DSH 版本正在安装',
-              `实例绑定的 ${ctx.version.name} 正在安装中，还不能用于启动。`,
-              '等「环境 → DSH 版本」页面的安装进度完成后重试。',
+              tr('DSH 版本正在安装'),
+              tr('实例绑定的 {0} 正在安装中，还不能用于启动。', ctx.version.name),
+              tr('等「环境 → DSH 版本」页面的安装进度完成后重试。'),
             )
           }
           await sleep(340, signal)
           throw new LaunchError(
-            'DSH 版本未安装',
-            `实例固定使用 ${ctx.version?.name ?? instance.versionId}，但它还没有安装到本机。`,
-            '前往「环境 → DSH 版本」页面安装该版本后重试。',
+            tr('DSH 版本未安装'),
+            tr('实例固定使用 {0}，但它还没有安装到本机。', ctx.version?.name ?? instance.versionId),
+            tr('前往「环境 → DSH 版本」页面安装该版本后重试。'),
           )
         }
       }
@@ -337,18 +344,18 @@ class MockRepository implements PhlRepository {
         if (!ctx.runtime || ctx.runtime.state.kind !== 'installed') {
           await sleep(300, signal)
           throw new LaunchError(
-            'Runtime 未安装',
-            `实例需要 ${ctx.runtime?.name ?? instance.runtimeId}，但它还没有安装。`,
-            '前往「环境 → Node 运行时」页面安装后重试。',
+            tr('Runtime 未安装'),
+            tr('实例需要 {0}，但它还没有安装。', ctx.runtime?.name ?? instance.runtimeId),
+            tr('前往「环境 → Node 运行时」页面安装后重试。'),
           )
         }
         const conflict = runtimeConflict(ctx.runtime, ctx.version)
         if (conflict) {
           await sleep(300, signal)
           throw new LaunchError(
-            'Runtime 与 DSH 版本不匹配',
+            tr('Runtime 与 DSH 版本不匹配'),
             conflict,
-            '在实例设置里更换 Runtime，或安装匹配的 Node 版本。',
+            tr('在实例设置里更换 Runtime，或安装匹配的 Node 版本。'),
           )
         }
       }
@@ -359,9 +366,9 @@ class MockRepository implements PhlRepository {
         } else if (ctx.portsInUse.has(instance.port)) {
           await sleep(260, signal)
           throw new LaunchError(
-            '端口被占用',
-            `端口 ${instance.port} 正在被实例「${ctx.portsInUse.get(instance.port)}」使用。`,
-            '开启自动分配端口，或先停止占用该端口的实例。',
+            tr('端口被占用'),
+            tr('端口 {0} 正在被实例「{1}」使用。', instance.port, ctx.portsInUse.get(instance.port)),
+            tr('开启自动分配端口，或先停止占用该端口的实例。'),
           )
         }
       }
@@ -370,7 +377,7 @@ class MockRepository implements PhlRepository {
       const base = elapsed
       const detail =
         phase === 'link-plugins'
-          ? `${instance.plugins.filter((p) => p.enabled).length} 个插件`
+          ? tr('{0} 个插件', instance.plugins.filter((p) => p.enabled).length)
           : phase === 'allocate-port'
             ? `:${port}`
             : undefined
@@ -496,7 +503,7 @@ class MockRepository implements PhlRepository {
         system: false,
       },
       profile: 'web',
-      port: { state: 'known', value: '8000（自动分配）' },
+      port: { state: 'known', value: tr('8000（自动分配）') },
       envKeys: [{ key: 'HTTP_PROXY', valueDigest: '1a2b3c4d5e6f7a8b' }],
       pluginsAvailable: true,
       plugins: [],
@@ -513,7 +520,7 @@ class MockRepository implements PhlRepository {
     _signal: AbortSignal,
   ): Promise<{ readiness: string; dependenciesInstalled: number; dependencyFailures: string[] } | null> {
     onProgress({ stage: 'installingDeps', progress: 0 })
-    throw new Error('浏览器模式没有真实整合包依赖可安装（Mock 标明模拟）')
+    throw new Error(tr('浏览器模式没有真实整合包依赖可安装（Mock 标明模拟）'))
   }
 
   /** 模拟预览：静态数据标明模拟；createTrial 拒绝以避免假磁盘安装。 */
@@ -529,7 +536,7 @@ class MockRepository implements PhlRepository {
       targetInstalled: true,
       targetRuntimeId: req.targetRuntimeId,
       targetRuntimeInstalled: true,
-      suggestedName: `${inst?.name ?? '实例'} · 新版测试`,
+      suggestedName: tr('{0} · 新版测试', inst?.name ?? tr('实例')),
       scope: req.scope,
       workspace: req.workspace,
       estimatedBytes: 318_000_000,
@@ -554,7 +561,7 @@ class MockRepository implements PhlRepository {
   }
 
   async createTrial(): Promise<TrialOutcome | null> {
-    throw new Error('浏览器模式无法复制真实环境（Mock 标明模拟）')
+    throw new Error(tr('浏览器模式无法复制真实环境（Mock 标明模拟）'))
   }
 
   /** 模拟比较：同一指纹两次采集稳定；仅用于浏览器 UI 开发。 */
@@ -574,9 +581,9 @@ class MockRepository implements PhlRepository {
         { key: 'dsh.binding', category: 'DSH', state: 'same', left: left.dsh.declared.value, right: right.dsh.declared.value, note: null, source: 'manifest' },
         { key: 'node.binding', category: 'Node', state: 'same', left: left.node.binding.value, right: right.node.binding.value, note: null, source: 'manifest' },
         { key: 'port', category: '端口', state: 'same', left: left.port.value, right: right.port.value, note: null, source: 'manifest' },
-        { key: 'env', category: '环境变量', state: 'same', left: `${left.envKeys.length} 个键`, right: `${right.envKeys.length} 个键`, note: '模拟数据：值以单向摘要比对，永不展示', source: 'manifest' },
-        { key: 'api', category: 'API 配置来源', state: 'same', left: '继承全部', right: '继承全部', note: null, source: 'manifest' },
-        { key: 'workspace', category: '工作目录', state: 'different', left: left.workspace.value, right: right.workspace.value, note: '模拟数据', source: 'manifest' },
+        { key: 'env', category: '环境变量', state: 'same', left: tr('{0} 个键', left.envKeys.length), right: tr('{0} 个键', right.envKeys.length), note: tr('模拟数据：值以单向摘要比对，永不展示'), source: 'manifest' },
+        { key: 'api', category: 'API 配置来源', state: 'same', left: tr('继承全部'), right: tr('继承全部'), note: null, source: 'manifest' },
+        { key: 'workspace', category: '工作目录', state: 'different', left: left.workspace.value, right: right.workspace.value, note: tr('模拟数据'), source: 'manifest' },
       ],
     } as EnvironmentDiff
   }
@@ -588,7 +595,7 @@ class MockRepository implements PhlRepository {
   ): Promise<RuntimeConversionOutcome> {
     onProgress({ stage: 'verifying' })
     await this.transfer(31_000_000, onProgress, signal, false)
-    throw new Error('浏览器模式没有真实 Runtime 可转换（Mock 标明模拟）')
+    throw new Error(tr('浏览器模式没有真实 Runtime 可转换（Mock 标明模拟）'))
   }
 
   /* ---------------- plugin install pipeline ---------------- */
@@ -717,7 +724,7 @@ class MockRepository implements PhlRepository {
 
   async pluginTargetCompat(_target: PluginRequirements, instanceIds: string[]): Promise<Record<string, PluginTargetCompat>> {
     return Object.fromEntries(instanceIds.map((id) => [id, {
-      verdict: 'unknown', reason: '浏览器模式下无法核对目标版本兼容性',
+      verdict: 'unknown', reason: tr('浏览器模式下无法核对目标版本兼容性'),
     }]))
   }
 
@@ -731,11 +738,11 @@ class MockRepository implements PhlRepository {
   }
 
   async launchOfficialDesktop(): Promise<void> {
-    throw new Error('官方桌面端管理仅在桌面应用内可用')
+    throw new Error(tr('官方桌面端管理仅在桌面应用内可用'))
   }
 
   async quitOfficialDesktop(_force: boolean): Promise<'exited' | 'still_running'> {
-    throw new Error('官方桌面端管理仅在桌面应用内可用')
+    throw new Error(tr('官方桌面端管理仅在桌面应用内可用'))
   }
 }
 

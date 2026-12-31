@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import * as desktop from '@/lib/desktop'
 import type { InstanceTemplateFile, InstanceTemplatePreview } from '@/lib/desktop'
 import type { Instance, InstanceDraft } from '@/types'
@@ -80,7 +81,7 @@ export async function installTemplatePlugins(
     index += 1
     if (!entry.source || entry.sourceStatus !== 'recorded') {
       outcome.skipped.push(entry.registryId)
-      onProgress({ ...base, stage: 'skipped', detail: '安装记录缺少来源，需手动安装' })
+      onProgress({ ...base, stage: 'skipped', detail: tr('安装记录缺少来源，需手动安装') })
       continue
     }
     onProgress({ ...base, stage: 'installing' })
@@ -106,7 +107,7 @@ export async function installTemplatePlugins(
       onProgress({ ...base, stage: 'done' })
     } catch (err) {
       if (signal.aborted) throw new Cancelled()
-      outcome.failed.push(`${entry.registryId}：${parseThrownError(err).message}`)
+      outcome.failed.push(tr('{0}：{1}', entry.registryId, parseThrownError(err).message))
       onProgress({ ...base, stage: 'failed', detail: parseThrownError(err).message })
     } finally {
       signal.removeEventListener('abort', onAbort)

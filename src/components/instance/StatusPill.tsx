@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { motion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { formatClock, formatDateTime } from '@/lib/format'
@@ -9,11 +10,11 @@ import { Spinner, Tooltip } from '@/components/ui'
 /** Status wording. Exported because the instance card names it in its
  *  accessible label ("…运行中。回车查看详情…"), and the two must not drift. */
 export const STATUS_LABEL: Record<InstanceStatus, string> = {
-  stopped: '已停止',
-  starting: '启动中',
-  running: '运行中',
-  stopping: '停止中',
-  error: '启动失败',
+  get stopped() { return tr('已停止') },
+  get starting() { return tr('启动中') },
+  get running() { return tr('运行中') },
+  get stopping() { return tr('停止中') },
+  get error() { return tr('启动失败') },
 }
 
 const TONE: Record<InstanceStatus, string> = {
@@ -64,7 +65,7 @@ export function StatusPill({
 
   return (
     <Tooltip
-      content={status === 'running' && startedAt ? `自 ${formatDateTime(startedAt)} 起运行` : ''}
+      content={status === 'running' && startedAt ? tr('自 {0} 起运行', formatDateTime(startedAt)) : ''}
     >
       <motion.span
         layout="position"

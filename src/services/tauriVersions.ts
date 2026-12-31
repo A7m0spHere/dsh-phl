@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { withDesktopTransfer } from './desktopTransfer'
 import * as desktopVersions from '@/lib/desktop'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -92,7 +93,7 @@ async function installVersion(
 ): Promise<void> {
   const { source } = version
   if (!source) {
-    throw new Error('这个版本没有可用的下载源')
+    throw new Error(tr('这个版本没有可用的下载源'))
   }
   return withDesktopTransfer(`v:${version.id}`, signal, async (transferId) => {
     await desktopVersions.downloadDshVersion({

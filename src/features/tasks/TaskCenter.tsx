@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useEffect, useRef } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertTriangle, CircleAlert, CircleCheck, ListTodo, X } from 'lucide-react'
@@ -13,9 +14,9 @@ import { kindLabel, phaseText } from './taskLabels'
 function elapsed(t: TaskInfo): string {
   const end = t.finishedAt ?? Date.now()
   const s = Math.max(0, Math.round((end - t.startedAt) / 1000))
-  if (s < 60) return `${s} 秒`
-  if (s < 3600) return `${Math.floor(s / 60)} 分 ${s % 60 ? `${s % 60} 秒` : ''}`.trim()
-  return `${Math.floor(s / 3600)} 小时`
+  if (s < 60) return tr('{0} 秒', s)
+  if (s < 3600) return tr('{0} 分 {1}', Math.floor(s / 60), s % 60 ? tr('{0} 秒', s % 60) : '').trim()
+  return tr('{0} 小时', Math.floor(s / 3600))
 }
 
 /**
@@ -53,7 +54,7 @@ export function TaskCenter() {
   return (
     <div ref={rootRef} className="relative">
       <button
-        aria-label="任务中心"
+        aria-label={tr('任务中心')}
         aria-expanded={open}
         onClick={() => {
           setOpen(!open)
@@ -65,14 +66,14 @@ export function TaskCenter() {
         )}
       >
         {running.length > 0 ? <Spinner size={12} weight={2.6} className="text-accent" /> : failedCount > 0 ? <AlertTriangle size={12} className="text-danger" /> : <ListTodo size={12} />}
-        任务
+        <span data-titlebar-extra>{tr('任务')}</span>
         {running.length > 0 ? (
           <span className="flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-accent-soft px-1 font-semibold text-accent-ink">
             {running.length}
           </span>
         ) : failedCount > 0 ? (
           <span
-            aria-label={`${failedCount} 个失败任务`}
+            aria-label={tr('{0} 个失败任务', failedCount)}
             className="flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-danger/15 px-1 font-semibold text-danger"
           >
             {failedCount}
@@ -87,12 +88,13 @@ export function TaskCenter() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={t(0.16)}
+            data-task-popover
             className={cn(MENU_Z, 'absolute right-0 top-[calc(100%+6px)] w-[380px] overflow-hidden rounded-lg bg-surface shadow-pop ring-1 ring-line-strong/40')}
           >
             <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
-              <span className="text-sm font-semibold text-ink">任务中心</span>
+              <span className="text-sm font-semibold text-ink">{tr('任务中心')}</span>
               <button
-                aria-label="关闭任务中心"
+                aria-label={tr('关闭任务中心')}
                 onClick={() => setOpen(false)}
                 className="text-ink-faint transition-colors hover:text-ink"
               >
@@ -102,7 +104,7 @@ export function TaskCenter() {
 
             {running.length === 0 && settled.length === 0 ? (
               <div className="px-3.5 py-6 text-center text-sm text-ink-faint">
-                {desktop.isDesktop ? '当前没有进行中的任务，最近记录会保留在这里。' : '任务中心仅在桌面端有真实数据。'}
+                {desktop.isDesktop ? tr('当前没有进行中的任务，最近记录会保留在这里。') : tr('任务中心仅在桌面端有真实数据。')}
               </div>
             ) : (
               <div className="max-h-[420px] overflow-y-auto py-1">
@@ -111,7 +113,7 @@ export function TaskCenter() {
                 ))}
                 {running.length > 0 && settled.length > 0 && (
                   <div className="mt-1 border-t border-line px-3.5 pb-1 pt-2 text-2xs font-medium uppercase tracking-wide text-ink-faint">
-                    最近完成 / 失败
+                    {tr('最近完成 / 失败')}
                   </div>
                 )}
                 {settled.map((task) => (
@@ -166,19 +168,19 @@ function TaskRow({
               )}
               {task.cancelRequested || task.id.startsWith('task-') ? null : (
                 <button className="text-accent hover:underline" onClick={() => void cancelTransfer(task.id)}>
-                  取消
+                  {tr('取消')}
                 </button>
               )}
             </>
           ) : task.state === 'cancelled' ? (
-            <span>已取消 · {label}</span>
+            <span>{tr('已取消 ·')} {label}</span>
           ) : error ? (
             <span className="break-all text-danger/90">
               {error.message}
-              {error.hint ? `（${error.hint}）` : ''}
+              {error.hint ? tr('（{0}）', error.hint) : ''}
             </span>
           ) : (
-            <span>已完成 · {label}</span>
+            <span>{tr('已完成 ·')} {label}</span>
           )}
         </div>
         {running && task.progress != null && (
@@ -192,7 +194,7 @@ function TaskRow({
             className="mt-1 text-sm text-accent hover:underline"
             onClick={() => onNavigate({ name: task.kind === 'version-install' ? 'versions' : 'runtimes' })}
           >
-            前往重试
+            {tr('前往重试')}
           </button>
         )}
       </div>

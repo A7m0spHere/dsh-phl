@@ -1,19 +1,20 @@
+import { tr } from '@/i18n'
 export const PLUGIN_HEALTH_LABELS = {
-  'profile-unavailable': '配置目录不可用',
-  'profile-config-invalid': '配置格式错误',
-  'profile-config-unreadable': '配置无法读取',
-  'half-registered': '半注册',
-  'declared-but-broken': '登记损坏',
-  'orphan-dir': '未登记残留',
-  'version-mismatch': '版本不一致',
-  'transaction-residue': '安装事务残留',
-  'transaction-journal-unreadable': '安装事务记录无法读取',
-  'known-conflict': '已知冲突',
+  get 'profile-unavailable'() { return tr('配置目录不可用') },
+  get 'profile-config-invalid'() { return tr('配置格式错误') },
+  get 'profile-config-unreadable'() { return tr('配置无法读取') },
+  get 'half-registered'() { return tr('半注册') },
+  get 'declared-but-broken'() { return tr('登记损坏') },
+  get 'orphan-dir'() { return tr('未登记残留') },
+  get 'version-mismatch'() { return tr('版本不一致') },
+  get 'transaction-residue'() { return tr('安装事务残留') },
+  get 'transaction-journal-unreadable'() { return tr('安装事务记录无法读取') },
+  get 'known-conflict'() { return tr('已知冲突') },
 } as const
 
 export const PLUGIN_REPAIR_LABELS = {
-  'recover-transaction': '恢复安装事务',
-  'disable-conflicts': '停用冲突插件',
+  get 'recover-transaction'() { return tr('恢复安装事务') },
+  get 'disable-conflicts'() { return tr('停用冲突插件') },
 } as const
 
 export type PluginRepairAction = keyof typeof PLUGIN_REPAIR_LABELS

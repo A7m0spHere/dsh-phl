@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import type { InstalledPlugin } from './plugin'
 import type { ApiBinding, ApiInheritance } from './apiConfig'
 import type { PhlErrCode } from '@/lib/errorCodes'
@@ -43,14 +44,14 @@ export const LAUNCH_PHASES: LaunchPhase[] = [
 ]
 
 export const LAUNCH_PHASE_LABEL: Record<LaunchPhase, string> = {
-  'resolve-version': '解析 DSH 版本',
-  'resolve-runtime': '准备 Node Runtime',
-  'install-deps': '安装版本依赖',
-  'prepare-home': '挂载 DSH_HOME',
-  'link-plugins': '装载插件',
-  'allocate-port': '分配端口',
-  spawn: '启动 DSH 进程',
-  'await-ready': '等待服务就绪',
+  get 'resolve-version'() { return tr('解析 DSH 版本') },
+  get 'resolve-runtime'() { return tr('准备 Node Runtime') },
+  get 'install-deps'() { return tr('安装版本依赖') },
+  get 'prepare-home'() { return tr('挂载 DSH_HOME') },
+  get 'link-plugins'() { return tr('装载插件') },
+  get 'allocate-port'() { return tr('分配端口') },
+  get spawn() { return tr('启动 DSH 进程') },
+  get 'await-ready'() { return tr('等待服务就绪') },
 }
 
 /** Live state while an instance is starting, running or failing. */

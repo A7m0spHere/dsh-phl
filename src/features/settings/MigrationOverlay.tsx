@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /** Full-screen progress for a data-root migration. */
 import { AnimatePresence, motion } from 'motion/react'
 import { HardDrive } from 'lucide-react'
@@ -18,7 +19,7 @@ export function MigrationOverlay({
   onCancel: () => void
 }) {
   const { overlay, pop } = useMotion()
-  const kindLabel = progress ? (MOVE_KIND_LABELS[progress.kind] ?? progress.kind) : '准备中…'
+  const kindLabel = progress ? (MOVE_KIND_LABELS[progress.kind] ?? progress.kind) : tr('准备中…')
 
   return (
     <AnimatePresence>
@@ -40,7 +41,7 @@ export function MigrationOverlay({
           >
             <div className="flex items-center gap-2.5">
               <HardDrive size={15} className="text-accent" />
-              <span className="text-md font-medium text-ink">正在迁移数据</span>
+              <span className="text-md font-medium text-ink">{tr('正在迁移数据')}</span>
               <span className="num ml-auto text-sm text-ink-faint">
                 {progress ? Math.round(progress.progress * 100) : 0}%
               </span>
@@ -51,7 +52,7 @@ export function MigrationOverlay({
             <div className="mt-3.5 space-y-1.5 text-sm">
               <div className="flex items-center gap-2 text-ink">
                 <Spinner size={12} />
-                正在移动：{kindLabel}
+                {tr('正在移动：')}{kindLabel}
                 {progress && (
                   <span className="num ml-auto text-ink-faint">
                     {formatBytes(progress.bytesDone)} / {formatBytes(progress.bytesTotal)}
@@ -66,7 +67,7 @@ export function MigrationOverlay({
 
             <div className="mt-4 flex justify-end">
               <Button size="sm" variant="ghost" onClick={onCancel}>
-                取消
+                {tr('取消')}
               </Button>
             </div>
           </motion.div>

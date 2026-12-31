@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { create } from 'zustand'
 import {
   inspectOfficialDesktop,
@@ -58,9 +59,9 @@ export const useOfficialDesktopStore = create<OfficialDesktopState>((set, get) =
     set({ launching: true, error: null })
     try {
       await launchOfficialDesktop()
-      ui.toast({ kind: 'success', title: '官方桌面端已启动', message: '窗口由官方壳自行拉起。' })
+      ui.toast({ kind: 'success', title: tr('官方桌面端已启动'), message: tr('窗口由官方壳自行拉起。') })
     } catch (err) {
-      ui.toast({ kind: 'error', title: '无法启动官方桌面端', message: parseThrownError(err).message })
+      ui.toast({ kind: 'error', title: tr('无法启动官方桌面端'), message: parseThrownError(err).message })
     } finally {
       set({ launching: false })
       await get().refresh()
@@ -77,12 +78,12 @@ export const useOfficialDesktopStore = create<OfficialDesktopState>((set, get) =
         // (running agents, scheduled jobs) — the polite request was delivered
         // but the app stayed. Only the user decides what happens next.
         const ok = await ui.confirm({
-          title: '强制结束官方桌面端？',
+          title: tr('强制结束官方桌面端？'),
           message:
-            '官方桌面端没有在宽限期内退出。PHL 无法确认它是否空闲——可能有正在运行的任务或未保存的会话。',
-          detail: '也可以先去官方桌面端确认：它可能正在等待你处理一个退出提示。',
-          confirmLabel: '强制结束',
-          cancelLabel: '先不结束',
+            tr('官方桌面端没有在宽限期内退出。PHL 无法确认它是否空闲——可能有正在运行的任务或未保存的会话。'),
+          detail: tr('也可以先去官方桌面端确认：它可能正在等待你处理一个退出提示。'),
+          confirmLabel: tr('强制结束'),
+          cancelLabel: tr('先不结束'),
           tone: 'danger',
         })
         if (!ok) return
@@ -90,17 +91,17 @@ export const useOfficialDesktopStore = create<OfficialDesktopState>((set, get) =
         if (forced === 'still_running') {
           ui.toast({
             kind: 'error',
-            title: '强制结束未生效',
-            message: '官方桌面端仍在运行，请稍后重试或手动关闭。',
+            title: tr('强制结束未生效'),
+            message: tr('官方桌面端仍在运行，请稍后重试或手动关闭。'),
           })
         } else {
-          ui.toast({ kind: 'success', title: '官方桌面端已退出' })
+          ui.toast({ kind: 'success', title: tr('官方桌面端已退出') })
         }
       } else {
-        ui.toast({ kind: 'success', title: '官方桌面端已退出' })
+        ui.toast({ kind: 'success', title: tr('官方桌面端已退出') })
       }
     } catch (err) {
-      ui.toast({ kind: 'error', title: '无法退出官方桌面端', message: parseThrownError(err).message })
+      ui.toast({ kind: 'error', title: tr('无法退出官方桌面端'), message: parseThrownError(err).message })
     } finally {
       set({ quitting: false })
       await get().refresh()

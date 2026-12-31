@@ -1,3 +1,5 @@
+import { reportText } from '@/i18n/reports'
+import { tr, useLanguage } from '@/i18n'
 import { nodeRequirement } from '@/lib/nodeCompatibility'
 import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -66,9 +68,9 @@ export function VersionsPanel() {
   }
 
   const items: { id: VersionFilter; label: string; icon: ReactNode }[] = [
-    { id: 'all', label: '全部版本', icon: <Package size={14} /> },
-    { id: 'installed', label: '已安装', icon: <Check size={14} /> },
-    { id: 'available', label: '可安装', icon: <Download size={14} /> },
+    { id: 'all', label: tr('全部版本'), icon: <Package size={14} /> },
+    { id: 'installed', label: tr('已安装'), icon: <Check size={14} /> },
+    { id: 'available', label: tr('可安装'), icon: <Download size={14} /> },
     { id: 'legacy', label: 'Legacy', icon: <Archive size={14} /> },
   ]
 
@@ -79,7 +81,7 @@ export function VersionsPanel() {
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索版本"
+          placeholder={tr('搜索版本')}
           prefix={<Search size={13} />}
         />
       </div>
@@ -100,10 +102,10 @@ export function VersionsPanel() {
 
       <PanelDivider />
 
-      <PanelGroup title="存储">
-        <PanelStat label="已安装" value={`${installed.length} 个`} />
+      <PanelGroup title={tr('存储')}>
+        <PanelStat label={tr('已安装')} value={tr('{0} 个', installed.length)} />
         <PanelStat
-          label="占用"
+          label={tr('占用')}
           value={formatBytes(installed.reduce((sum, v) => sum + v.size, 0))}
         />
       </PanelGroup>
@@ -111,7 +113,7 @@ export function VersionsPanel() {
       <div className="mt-auto p-3">
         <div className="flex items-start gap-2 rounded-lg bg-surface-sunken p-3 text-sm leading-relaxed text-ink-faint ring-1 ring-inset ring-line">
           <HardDrive size={13} className="mt-[2px] shrink-0" />
-          <span>多个版本可以同时安装。删除某个版本不会影响仍在使用它的实例配置，但这些实例将无法启动。</span>
+          <span>{tr('多个版本可以同时安装。删除某个版本不会影响仍在使用它的实例配置，但这些实例将无法启动。')}</span>
         </div>
       </div>
     </PanelShell>
@@ -143,9 +145,9 @@ function AgentBuildGuide({ versionName, onClose }: { versionName: string; onClos
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(task)
-      toast({ kind: 'success', title: '安装任务已复制', message: '粘贴到任一运行中的 DSH 对话框，逐步审批执行。', duration: 6000 })
+      toast({ kind: 'success', title: tr('安装任务已复制'), message: tr('粘贴到任一运行中的 DSH 对话框，逐步审批执行。'), duration: 6000 })
     } catch {
-      toast({ kind: 'error', title: '复制失败', message: '请手动选中下方文本复制。' })
+      toast({ kind: 'error', title: tr('复制失败'), message: tr('请手动选中下方文本复制。') })
     }
   }
 
@@ -153,25 +155,25 @@ function AgentBuildGuide({ versionName, onClose }: { versionName: string; onClos
     <div className="mt-3 rounded-lg bg-surface-sunken p-3.5 ring-1 ring-inset ring-line">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-base font-medium text-ink">让 DSH agent 从源码构建 {versionName}</div>
+          <div className="text-base font-medium text-ink">{tr('让 DSH agent 从源码构建')} {versionName}</div>
           <p className="mt-1 text-sm leading-relaxed text-ink-muted">
-            安装包源尚未收录此版本，但 GitHub 已发布源码。下面的任务会指导一个 DSH agent：克隆对应 tag → 安装依赖 → 构建 → 把产物放进 PHL 的 versions 目录并登记。
+            {tr('安装包源尚未收录此版本，但 GitHub 已发布源码。下面的任务会指导一个 DSH agent：克隆对应 tag → 安装依赖 → 构建 → 把产物放进 PHL 的 versions 目录并登记。')}
           </p>
         </div>
-        <Button size="xs" variant="ghost" onClick={onClose} aria-label="关闭">
+        <Button size="xs" variant="ghost" onClick={onClose} aria-label={tr('关闭')}>
           <X size={13} />
         </Button>
       </div>
 
       <div className="mt-2.5 rounded-md bg-warn/10 px-2.5 py-2 text-sm leading-relaxed text-ink-muted ring-1 ring-inset ring-warn/25">
-        <span className="font-medium text-ink">注意：</span>
-        源码构建耗时可能数分钟、可能失败，产物未经官方发布流程签名校验；agent 执行的每条命令需你自行审批，构建结果由你负责。此过程会调用模型、消耗 token。
-        <span className="text-ink-faint"> 推荐做法仍是等版本源收录后点「同步更新」自动安装。</span>
+        <span className="font-medium text-ink">{tr('注意：')}</span>
+        {tr('源码构建耗时可能数分钟、可能失败，产物未经官方发布流程签名校验；agent 执行的每条命令需你自行审批，构建结果由你负责。此过程会调用模型、消耗 token。')}
+        <span className="text-ink-faint"> {tr('推荐做法仍是等版本源收录后点「同步更新」自动安装。')}</span>
       </div>
 
       <details className="mt-2.5 group">
         <summary className="cursor-pointer list-none text-sm text-accent-ink hover:underline">
-          查看安装任务全文
+          {tr('查看安装任务全文')}
         </summary>
         <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-canvas p-2.5 font-mono text-xs leading-relaxed text-ink-muted ring-1 ring-inset ring-line">
           {task}
@@ -181,15 +183,15 @@ function AgentBuildGuide({ versionName, onClose }: { versionName: string; onClos
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <Button size="sm" variant="primary" onClick={() => void copy()}>
           <ClipboardCopy size={12} />
-          复制安装任务
+          {tr('复制安装任务')}
         </Button>
         <Button size="sm" variant="secondary" onClick={() => void openExternal(releaseUrl(versionName))}>
           <ExternalLink size={12} />
-          在 GitHub 打开
+          {tr('在 GitHub 打开')}
         </Button>
       </div>
       <p className="mt-2 text-sm leading-relaxed text-ink-faint">
-        用法：启动任一已安装版本的实例并打开 WebUI → 把任务粘贴给 agent → 逐步审批执行 → 完成后点本页右上角「同步更新」，PHL 会把构建出的版本登记为已安装。
+        {tr('用法：启动任一已安装版本的实例并打开 WebUI → 把任务粘贴给 agent → 逐步审批执行 → 完成后点本页右上角「同步更新」，PHL 会把构建出的版本登记为已安装。')}
       </p>
     </div>
   )
@@ -197,8 +199,8 @@ function AgentBuildGuide({ versionName, onClose }: { versionName: string; onClos
 
 function formatElapsedSec(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
-  if (s < 60) return `${s} 秒`
-  return `${Math.floor(s / 60)} 分 ${s % 60} 秒`
+  if (s < 60) return tr('{0} 秒', s)
+  return tr('{0} 分 {1} 秒', Math.floor(s / 60), s % 60)
 }
 
 function VersionTransferFeedback({
@@ -232,7 +234,7 @@ function VersionTransferFeedback({
 
   const elapsedLabel =
     kind === 'installing-deps' && depsStartedAt > 0
-      ? `已用 ${formatElapsedSec(now - depsStartedAt)}`
+      ? tr('已用 {0}', formatElapsedSec(now - depsStartedAt))
       : ''
 
   return (
@@ -248,16 +250,16 @@ function VersionTransferFeedback({
       <div className="mt-1.5 flex items-center justify-between gap-2 text-sm text-ink-faint">
         <span className="min-w-0 truncate">
           {kind === 'queued'
-            ? '排队中…'
+            ? tr('排队中…')
             : kind === 'downloading'
               ? `${formatBytes(bytesDone)} / ${formatBytes(size)}`
               : kind === 'extracting'
-                ? '正在解压到版本目录…'
+                ? tr('正在解压到版本目录…')
                 : kind === 'installing-deps'
-                  ? transfer?.detail || '正在安装依赖（npm），冷安装可能需要几分钟…'
+                  ? (transfer?.detail ? reportText(transfer.detail) : tr('正在安装依赖（npm），冷安装可能需要几分钟…'))
                   : kind === 'removing'
-                    ? '正在删除版本目录…'
-                    : '正在校验完整性…'}
+                    ? tr('正在删除版本目录…')
+                    : tr('正在校验完整性…')}
         </span>
         <span className="num shrink-0">
           {kind === 'downloading'
@@ -280,6 +282,7 @@ const VersionRow = memo(function VersionRow({
   version: DshVersion
   usedBy: string[]
 }) {
+  useLanguage()
   const install = useCatalogStore((s) => s.installVersion)
   const cancel = useCatalogStore((s) => s.cancelVersion)
   const remove = useCatalogStore((s) => s.removeVersion)
@@ -293,13 +296,13 @@ const VersionRow = memo(function VersionRow({
 
   const onRemove = async () => {
     const ok = await confirm({
-      title: `删除 DSH ${version.name}`,
+      title: tr('删除 DSH {0}', version.name),
       message: usedBy.length
-        ? `有 ${usedBy.length} 个实例固定使用这个版本，删除后它们将无法启动，直到重新安装。`
-        : '版本包会从本机移除，实例数据不受影响。',
-      detail: usedBy.join('、') || undefined,
+        ? tr('有 {0} 个实例固定使用这个版本，删除后它们将无法启动，直到重新安装。', usedBy.length)
+        : tr('版本包会从本机移除，实例数据不受影响。'),
+      detail: usedBy.join(tr('、')) || undefined,
       tone: usedBy.length ? 'danger' : 'default',
-      confirmLabel: '删除',
+      confirmLabel: tr('删除'),
     })
     if (ok) await remove(version.id)
   }
@@ -329,11 +332,11 @@ const VersionRow = memo(function VersionRow({
                 <Tooltip
                   content={
                     version.pendingPublish
-                      ? '上游最新发布的版本；安装包尚未上架 npm，暂时只能让 agent 从源码构建'
-                      : '发布源中版本号最高的一版'
+                      ? tr('上游最新发布的版本；安装包尚未上架 npm，暂时只能让 agent 从源码构建')
+                      : tr('发布源中版本号最高的一版')
                   }
                 >
-                  <Badge tone="accent">最新</Badge>
+                  <Badge tone="accent">{tr('最新')}</Badge>
                 </Tooltip>
               )}
               {version.channel === 'nightly' && <Badge tone="warn">Nightly</Badge>}
@@ -341,17 +344,17 @@ const VersionRow = memo(function VersionRow({
               {version.legacy && <Badge tone="neutral">Legacy</Badge>}
               {installed && state.installHealth === 'degraded' && (
                 <Tooltip
-                  content={`部分依赖在安装时被跳过：${(state.skippedDependencies ?? []).join('、')}`}
+                  content={tr('部分依赖在安装时被跳过：{0}', (state.skippedDependencies ?? []).join(tr('、')))}
                 >
-                  <Badge tone="warn">依赖降级</Badge>
+                  <Badge tone="warn">{tr('依赖降级')}</Badge>
                 </Tooltip>
               )}
-              {installed && <Badge tone="ok">已安装</Badge>}
+              {installed && <Badge tone="ok">{tr('已安装')}</Badge>}
               {version.pendingPublish && (
                 <Tooltip
-                  content="GitHub 已发布此版本，但 npm 尚未上架安装包；上架后会自动提醒并可安装，也可让 agent 从源码构建"
+                  content={tr('GitHub 已发布此版本，但 npm 尚未上架安装包；上架后会自动提醒并可安装，也可让 agent 从源码构建')}
                 >
-                  <Badge tone="warn">npm 未收录</Badge>
+                  <Badge tone="warn">{tr('npm 未收录')}</Badge>
                 </Tooltip>
               )}
             </div>
@@ -371,8 +374,8 @@ const VersionRow = memo(function VersionRow({
               {usedBy.length > 0 && (
                 <>
                   <span className="text-ink-faint/50">·</span>
-                  <Tooltip content={usedBy.join('、')}>
-                    <span className="text-accent-ink">{usedBy.length} 个实例使用</span>
+                  <Tooltip content={usedBy.join(tr('、'))}>
+                    <span className="text-accent-ink">{tr('{0} 个实例使用', usedBy.length)}</span>
                   </Tooltip>
                 </>
               )}
@@ -383,7 +386,7 @@ const VersionRow = memo(function VersionRow({
                     className="text-accent-ink transition-colors hover:underline"
                     onClick={() => void openExternal(releaseUrl(version.name))}
                   >
-                    在 GitHub 查看
+                    {tr('在 GitHub 查看')}
                   </button>
                 </>
               )}
@@ -394,7 +397,7 @@ const VersionRow = memo(function VersionRow({
             {busy ? (
               <Button size="sm" variant="secondary" onClick={() => cancel(version.id)}>
                 <X size={12} />
-                取消
+                {tr('取消')}
               </Button>
             ) : installed ? (
               <Button
@@ -404,22 +407,22 @@ const VersionRow = memo(function VersionRow({
                 className="opacity-0 transition-opacity group-hover/row:opacity-100 focus:opacity-100"
               >
                 <Trash2 size={12} />
-                删除
+                {tr('删除')}
               </Button>
             ) : version.pendingPublish ? (
               <Button size="sm" variant="secondary" onClick={() => setGuideOpen((v) => !v)}>
                 <Package size={12} />
-                让 agent 构建
+                {tr('让 agent 构建')}
               </Button>
             ) : state.kind === 'failed' ? (
               <Button size="sm" variant="secondary" onClick={() => void install(version.id)}>
                 <RotateCcw size={12} />
-                重试
+                {tr('重试')}
               </Button>
             ) : (
               <Button size="sm" variant="primary" onClick={() => void install(version.id)}>
                 <Download size={12} />
-                安装
+                {tr('安装')}
               </Button>
             )}
           </div>
@@ -537,13 +540,13 @@ export function VersionsPage() {
 
   return (
     <PageShell
-      title="DSH 版本"
-      subtitle="多个版本可以同时安装在本机。实例固定引用其中一个，升级不会覆盖旧版本。"
+      title={tr('DSH 版本')}
+      subtitle={tr('多个版本可以同时安装在本机。实例固定引用其中一个，升级不会覆盖旧版本。')}
       actions={
         <>
           {syncedAt !== null && (
             <span className="mr-1 text-sm text-ink-faint">
-              上次同步 {syncing ? '中…' : formatClock(syncedAt)}
+              {syncing ? tr('同步中…') : tr('上次同步 {0}', formatClock(syncedAt))}
             </span>
           )}
           <Button
@@ -553,14 +556,14 @@ export function VersionsPage() {
             disabled={syncing}
           >
             <RefreshCw size={12} className={cn(syncing && 'animate-spin')} />
-            {syncing ? '同步中' : '同步更新'}
+            {syncing ? tr('同步中') : tr('同步更新')}
           </Button>
         </>
       }
     >
       {orphaned.length > 0 && (
-        <Notice tone="warn" title="有实例引用了未安装的版本" className="mb-4">
-          {orphaned.map((i) => i.name).join('、')} 暂时无法启动。安装对应版本后即可恢复。
+        <Notice tone="warn" title={tr('有实例引用了未安装的版本')} className="mb-4">
+          {orphaned.map((i) => i.name).join(tr('、'))} {tr('暂时无法启动。安装对应版本后即可恢复。')}
         </Notice>
       )}
 
@@ -571,7 +574,7 @@ export function VersionsPage() {
           ))}
         </div>
       ) : visible.length === 0 ? (
-        <EmptyState icon={<Package size={20} />} title="没有匹配的版本" description="换一个筛选条件试试。" />
+        <EmptyState icon={<Package size={20} />} title={tr('没有匹配的版本')} description={tr('换一个筛选条件试试。')} />
       ) : (
         <motion.ul variants={listVariants} initial="hidden" animate="show" className="space-y-2">
           {visible.map((v) => (
@@ -580,14 +583,13 @@ export function VersionsPage() {
         </motion.ul>
       )}
 
-      <SectionCard title="关于版本隔离" collapsible defaultOpen={false} className="mt-6">
+      <SectionCard title={tr('关于版本隔离')} collapsible defaultOpen={false} className="mt-6">
         <div className="space-y-2 text-base leading-relaxed text-ink-muted">
           <p>
-            每个版本安装在 <code className="font-mono text-sm">versions/</code> 下的独立目录，实例通过 id
-            引用它，而不是依赖全局安装。
+            {tr('每个版本安装在')} <code className="font-mono text-sm">versions/</code> {tr('下的独立目录，实例通过 id 引用它，而不是依赖全局安装。')}
           </p>
           <p>
-            这意味着同一台机器上可以同时存在 rc.5 与 rc.8，并由不同实例分别使用；升级一个实例不会影响另一个。
+            {tr('这意味着同一台机器上可以同时存在 rc.5 与 rc.8，并由不同实例分别使用；升级一个实例不会影响另一个。')}
           </p>
         </div>
       </SectionCard>

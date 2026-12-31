@@ -28,7 +28,7 @@
 
 PHL is an independent, open-source desktop app built with **Tauri 2 + Rust**, and is not affiliated with DeepSeek.
 
-> **Language note:** The PHL desktop UI and the detailed documents under `docs/` are currently in Simplified Chinese. English UI labels below include the corresponding Chinese labels in parentheses for quick reference.
+> **Switch to English** using the language icon in the title bar or **Settings → General → Language** (`设置 → 通用 → 界面语言`). PHL starts in Simplified Chinese and remembers your choice. The first-run folder prompt and New Instance dialog also offer an **English** button. Some backend messages, logs and third-party descriptions may remain in their original language.
 
 <p align="center">
   <img src="./assets/readme/app.png" width="100%" alt="PHL Instances view showing isolated DSH versions and Node runtimes, live status, Official Desktop card, sidebar navigation, and quick-launch dock.">

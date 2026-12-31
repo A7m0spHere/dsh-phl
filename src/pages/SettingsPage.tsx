@@ -1,3 +1,4 @@
+import { tr, setLanguage, useLanguage } from '@/i18n'
 import { parseThrownError } from '@/lib/errorCodes'
 import { useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -69,7 +70,7 @@ export function SettingsPanel() {
 
   return (
     <PanelShell>
-      <PanelGroup title="设置">
+      <PanelGroup title={tr('设置')}>
         {SECTIONS.map((s) => (
           <PanelItem
             key={s.id}
@@ -88,6 +89,7 @@ export function SettingsPanel() {
 /* ------------------------------------------------------------------ */
 
 export function SettingsPage() {
+  const language = useLanguage()
   const section = useViewStore((s) => s.settingsSection)
   // §M1: subscribe to only the fields this page renders/writes, not the whole
   // stores. A toast push, a confirm-dialog open, or navigation state changing
@@ -155,22 +157,22 @@ export function SettingsPage() {
 
   const dropOrphan = async (name: string, size: number) => {
     const ok = await ui.confirm({
-      title: `删除残留目录 ${name}`,
+      title: tr('删除残留目录 {0}', name),
       message:
-        '这个目录里没有 instance.json，因此不属于任何实例——通常是中断的创建，或实例目录尚未真实落盘时期留下的插件文件。删除后无法恢复。',
-      detail: `将释放 ${formatBytes(size)}`,
+        tr('这个目录里没有 instance.json，因此不属于任何实例——通常是中断的创建，或实例目录尚未真实落盘时期留下的插件文件。删除后无法恢复。'),
+      detail: tr('将释放 {0}', formatBytes(size)),
       tone: 'danger',
-      confirmLabel: '删除',
+      confirmLabel: tr('删除'),
     })
     if (!ok) return
     try {
       await repository.removeOrphanInstanceDir(name)
       setOrphans((list) => list.filter((o) => o.name !== name))
-      ui.toast({ kind: 'success', title: `已删除 ${name}` })
+      ui.toast({ kind: 'success', title: tr('已删除 {0}', name) })
     } catch (err) {
       ui.toast({
         kind: 'error',
-        title: `删除 ${name} 失败`,
+        title: tr('删除 {0} 失败', name),
         message: parseThrownError(err).message,
       })
     }
@@ -227,8 +229,8 @@ export function SettingsPage() {
     else if (!desktop.isDesktop) {
       ui.toast({
         kind: 'info',
-        title: '目录选择仅在桌面端可用',
-        message: '在浏览器预览里请直接输入路径。',
+        title: tr('目录选择仅在桌面端可用'),
+        message: tr('在浏览器预览里请直接输入路径。'),
         duration: 3000,
       })
     }
@@ -244,12 +246,12 @@ export function SettingsPage() {
   const total = instanceDisk + versionDisk + runtimeDisk
 
   const bars = [
-    { label: '实例', value: instanceDisk, className: 'bg-accent' },
-    { label: 'DSH 版本', value: versionDisk, className: 'bg-info' },
+    { label: tr('实例'), value: instanceDisk, className: 'bg-accent' },
+    { label: tr('DSH 版本'), value: versionDisk, className: 'bg-info' },
     { label: 'Runtime', value: runtimeDisk, className: 'bg-ok' },
   ]
 
-  const title = SECTIONS.find((s) => s.id === section)?.label ?? '设置'
+  const title = SECTIONS.find((s) => s.id === section)?.label ?? tr('设置')
 
   return (
     <div className="relative h-full">
@@ -258,49 +260,62 @@ export function SettingsPage() {
         {section === 'general' && (
           <PageSection>
             <div className="rounded-lg bg-surface px-4 ring-1 ring-inset ring-line">
+              <SettingRow
+                title={tr('界面语言')}
+                control={
+                  <Segmented
+                    value={language}
+                    onChange={setLanguage}
+                    options={[
+                      { value: 'zh-CN', label: '简体中文' },
+                      { value: 'en', label: 'English' },
+                    ]}
+                  />
+                }
+              />
               <LoginStartupRow />
               <SettingRow
-                title="关闭窗口时最小化到托盘"
-                description="关闭窗口后继续后台运行，可从托盘打开窗口或退出。"
+                title={tr('关闭窗口时最小化到托盘')}
+                description={tr('关闭窗口后继续后台运行，可从托盘打开窗口或退出。')}
                 control={
                   <Switch
                     disabled={!desktop.isDesktop}
                     checked={settings.minimizeToTray}
                     onChange={(v) => settings.set('minimizeToTray', v)}
-                    label="关闭窗口时最小化到托盘"
+                    label={tr('关闭窗口时最小化到托盘')}
                   />
                 }
               />
               <SettingRow
-                title="退出时停止所有实例"
-                description="避免留下孤儿 DSH 进程"
+                title={tr('退出时停止所有实例')}
+                description={tr('避免留下孤儿 DSH 进程')}
                 control={
                   <Switch
                     checked={settings.closeStopsInstances}
                     onChange={(v) => settings.set('closeStopsInstances', v)}
-                    label="退出时停止所有实例"
+                    label={tr('退出时停止所有实例')}
                   />
                 }
               />
               <SettingRow
-                title="启动实例后自动打开 WebUI"
-                description="关闭后，实例就绪时不再自动弹出 WebUI 窗口，需从就绪提示里手动打开"
+                title={tr('启动实例后自动打开 WebUI')}
+                description={tr('关闭后，实例就绪时不再自动弹出 WebUI 窗口，需从就绪提示里手动打开')}
                 control={
                   <Switch
                     checked={settings.autoOpenWebUi}
                     onChange={(v) => settings.set('autoOpenWebUi', v)}
-                    label="启动实例后自动打开 WebUI"
+                    label={tr('启动实例后自动打开 WebUI')}
                   />
                 }
               />
               <SettingRow
-                title="删除实例前二次确认"
-                description="要求输入实例名称才能删除"
+                title={tr('删除实例前二次确认')}
+                description={tr('要求输入实例名称才能删除')}
                 control={
                   <Switch
                     checked={ui.confirmDelete}
                     onChange={(v) => ui.setPref('confirmDelete', v)}
-                    label="删除实例前二次确认"
+                    label={tr('删除实例前二次确认')}
                   />
                 }
               />
@@ -312,23 +327,23 @@ export function SettingsPage() {
           <PageSection>
             <div className="rounded-lg bg-surface px-4 ring-1 ring-inset ring-line">
               <SettingRow
-                title="下载源"
-                description="用于获取 DSH 发行版与 Node Runtime"
+                title={tr('下载源')}
+                description={tr('用于获取 DSH 发行版与 Node Runtime')}
                 control={
                   <Select
                     value={settings.source}
                     onChange={(e) => settings.set('source', e.target.value as never)}
                     className="w-[168px]"
                   >
-                    <option value="official">官方源</option>
-                    <option value="mirror-cn">国内镜像</option>
-                    <option value="custom">自定义</option>
+                    <option value="official">{tr('官方源')}</option>
+                    <option value="mirror-cn">{tr('国内镜像')}</option>
+                    <option value="custom">{tr('自定义')}</option>
                   </Select>
                 }
               />
               {settings.source === 'custom' && (
                 <SettingRow
-                  title="自定义地址"
+                  title={tr('自定义地址')}
                   control={
                     <Input
                       value={settings.customSource}
@@ -340,8 +355,8 @@ export function SettingsPage() {
                 />
               )}
               <SettingRow
-                title="同时下载数"
-                description="版本、Runtime 与插件安装共享的传输槽位上限；超出的任务排队为「排队中」，前一个完成或取消后自动开始"
+                title={tr('同时下载数')}
+                description={tr('版本、Runtime 与插件安装共享的传输槽位上限；超出的任务排队为「排队中」，前一个完成或取消后自动开始')}
                 control={
                   <Segmented
                     size="sm"
@@ -356,51 +371,51 @@ export function SettingsPage() {
                 }
               />
               <SettingRow
-                title="保留安装包"
-                description="重装同一版本时无需重新下载，但会占用额外空间"
+                title={tr('保留安装包')}
+                description={tr('重装同一版本时无需重新下载，但会占用额外空间')}
                 control={
                   <Switch
                     checked={settings.keepArchives}
                     onChange={(v) => settings.set('keepArchives', v)}
-                    label="保留安装包"
+                    label={tr('保留安装包')}
                   />
                 }
               />
               <SettingRow
-                title="自动同步版本目录"
-                description="仅拉取版本列表，不自动下载或安装；窗口隐藏时暂停，不占后台资源"
+                title={tr('自动同步版本目录')}
+                description={tr('仅拉取版本列表，不自动下载或安装；窗口隐藏时暂停，不占后台资源')}
                 control={
                   <Select
                     value={String(settings.versionRefreshMinutes)}
                     onChange={(e) => settings.set('versionRefreshMinutes', Number(e.target.value))}
                     className="w-[168px]"
                   >
-                    <option value="0">关闭</option>
-                    <option value="15">每 15 分钟</option>
-                    <option value="30">每 30 分钟</option>
-                    <option value="60">每 1 小时</option>
+                    <option value="0">{tr('关闭')}</option>
+                    <option value="15">{tr('每 15 分钟')}</option>
+                    <option value="30">{tr('每 30 分钟')}</option>
+                    <option value="60">{tr('每 1 小时')}</option>
                   </Select>
                 }
               />
               <SettingRow
-                title="GitHub 版本上架 npm 时提醒"
-                description="GitHub 已发布、npm 还没收录的版本，一旦上架立即提醒；跟随版本同步检查，无额外开销"
+                title={tr('GitHub 版本上架 npm 时提醒')}
+                description={tr('GitHub 已发布、npm 还没收录的版本，一旦上架立即提醒；跟随版本同步检查，无额外开销')}
                 control={
                   <Switch
                     checked={settings.pendingReleaseAlerts}
                     onChange={(v) => settings.set('pendingReleaseAlerts', v)}
-                    label="GitHub 版本上架 npm 时提醒"
+                    label={tr('GitHub 版本上架 npm 时提醒')}
                   />
                 }
               />
               <SettingRow
-                title="模型补全使用 OpenRouter 目录"
-                description="models.dev 之外，对新发布与 vendor/model 形式的模型 id 追加查询 OpenRouter 公开模型列表（只读元数据，不发送任何密钥）；关闭后仅使用 models.dev"
+                title={tr('模型补全使用 OpenRouter 目录')}
+                description={tr('models.dev 之外，对新发布与 vendor/model 形式的模型 id 追加查询 OpenRouter 公开模型列表（只读元数据，不发送任何密钥）；关闭后仅使用 models.dev')}
                 control={
                   <Switch
                     checked={settings.enrichFromOpenRouter}
                     onChange={(v) => settings.set('enrichFromOpenRouter', v)}
-                    label="模型补全使用 OpenRouter 目录"
+                    label={tr('模型补全使用 OpenRouter 目录')}
                   />
                 }
               />
@@ -410,44 +425,44 @@ export function SettingsPage() {
 
         {section === 'appearance' && (
           <>
-            <PageSection title="主题">
+            <PageSection title={tr('主题')}>
               <div className="rounded-lg bg-surface px-4 ring-1 ring-inset ring-line">
                 <SettingRow
-                  title="配色模式"
+                  title={tr('配色模式')}
                   control={
                     <Segmented
                       value={ui.theme}
                       onChange={(v) => ui.setTheme(v as Theme)}
                       options={[
-                        { value: 'light', label: '浅色' },
-                        { value: 'dark', label: '深色' },
-                        { value: 'system', label: '跟随系统' },
+                        { value: 'light', label: tr('浅色') },
+                        { value: 'dark', label: tr('深色') },
+                        { value: 'system', label: tr('跟随系统') },
                       ]}
                     />
                   }
                 />
                 <SettingRow
-                  title="强调色"
-                  description="用于主按钮、选中态与进度"
+                  title={tr('强调色')}
+                  description={tr('用于主按钮、选中态与进度')}
                   control={<AccentPicker />}
                 />
                 <SettingRow
-                  title="界面密度"
+                  title={tr('界面密度')}
                   control={
                     <Segmented
                       value={ui.density}
                       onChange={(v) => ui.setDensity(v as Density)}
                       options={[
-                        { value: 'compact', label: '紧凑' },
-                        { value: 'default', label: '标准' },
-                        { value: 'comfortable', label: '宽松' },
+                        { value: 'compact', label: tr('紧凑') },
+                        { value: 'default', label: tr('标准') },
+                        { value: 'comfortable', label: tr('宽松') },
                       ]}
                     />
                   }
                 />
                 <SettingRow
-                  title="界面缩放"
-                  description="整体放大或缩小，包括字号与间距"
+                  title={tr('界面缩放')}
+                  description={tr('整体放大或缩小，包括字号与间距')}
                   control={
                     <Segmented
                       value={String(ui.scale)}
@@ -464,43 +479,43 @@ export function SettingsPage() {
               </div>
             </PageSection>
 
-            <PageSection title="动效" description="降低强度会缩短所有过渡时长，关闭则只保留必要的状态变化。">
+            <PageSection title={tr('动效')} description={tr('降低强度会缩短所有过渡时长，关闭则只保留必要的状态变化。')}>
               <div className="rounded-lg bg-surface px-4 ring-1 ring-inset ring-line">
                 <SettingRow
-                  title="动画强度"
+                  title={tr('动画强度')}
                   control={
                     <Segmented
                       value={ui.motion}
                       onChange={(v) => ui.setMotion(v as MotionLevel)}
                       options={[
-                        { value: 'full', label: '完整' },
-                        { value: 'reduced', label: '精简' },
-                        { value: 'off', label: '关闭' },
+                        { value: 'full', label: tr('完整') },
+                        { value: 'reduced', label: tr('精简') },
+                        { value: 'off', label: tr('关闭') },
                       ]}
                     />
                   }
                 />
                 <SettingRow
-                  title="显示底部启动栏"
-                  description="在实例页固定显示当前启动目标"
+                  title={tr('显示底部启动栏')}
+                  description={tr('在实例页固定显示当前启动目标')}
                   control={
                     <Switch
                       checked={ui.showLaunchDock}
                       onChange={(v) => ui.setPref('showLaunchDock', v)}
-                      label="显示底部启动栏"
+                      label={tr('显示底部启动栏')}
                     />
                   }
                 />
                 <SettingRow
-                  title="默认实例视图"
+                  title={tr('默认实例视图')}
                   control={
                     <Segmented
                       size="sm"
                       value={ui.layout}
                       onChange={(v) => ui.setLayout(v as 'grid' | 'list')}
                       options={[
-                        { value: 'grid', label: '卡片' },
-                        { value: 'list', label: '列表' },
+                        { value: 'grid', label: tr('卡片') },
+                        { value: 'list', label: tr('列表') },
                       ]}
                     />
                   }
@@ -508,7 +523,7 @@ export function SettingsPage() {
               </div>
             </PageSection>
 
-            <PageSection title="实例标识色" description="每个实例有固定的标识色，便于在列表与启动栏中辨认。">
+            <PageSection title={tr('实例标识色')} description={tr('每个实例有固定的标识色，便于在列表与启动栏中辨认。')}>
               <div className="rounded-lg bg-surface p-4 ring-1 ring-inset ring-line">
                 <InstanceColourLegend />
               </div>
@@ -522,16 +537,16 @@ export function SettingsPage() {
           <>
             {dataRoot.journal && !dataRoot.migration && (
               <PageSection
-                title={dataRoot.journal.committed ? '待确认的迁移' : '未完成的迁移'}
+                title={dataRoot.journal.committed ? tr('待确认的迁移') : tr('未完成的迁移')}
               >
                 {dataRoot.journal.committed ? (
                   // The recovery entry for R1's window: the journal says every
                   // directory arrived, yet the pointer still names the old
                   // root. One click commits the switch; nothing is re-copied.
-                  <Notice tone="warn" title="数据已全部到达新目录，迁移记录尚未清理">
+                  <Notice tone="warn" title={tr('数据已全部到达新目录，迁移记录尚未清理')}>
                     <div className="mt-1 break-all text-sm">
-                      {dataRoot.journal.from} → {dataRoot.journal.to}（{dataRoot.journal.entries.length}/
-                      {dataRoot.journal.entries.length} 个目录已到达）。确认后将使用新目录并清理记录，不会重新搬运数据。
+                      {dataRoot.journal.from} → {dataRoot.journal.to}{tr('（')}{dataRoot.journal.entries.length}/
+                      {dataRoot.journal.entries.length} {tr('个目录已到达）。确认后将使用新目录并清理记录，不会重新搬运数据。')}
                     </div>
                     <div className="mt-2.5 flex gap-2">
                       <Button
@@ -540,16 +555,15 @@ export function SettingsPage() {
                         disabled={dataRoot.journalBusy !== null}
                         onClick={() => void dataRoot.finishCommittedMigration()}
                       >
-                        {dataRoot.journalBusy === 'finish' ? '切换中…' : '完成切换'}
+                        {dataRoot.journalBusy === 'finish' ? tr('切换中…') : tr('完成切换')}
                       </Button>
                     </div>
                   </Notice>
                 ) : (
-                  <Notice tone="warn" title={`旧目录 → 新目录的数据搬运尚未结束`}>
+                  <Notice tone="warn" title={tr('旧目录 → 新目录的数据搬运尚未结束')}>
                     <div className="mt-1 break-all text-sm">
-                      {dataRoot.journal.from} → {dataRoot.journal.to}（{dataRoot.journal.entries.filter((e) => e.state === 'moved').length}/{dataRoot.journal.entries.length} 个目录已到达，
-                      {formatBytes(dataRoot.journal.entries.reduce((sum, e) => sum + (e.state === 'moved' ? e.bytes : 0), 0))}）。
-                      可从中断处继续，或将已复制的数据原路退回。
+                      {dataRoot.journal.from} → {dataRoot.journal.to}{tr('（')}{dataRoot.journal.entries.filter((e) => e.state === 'moved').length}/{dataRoot.journal.entries.length} {tr('个目录已到达，')}
+                      {formatBytes(dataRoot.journal.entries.reduce((sum, e) => sum + (e.state === 'moved' ? e.bytes : 0), 0))}{tr('）。 可从中断处继续，或将已复制的数据原路退回。')}
                     </div>
                     <div className="mt-2.5 flex gap-2">
                       <Button
@@ -558,7 +572,7 @@ export function SettingsPage() {
                         disabled={dataRoot.journalBusy !== null}
                         onClick={() => void dataRoot.startMigration(dataRoot.journal!.from, dataRoot.journal!.to)}
                       >
-                        继续迁移
+                        {tr('继续迁移')}
                       </Button>
                       <Button
                         size="sm"
@@ -566,7 +580,7 @@ export function SettingsPage() {
                         disabled={dataRoot.journalBusy !== null}
                         onClick={() => void dataRoot.undoMigration()}
                       >
-                        {dataRoot.journalBusy === 'undo' ? '撤销中…' : '撤销并还原'}
+                        {dataRoot.journalBusy === 'undo' ? tr('撤销中…') : tr('撤销并还原')}
                       </Button>
                     </div>
                   </Notice>
@@ -574,21 +588,21 @@ export function SettingsPage() {
               </PageSection>
             )}
             <PageSection
-              title="数据目录"
-              description="版本、Runtime 与所有实例都存放在这里。这不是 PHL 程序本身的安装位置。"
+              title={tr('数据目录')}
+              description={tr('版本、Runtime 与所有实例都存放在这里。这不是 PHL 程序本身的安装位置。')}
             >
               <div className="rounded-lg bg-surface p-3 ring-1 ring-inset ring-line">
                 <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                   <span className="text-ink-muted">
-                    已占用 <span className="num font-medium text-ink">{formatBytes(total)}</span>
+                    {tr('已占用')} <span className="num font-medium text-ink">{formatBytes(total)}</span>
                   </span>
                   <span className="text-ink-muted">
-                    所在盘剩余{' '}
+                    {tr('所在盘剩余')}{' '}
                     <span className="num font-medium text-ink">
                       {driveSpace[settings.root] === undefined
                         ? '…'
                         : driveSpace[settings.root] === null
-                          ? '未知'
+                          ? tr('未知')
                           : formatBytes(driveSpace[settings.root] as number)}
                     </span>
                   </span>
@@ -603,19 +617,19 @@ export function SettingsPage() {
                   />
                   <Button variant="secondary" onClick={pickRoot}>
                     <FolderOpen size={12} />
-                    浏览
+                    {tr('浏览')}
                   </Button>
                   <Button
                     variant="primary"
                     disabled={normalizeRoot(rootDraft) === settings.root || !rootDraft.trim()}
                     onClick={() => void dataRoot.applyRootFlow(rootDraft)}
                   >
-                    应用
+                    {tr('应用')}
                   </Button>
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm text-ink-faint">常用位置</span>
+                  <span className="text-sm text-ink-faint">{tr('常用位置')}</span>
                   {ROOT_PRESETS.map((preset) => {
                     const free = driveSpace[preset.path]
                     return (
@@ -634,20 +648,19 @@ export function SettingsPage() {
                 {normalizeRoot(rootDraft) !== settings.root &&
                   driveSpace[normalizeRoot(rootDraft)] != null && (
                     <p className="mt-2 text-sm text-ink-faint">
-                      新位置所在盘剩余{' '}
+                      {tr('新位置所在盘剩余')}{' '}
                       <span className="num">{formatBytes(driveSpace[normalizeRoot(rootDraft)] as number)}</span>
-                      ，应用时可选择把现有数据一并迁移过去。
+                      {tr('，应用时可选择把现有数据一并迁移过去。')}
                     </p>
                   )}
 
                 <p className="mt-2.5 text-sm leading-relaxed text-ink-faint">
-                  一个 DSH 版本约 50 MB，一个 Node Runtime 约 30 MB，而带有独立 node_modules
-                  的实例可能占用数 GB。如果系统盘空间紧张，建议把这里改到其他分区。
+                  {tr('一个 DSH 版本约 50 MB，一个 Node Runtime 约 30 MB，而带有独立 node_modules 的实例可能占用数 GB。如果系统盘空间紧张，建议把这里改到其他分区。')}
                 </p>
               </div>
             </PageSection>
 
-            <PageSection title="占用分布" description={`共 ${formatBytes(total)}`}>
+            <PageSection title={tr('占用分布')} description={tr('共 {0}', formatBytes(total))}>
               <div className="rounded-lg bg-surface p-4 ring-1 ring-inset ring-line">
                 <div className="flex h-2 overflow-hidden rounded-full bg-surface-sunken">
                   {bars.map((b) => (
@@ -672,7 +685,7 @@ export function SettingsPage() {
               </div>
             </PageSection>
 
-            <PageSection title="各实例占用">
+            <PageSection title={tr('各实例占用')}>
               <ul className="space-y-1.5">
                 {[...instances]
                   .sort((a, b) => b.diskUsage - a.diskUsage)
@@ -702,8 +715,8 @@ export function SettingsPage() {
 
             {orphans.length > 0 && (
               <PageSection
-                title="残留目录"
-                description="instances/ 下没有 instance.json 的目录，不属于任何实例"
+                title={tr('残留目录')}
+                description={tr('instances/ 下没有 instance.json 的目录，不属于任何实例')}
               >
                 <ul className="space-y-1.5">
                   {orphans.map((o) => (
@@ -721,7 +734,7 @@ export function SettingsPage() {
                         onClick={() => void dropOrphan(o.name, o.size)}
                         className="opacity-0 transition-opacity group-hover/row:opacity-100 focus:opacity-100"
                       >
-                        删除
+                        {tr('删除')}
                       </Button>
                     </li>
                   ))}
@@ -738,8 +751,8 @@ export function SettingsPage() {
             <PageSection>
               <div className="rounded-lg bg-surface px-4 ring-1 ring-inset ring-line">
                 <SettingRow
-                  title="端口分配起点"
-                  description="自动分配时从这个端口开始向上查找空闲端口"
+                  title={tr('端口分配起点')}
+                  description={tr('自动分配时从这个端口开始向上查找空闲端口')}
                   control={
                     <Input
                       type="number"
@@ -753,25 +766,25 @@ export function SettingsPage() {
             </PageSection>
 
             <PageSection>
-              <Notice tone="warn" title="重置设置">
-                恢复所有偏好设置的默认值。实例、版本与插件不会受影响。
+              <Notice tone="warn" title={tr('重置设置')}>
+                {tr('恢复所有偏好设置的默认值。实例、版本与插件不会受影响。')}
                 <div className="mt-2.5">
                   <Button
                     size="sm"
                     variant="secondary"
                     onClick={async () => {
                       const ok = await ui.confirm({
-                        title: '重置所有设置',
-                        message: '外观、下载与高级选项都会恢复默认值。',
-                        confirmLabel: '重置',
+                        title: tr('重置所有设置'),
+                        message: tr('外观、下载与高级选项都会恢复默认值。'),
+                        confirmLabel: tr('重置'),
                       })
                       if (ok) {
                         settings.reset()
-                        ui.toast({ kind: 'success', title: '设置已恢复默认值' })
+                        ui.toast({ kind: 'success', title: tr('设置已恢复默认值') })
                       }
                     }}
                   >
-                    重置
+                    {tr('重置')}
                   </Button>
                 </div>
               </Notice>
@@ -807,7 +820,7 @@ export function SettingsPage() {
                 }}
               >
                 <BookOpen size={12} />
-                重新查看入门指引
+                {tr('重新查看入门指引')}
               </Button>
             </PageSection>
           </>

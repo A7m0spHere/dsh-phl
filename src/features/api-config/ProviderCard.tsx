@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /** One provider row in the library: form-in-place, key handling, model editor. */
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -85,28 +86,28 @@ export function ProviderCard({
               <Badge tone={provider.kind === 'official' ? 'ok' : provider.kind === 'aggregator' ? 'accent' : 'neutral'}>
                 {KIND_LABEL[provider.kind]}
               </Badge>
-              {isDefault && <Badge tone="accent">默认</Badge>}
-              {!provider.enabled && <Badge tone="neutral">已停用</Badge>}
+              {isDefault && <Badge tone="accent">{tr('默认')}</Badge>}
+              {!provider.enabled && <Badge tone="neutral">{tr('已停用')}</Badge>}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-faint">
               <Tooltip
                 content={
                   provider.hasStoredCredential
-                    ? `密钥已存入系统凭据管理器，启动实例时注入为环境变量 ${provider.apiKeyEnv}；系统/实例环境已有同名值时以其为准`
-                    : `DSH 从环境变量 ${provider.apiKeyEnv} 读取密钥（或由 DSH 凭据提供）；可在编辑中直接填入密钥`
+                    ? tr('密钥已存入系统凭据管理器，启动实例时注入为环境变量 {0}；系统/实例环境已有同名值时以其为准', provider.apiKeyEnv)
+                    : tr('DSH 从环境变量 {0} 读取密钥（或由 DSH 凭据提供）；可在编辑中直接填入密钥', provider.apiKeyEnv)
                 }
               >
                 <span className="font-mono">{provider.apiKeyEnv}</span>
               </Tooltip>
-              {provider.hasStoredCredential && <Badge tone="ok">本机密钥</Badge>}
+              {provider.hasStoredCredential && <Badge tone="ok">{tr('本机密钥')}</Badge>}
               <span className="text-ink-faint/50">·</span>
-              <span>{provider.baseURL || '默认端点'}</span>
+              <span>{provider.baseURL || tr('默认端点')}</span>
               <span className="text-ink-faint/50">·</span>
-              <span>{provider.models.length} 个模型</span>
+              <span>{tr('{0} 个模型', provider.models.length)}</span>
               {usedBy > 0 && (
                 <>
                   <span className="text-ink-faint/50">·</span>
-                  <span className="text-accent-ink">{usedBy} 个实例绑定</span>
+                  <span className="text-accent-ink">{tr('{0} 个实例绑定', usedBy)}</span>
                 </>
               )}
             </div>
@@ -115,7 +116,7 @@ export function ProviderCard({
             {!editing ? (
               <>
                 {provider.hasStoredCredential && onClearCredential && (
-                  <Tooltip content="从系统凭据管理器删除已存的密钥">
+                  <Tooltip content={tr('从系统凭据管理器删除已存的密钥')}>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -123,7 +124,7 @@ export function ProviderCard({
                       onClick={onClearCredential}
                     >
                       <KeyRound size={12} className="opacity-50" />
-                      清除密钥
+                      {tr('清除密钥')}
                     </Button>
                   </Tooltip>
                 )}
@@ -134,7 +135,7 @@ export function ProviderCard({
                   onClick={openEdit}
                 >
                   <Pencil size={12} />
-                  编辑
+                  {tr('编辑')}
                 </Button>
                 <Button
                   size="sm"
@@ -149,11 +150,11 @@ export function ProviderCard({
               <>
                 <Button size="sm" variant="secondary" onClick={() => setEditing(false)}>
                   <X size={12} />
-                  取消
+                  {tr('取消')}
                 </Button>
                 <Button size="sm" variant="primary" disabled={modelsEnriching} onClick={save}>
                   <Check size={12} />
-                  {modelsEnriching ? '模型补全中…' : '保存'}
+                  {modelsEnriching ? tr('模型补全中…') : tr('保存')}
                 </Button>
               </>
             )}

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /**
  * The published update manifest, plus the version comparison the manual
  * update path needs.
@@ -43,7 +44,7 @@ const VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+
 
 function parseVersion(input: string): ParsedVersion {
   const match = VERSION.exec(input.trim())
-  if (!match) throw new Error('无法识别的版本号：' + input)
+  if (!match) throw new Error(tr('无法识别的版本号：') + input)
   return {
     major: Number(match[1]),
     minor: Number(match[2]),
@@ -103,11 +104,11 @@ export function isNewerVersion(candidate: string, current: string): boolean {
  */
 export function parseUpdateManifest(value: unknown): UpdateManifest {
   if (typeof value !== 'object' || value === null) {
-    throw new Error('更新清单格式无法识别')
+    throw new Error(tr('更新清单格式无法识别'))
   }
   const raw = value as Record<string, unknown>
   const version = typeof raw.version === 'string' ? raw.version.trim() : ''
-  if (!version) throw new Error('更新清单缺少版本号')
+  if (!version) throw new Error(tr('更新清单缺少版本号'))
   parseVersion(version)
   return {
     version,

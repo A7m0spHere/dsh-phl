@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useCallback, useEffect, useState } from 'react'
 import { FileDown } from 'lucide-react'
 import { Badge, Button, SectionCard } from '@/components/ui'
@@ -8,18 +9,18 @@ import { chooseDirectory } from '@/lib/desktop'
 import { exportOperationReport, listOperations, type OperationSummary } from '@/lib/desktopOperations'
 
 const STATUS_BADGE: Record<OperationSummary['status'], { tone: 'ok' | 'warn' | 'danger' | 'neutral'; label: string }> = {
-  committed: { tone: 'ok', label: '已完成' },
-  failed: { tone: 'danger', label: '失败' },
-  cancelled: { tone: 'neutral', label: '已取消' },
-  interrupted: { tone: 'warn', label: '中断（应用退出）' },
-  running: { tone: 'warn', label: '进行中' },
+  committed: { tone: 'ok', get label() { return tr('已完成') } },
+  failed: { tone: 'danger', get label() { return tr('失败') } },
+  cancelled: { tone: 'neutral', get label() { return tr('已取消') } },
+  interrupted: { tone: 'warn', get label() { return tr('中断（应用退出）') } },
+  running: { tone: 'warn', get label() { return tr('进行中') } },
 }
 
 const KIND_LABEL: Record<string, string> = {
-  'trial-create': '复制并试用新版',
-  'community-pack-install': '安装社区整合包',
-  'pack-dependencies': '安装整合包依赖',
-  'launch-verify': '启动验证',
+  get 'trial-create'() { return tr('复制并试用新版') },
+  get 'community-pack-install'() { return tr('安装社区整合包') },
+  get 'pack-dependencies'() { return tr('安装整合包依赖') },
+  get 'launch-verify'() { return tr('启动验证') },
 }
 
 /**
@@ -48,18 +49,18 @@ export function RecentOperations({ instanceId }: { instanceId: string }) {
     try {
       const dest = await chooseDirectory()
       if (!dest) return
-      const result = await exportOperationReport(operation.operationId, `${dest}\\phl-操作报告`)
+      const result = await exportOperationReport(operation.operationId, tr('{0}\\phl-操作报告', dest))
       if (!result) return
       useUIStore.getState().toast({
         kind: 'success',
-        title: '报告已导出',
+        title: tr('报告已导出'),
         message: result.markdownPath,
         duration: 6000,
       })
     } catch (err) {
       useUIStore.getState().toast({
         kind: 'error',
-        title: '导出失败',
+        title: tr('导出失败'),
         message: parseThrownError(err).message,
       })
     } finally {
@@ -70,11 +71,11 @@ export function RecentOperations({ instanceId }: { instanceId: string }) {
   if (!operations?.length) return null
   return (
     <SectionCard
-      title="最近操作"
+      title={tr('最近操作')}
       collapsible
       defaultOpen={false}
       className="mb-2"
-      description={`${operations.length} 条 · ${KIND_LABEL[operations[0].kind] ?? operations[0].kind}${STATUS_BADGE[operations[0].status].label}`}
+      description={tr('{0} 条 · {1}{2}', operations.length, KIND_LABEL[operations[0].kind] ?? operations[0].kind, STATUS_BADGE[operations[0].status].label)}
     >
       <ul className="flex flex-col gap-1.5">
         {operations.map((op) => {
@@ -102,7 +103,7 @@ export function RecentOperations({ instanceId }: { instanceId: string }) {
                 onClick={() => void onExport(op)}
               >
                 <FileDown size={12} />
-                导出报告
+                {tr('导出报告')}
               </Button>
             </li>
           )

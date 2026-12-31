@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 
@@ -19,7 +20,7 @@ export async function chooseDirectory(defaultPath?: string): Promise<string | nu
     const picked = await open({
       directory: true,
       multiple: false,
-      title: '选择 PHL 数据目录',
+      title: tr('选择 PHL 数据目录'),
       defaultPath,
     })
     return typeof picked === 'string' ? picked : null

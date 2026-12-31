@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import type { DshVersion, InstanceDraft, Runtime } from '@/types'
 import { MIN_WEB_PORT } from './ports'
 import { nodeVerdict, runtimeConflict } from './nodeCompatibility'
@@ -87,15 +88,15 @@ export function draftIssues(
   runtime?: Runtime | null,
 ): DraftIssues {
   const issues: DraftIssues = {}
-  if (!draft.name.trim()) issues.name = '请填写实例名称'
-  else if (takenNames.includes(draft.name.trim())) issues.name = '已存在同名实例'
-  if (!draft.versionId) issues.version = '请选择一个 DSH 版本'
+  if (!draft.name.trim()) issues.name = tr('请填写实例名称')
+  else if (takenNames.includes(draft.name.trim())) issues.name = tr('已存在同名实例')
+  if (!draft.versionId) issues.version = tr('请选择一个 DSH 版本')
   else if (version?.pendingPublish)
-    issues.version = `${version.name} 仅在 GitHub 发布，安装包尚未上架 npm`
+    issues.version = tr('{0} 仅在 GitHub 发布，安装包尚未上架 npm', version.name)
   const conflict = runtimeConflict(runtime, version)
-  if (!draft.runtimeId) issues.runtime = '请选择一个 Node Runtime'
+  if (!draft.runtimeId) issues.runtime = tr('请选择一个 Node Runtime')
   else if (conflict) issues.runtime = conflict
   if (!draft.autoPort && (!Number.isInteger(draft.port) || draft.port < MIN_WEB_PORT || draft.port > 65535))
-    issues.port = `端口需要是 ${MIN_WEB_PORT} – 65535 之间的整数`
+    issues.port = tr('端口需要是 {0} – 65535 之间的整数', MIN_WEB_PORT)
   return issues
 }

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { runtimeConflict } from '@/lib/nodeCompatibility'
 import { create } from 'zustand'
 import { Cancelled } from '@/services'
@@ -16,12 +17,26 @@ type SetupStatus = 'idle' | 'running' | 'cancelling' | 'failed' | 'cancelled' | 
 type Options = Pick<InstanceDraft, 'note' | 'autoPort' | 'port' | 'hue' | 'apiInheritance'>
 const defaults: Options = { note: '', autoPort: true, port: 3080, hue: 0, apiInheritance: 'default' }
 
+type NameSuggestion = { copyOf?: string }
+
+function suggestName({ copyOf }: NameSuggestion) {
+  const names = new Set(useInstanceStore.getState().instances.map((instance) => instance.name))
+  const base = copyOf === undefined ? tr('我的 DSH') : tr('{0} 副本', copyOf)
+  let name = base
+  let suffix = 2
+  while (names.has(name)) name = `${base} ${suffix++}`
+  return name
+}
+
 interface SetupState extends Options {
   lastStep: 'create' | 'launch' | 'open'
   open: boolean
   status: SetupStatus
   step: SetupStep
   name: string
+  // Once edited, even a name identical to the suggestion is user data.
+  nameSuggestion: NameSuggestion | null
+  refreshSuggestedName: () => void
   versionId: string
   runtimeId: string
   root: string
@@ -48,6 +63,13 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
   status: 'idle',
   step: 'runtime',
   name: '',
+  nameSuggestion: null,
+  refreshSuggestedName() {
+    const { nameSuggestion, status, instanceId, open } = get()
+    if (open && nameSuggestion && !instanceId && !setupIsBusy(status)) {
+      set({ name: suggestName(nameSuggestion) })
+    }
+  },
   versionId: '',
   runtimeId: '',
   root: '',
@@ -66,15 +88,12 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       ? pickDefaultVersion(catalog.versions, source.versionId)
       : pickSetupVersion(catalog.versions, catalog.runtimes)
     const runtime = version && pickDefaultRuntime(catalog.runtimes, version, source?.runtimeId)
-    const names = new Set(instances.instances.map((instance) => instance.name))
-    const base = source ? `${source.name} 副本` : '我的 DSH'
-    let name = base
-    let suffix = 2
-    while (names.has(name)) name = `${base} ${suffix++}`
+    const nameSuggestion = { copyOf: source?.name }
     set({
-      ...defaults, port: instances.suggestPort(), hue: source?.hue ?? names.size % HUES.length,
+      ...defaults, port: instances.suggestPort(), hue: source?.hue ?? instances.instances.length % HUES.length,
       lastStep: 'create',
-      open: true, status: 'idle', step: 'runtime', name, root,
+      open: true, status: 'idle', step: 'runtime', root,
+      nameSuggestion, name: suggestName(nameSuggestion),
       versionId: version?.id ?? '', runtimeId: runtime?.id ?? '',
       instanceId: null, error: null, progress: null, detail: '',
     })
@@ -96,7 +115,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         runtimeId: version ? pickDefaultRuntime(catalog.runtimes, version, get().runtimeId)?.id ?? '' : '',
       }
     }
-    set({ ...patch, status: 'idle', error: null })
+    set({ ...patch, nameSuggestion: patch.name === undefined ? get().nameSuggestion : null, status: 'idle', error: null })
   },
 
   async run(launchAfter = true) {
@@ -114,7 +133,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
     const check = () => {
       if (attempt.signal.aborted) throw new Cancelled()
       if (useSettingsStore.getState().root !== config.root) {
-        throw new Error('数据目录已变更，请重新打开新建实例窗口。')
+        throw new Error(tr('数据目录已变更，请重新打开新建实例窗口。'))
       }
     }
 
@@ -123,12 +142,12 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
       const catalog = useCatalogStore.getState()
       const version = catalog.versions.find((candidate) => candidate.id === config.versionId)
       const runtime = catalog.runtimes.find((candidate) => candidate.id === config.runtimeId)
-      if (!version || !runtime) throw new Error('请选择可用的 DSH 版本和 Node，目录为空时可重新加载。')
-      if (version.pendingPublish) throw new Error('所选 DSH 版本尚未上架 npm，请改选可下载的版本。')
+      if (!version || !runtime) throw new Error(tr('请选择可用的 DSH 版本和 Node，目录为空时可重新加载。'))
+      if (version.pendingPublish) throw new Error(tr('所选 DSH 版本尚未上架 npm，请改选可下载的版本。'))
       const conflict = runtimeConflict(runtime, version)
-      if (conflict) throw new Error(`版本不匹配。${conflict}`)
+      if (conflict) throw new Error(tr('版本不匹配。{0}', conflict))
       if (isVersionBusy(version) || isRuntimeBusy(runtime)) {
-        throw new Error('所选组件有其他任务正在执行，请等待任务结束后重试。')
+        throw new Error(tr('所选组件有其他任务正在执行，请等待任务结束后重试。'))
       }
 
       const draft: InstanceDraft = {
@@ -151,7 +170,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         const state = useCatalogStore.getState().runtimeById(runtime.id)?.state
         if (state?.kind === 'failed') throw new Error(state.reason)
         check()
-        if (state?.kind !== 'installed') throw new Error('Node 安装尚未完成，请重试。')
+        if (state?.kind !== 'installed') throw new Error(tr('Node 安装尚未完成，请重试。'))
       }
 
       check()
@@ -163,7 +182,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         const state = useCatalogStore.getState().versionById(version.id)?.state
         if (state?.kind === 'failed') throw new Error(state.reason)
         check()
-        if (state?.kind !== 'installed') throw new Error('DSH 安装尚未完成，请重试。')
+        if (state?.kind !== 'installed') throw new Error(tr('DSH 安装尚未完成，请重试。'))
       }
 
       check()
@@ -176,7 +195,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         instanceId = instance.id
         set({ instanceId })
       }
-      if (!useInstanceStore.getState().byId(instanceId)) throw new Error('实例已被移除，请重新打开向导。')
+      if (!useInstanceStore.getState().byId(instanceId)) throw new Error(tr('实例已被移除，请重新打开向导。'))
 
       check()
       if (lastStep === 'create') return complete()
@@ -189,13 +208,13 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         throw new Error([state.error.title, state.error.detail, state.error.hint].filter(Boolean).join('\n'))
       }
       check()
-      if (state.status !== 'running') throw new Error('DSH 尚未就绪，可重试启动或前往实例查看日志。')
+      if (state.status !== 'running') throw new Error(tr('DSH 尚未就绪，可重试启动或前往实例查看日志。'))
       if (lastStep !== 'open') return complete()
-      if (!state.webUrl) throw new Error('DSH 进程仍在运行，尚未获得 WebUI 认证地址。请前往实例查看日志或停止后重试。')
+      if (!state.webUrl) throw new Error(tr('DSH 进程仍在运行，尚未获得 WebUI 认证地址。请前往实例查看日志或停止后重试。'))
 
       set({ step: 'open' })
       const result = await useInstanceStore.getState().openWebUi(instanceId)
-      if (!result.ok) throw new Error(`${result.reason}\n实例仍在运行，可以重试打开或前往实例查看详情。`)
+      if (!result.ok) throw new Error(tr('{0}\n实例仍在运行，可以重试打开或前往实例查看详情。', result.reason))
       check()
       complete()
     } catch (error) {
@@ -204,7 +223,7 @@ export const useSetupStore = create<SetupState>()((set, get) => ({
         const stopped = !id || await useInstanceStore.getState().stop(id)
         set(stopped
           ? { status: 'cancelled', error: null }
-          : { status: 'failed', error: '取消后未能确认 DSH 进程退出，请前往实例重试停止。' })
+          : { status: 'failed', error: tr('取消后未能确认 DSH 进程退出，请前往实例重试停止。') })
       } else {
         set({ status: 'failed', error: parseThrownError(error).message })
       }

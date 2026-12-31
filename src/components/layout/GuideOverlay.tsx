@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -34,23 +35,23 @@ function ProblemArt() {
     <div className="space-y-2">
       <div className="rounded-lg bg-surface-sunken p-3 ring-1 ring-inset ring-line">
         <div className="mb-2 text-2xs font-semibold uppercase tracking-wider text-ink-faint">
-          没有 PHL 的时候
+          {tr('没有 PHL 的时候')}
         </div>
         <div className="flex items-center gap-2 text-sm">
-          <Chip>全局 DSH</Chip>
+          <Chip>{tr('全局 DSH')}</Chip>
           <ArrowRight size={12} className="text-ink-faint" />
-          <Chip>升级到 rc.8</Chip>
+          <Chip>{tr('升级到 rc.8')}</Chip>
           <ArrowRight size={12} className="text-ink-faint" />
-          <span className="text-danger">旧版本环境被覆盖</span>
+          <span className="text-danger">{tr('旧版本环境被覆盖')}</span>
         </div>
         <p className="mt-2 text-sm leading-relaxed text-ink-faint">
-          想回到 rc.5 复现一个问题，就得把整套环境再装一遍；插件和配置也早就混在一起了。
+          {tr('想回到 rc.5 复现一个问题，就得把整套环境再装一遍；插件和配置也早就混在一起了。')}
         </p>
       </div>
 
       <div className="rounded-lg bg-accent-soft/50 p-3 ring-1 ring-inset ring-accent/15">
         <div className="mb-2 text-2xs font-semibold uppercase tracking-wider text-accent-ink">
-          有了 PHL
+          {tr('有了 PHL')}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {[
@@ -73,7 +74,7 @@ function ProblemArt() {
           })}
         </div>
         <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-          三套环境同时存在、可以同时运行，互相之间不会污染。
+          {tr('三套环境同时存在、可以同时运行，互相之间不会污染。')}
         </p>
       </div>
     </div>
@@ -87,18 +88,18 @@ function InstanceArt() {
         <InstanceTile name="Plugin Development" hue={0} status="running" size={32} />
         <div className="min-w-0">
           <div className="text-base font-medium text-ink">Plugin Development</div>
-          <div className="text-sm text-ink-faint">一个实例 = 一整套独立环境</div>
+          <div className="text-sm text-ink-faint">{tr('一个实例 = 一整套独立环境')}</div>
         </div>
       </div>
 
       <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
         {[
-          { icon: <Package size={12} />, k: 'DSH 版本', v: '0.1.0-rc.7' },
+          { icon: <Package size={12} />, k: tr('DSH 版本'), v: '0.1.0-rc.7' },
           { icon: <Cpu size={12} />, k: 'Runtime', v: 'Node 22' },
-          { icon: <Blocks size={12} />, k: '插件', v: '12 个' },
-          { icon: <Layers size={12} />, k: 'DSH_HOME', v: '独立目录' },
-          { icon: <ShieldCheck size={12} />, k: 'Profile / 配置', v: '不共享' },
-          { icon: <Play size={12} />, k: '端口', v: ':3081' },
+          { icon: <Blocks size={12} />, k: tr('插件'), v: tr('12 个') },
+          { icon: <Layers size={12} />, k: 'DSH_HOME', v: tr('独立目录') },
+          { icon: <ShieldCheck size={12} />, k: tr('Profile / 配置'), v: tr('不共享') },
+          { icon: <Play size={12} />, k: tr('端口'), v: ':3081' },
         ].map((row) => (
           <div
             key={row.k}
@@ -112,7 +113,7 @@ function InstanceArt() {
       </div>
 
       <p className="mt-2.5 text-sm leading-relaxed text-ink-faint">
-        删除实例时，这些东西会一起被清掉，不会在系统里留下残留。
+        {tr('删除实例时，这些东西会一起被清掉，不会在系统里留下残留。')}
       </p>
     </div>
   )
@@ -124,28 +125,28 @@ function NavArt() {
       {[
         {
           icon: <Boxes size={13} />,
-          k: '实例',
-          v: '主页。看状态、启动、停止、新建。日常只用这一页。',
+          k: tr('实例'),
+          v: tr('主页。看状态、启动、停止、新建。日常只用这一页。'),
         },
         {
           icon: <Package size={13} />,
-          k: '环境',
-          v: '管理 DSH 版本与 Node 运行时。多个版本可以同时安装。',
+          k: tr('环境'),
+          v: tr('管理 DSH 版本与 Node 运行时。多个版本可以同时安装。'),
         },
         {
           icon: <Blocks size={13} />,
-          k: '插件',
-          v: '装插件。注意左边要先选「装到哪个实例」。',
+          k: tr('插件'),
+          v: tr('装插件。注意左边要先选「装到哪个实例」。'),
         },
         {
           icon: <KeyRound size={13} />,
-          k: '模型',
-          v: '设置供应商、API 密钥与默认模型，按需同步给实例。',
+          k: tr('模型'),
+          v: tr('设置供应商、API 密钥与默认模型，按需同步给实例。'),
         },
         {
           icon: <Settings size={13} />,
-          k: '设置',
-          v: '调整启动选项、存储位置与外观。',
+          k: tr('设置'),
+          v: tr('调整启动选项、存储位置与外观。'),
         },
       ].map((row) => (
         <div
@@ -160,7 +161,7 @@ function NavArt() {
         </div>
       ))}
       <p className="px-1 pt-1 text-sm leading-relaxed text-ink-faint">
-        在左侧栏切换分类和筛选条件，在右侧查看内容。
+        {tr('在左侧栏切换分类和筛选条件，在右侧查看内容。')}
       </p>
     </div>
   )
@@ -171,9 +172,9 @@ function StartArt() {
     <div className="space-y-2">
       <ol className="space-y-1.5">
         {[
-          '在实例页选择「新建实例」',
-          '确认实例名称与 DSH 版本，Node 会自动匹配',
-          '选择「创建并启动」打开 WebUI，或选择「仅创建」',
+          tr('在实例页选择「新建实例」'),
+          tr('确认实例名称与 DSH 版本，Node 会自动匹配'),
+          tr('选择「创建并启动」打开 WebUI，或选择「仅创建」'),
         ].map((step, i) => (
           <li
             key={step}
@@ -189,26 +190,26 @@ function StartArt() {
 
       <div className="rounded-lg bg-surface-sunken p-3 ring-1 ring-inset ring-line">
         <div className="mb-1.5 text-2xs font-semibold uppercase tracking-wider text-ink-faint">
-          几个有用的快捷键
+          {tr('几个有用的快捷键')}
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-muted">
           <span>
-            <b className="font-mono text-ink">Ctrl K</b> 快速跳转
+            <b className="font-mono text-ink">Ctrl K</b> {tr('快速跳转')}
           </span>
           <span>
-            <b className="font-mono text-ink">Ctrl ,</b> 打开设置
+            <b className="font-mono text-ink">Ctrl ,</b> {tr('打开设置')}
           </span>
           <span>
-            <b className="font-mono text-ink">Esc</b> 关闭弹窗与返回
+            <b className="font-mono text-ink">Esc</b> {tr('关闭弹窗与返回')}
           </span>
         </div>
         <p className="mt-1.5 text-sm text-ink-faint">
-          完整清单在「设置 → 快捷键」里，随时可以翻。
+          {tr('完整清单在「设置 → 快捷键」里，随时可以翻。')}
         </p>
       </div>
 
       <div className="rounded-lg bg-warn/[0.08] p-3 text-sm leading-relaxed text-ink-muted ring-1 ring-inset ring-warn/20">
-        桌面版会将下载的组件保存在本机。启动实例会占用端口，停止实例会终止整个进程树。
+        {tr('桌面版会将下载的组件保存在本机。启动实例会占用端口，停止实例会终止整个进程树。')}
       </div>
     </div>
   )
@@ -226,26 +227,26 @@ interface Step {
 const STEPS: Step[] = [
   {
     id: 'why',
-    title: 'PHL 解决什么问题',
-    lead: '让多个 DSH 版本在同一台机器上共存，而不是互相覆盖。',
+    get title() { return tr('PHL 解决什么问题') },
+    get lead() { return tr('让多个 DSH 版本在同一台机器上共存，而不是互相覆盖。') },
     art: <ProblemArt />,
   },
   {
     id: 'instance',
-    title: '实例是这里的核心',
-    lead: '你管理的不是「某个 DSH 版本」，而是一整套固定下来的运行环境。',
+    get title() { return tr('实例是这里的核心') },
+    get lead() { return tr('你管理的不是「某个 DSH 版本」，而是一整套固定下来的运行环境。') },
     art: <InstanceArt />,
   },
   {
     id: 'nav',
-    title: '五个页面分别做什么',
-    lead: '顶部是主导航，左侧那一栏属于当前页面。',
+    get title() { return tr('五个页面分别做什么') },
+    get lead() { return tr('顶部是主导航，左侧那一栏属于当前页面。') },
     art: <NavArt />,
   },
   {
     id: 'start',
-    title: '从这里开始',
-    lead: '新建实例时可在高级设置里调整 Node、端口和模型配置。',
+    get title() { return tr('从这里开始') },
+    get lead() { return tr('新建实例时可在高级设置里调整 Node、端口和模型配置。') },
     art: <StartArt />,
   },
 ]
@@ -301,7 +302,7 @@ export function GuideOverlay() {
               <Logo size={20} />
               <div className="min-w-0 flex-1">
                 <div id="phl-guide-title" className="text-base font-semibold tracking-tight text-ink">
-                  欢迎使用 PHL
+                  {tr('欢迎使用 PHL')}
                 </div>
                 <div className="text-2xs text-ink-faint">DSH Instance &amp; Runtime Manager</div>
               </div>
@@ -349,11 +350,11 @@ export function GuideOverlay() {
 
               <div className="ml-auto flex items-center gap-1.5">
                 <Button variant="ghost" size="md" onClick={finish}>
-                  跳过
+                  {tr('跳过')}
                 </Button>
                 {index > 0 && (
                   <Button variant="secondary" size="md" onClick={() => setIndex(index - 1)}>
-                    上一步
+                    {tr('上一步')}
                   </Button>
                 )}
                 <Button
@@ -370,11 +371,11 @@ export function GuideOverlay() {
                 >
                   {last ? (
                     <>
-                      <Check size={12} /> {needsSetup ? '新建实例' : '开始使用'}
+                      <Check size={12} /> {needsSetup ? tr('新建实例') : tr('开始使用')}
                     </>
                   ) : (
                     <>
-                      下一步 <ArrowRight size={12} />
+                      {tr('下一步')} <ArrowRight size={12} />
                     </>
                   )}
                 </Button>

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { nodeVerdict, runtimeConflict } from '@/lib/nodeCompatibility'
 import { pickDefaultRuntime } from '@/lib/wizardDefaults'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -28,9 +29,9 @@ import { TrialResultView } from './TrialResultView'
 type Step = 'configure' | 'progress' | 'result'
 
 const STEPS: { id: Step; label: string }[] = [
-  { id: 'configure', label: '1 选择目标' },
-  { id: 'progress', label: '2 复制隔离副本' },
-  { id: 'result', label: '3 启动并核对报告' },
+  { id: 'configure', get label() { return tr('1 选择目标') } },
+  { id: 'progress', get label() { return tr('2 复制隔离副本') } },
+  { id: 'result', get label() { return tr('3 启动并核对报告') } },
 ]
 
 /**
@@ -199,17 +200,17 @@ function TrialSession({ sourceId }: { sourceId: string }) {
         if (requestRef.current !== request) return
         setPreview(p)
         if (!p) {
-          setPreviewError('试升级预览仅在桌面端可用')
+          setPreviewError(tr('试升级预览仅在桌面端可用'))
           return
         }
         const issued = planFromPreview(key, p)
         setPlan(issued)
-        if (!issued) setPreviewError('预览未返回可执行计划：请重试或更新 PHL')
+        if (!issued) setPreviewError(tr('预览未返回可执行计划：请重试或更新 PHL'))
         setName((cur) => cur || p.suggestedName || '')
       })
       .catch((err) => {
         if (requestRef.current !== request) return
-        setPreviewError(parseThrownError(err).message || '预览失败')
+        setPreviewError(parseThrownError(err).message || tr('预览失败'))
       })
     // name deliberately excluded: editing it must not re-preview.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -230,7 +231,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
     // The plan gate, in the UI: without a plan that belongs to the options on
     // screen there is nothing the backend would accept (R3-01).
     if (!plan || plan.key !== planKey) {
-      setError('预览尚未完成或选项已变更：请等待预览结束后再创建')
+      setError(tr('预览尚未完成或选项已变更：请等待预览结束后再创建'))
       return
     }
     setStep('progress')
@@ -254,16 +255,16 @@ function TrialSession({ sourceId }: { sourceId: string }) {
         (p) => setProgress(p),
         controller.signal,
       )
-      if (!result) throw new Error('桌面端不可用')
+      if (!result) throw new Error(tr('桌面端不可用'))
       admitInstance(instanceFromRecord(result.record))
       setOutcome(result)
       setStep('result')
     } catch (err) {
       setStep('configure')
       if (err instanceof Cancelled) {
-        useUIStore.getState().toast({ kind: 'info', title: '已取消', message: '原实例未受影响' })
+        useUIStore.getState().toast({ kind: 'info', title: tr('已取消'), message: tr('原实例未受影响') })
       } else {
-        setError(parseThrownError(err).message || '创建副本失败')
+        setError(parseThrownError(err).message || tr('创建副本失败'))
       }
     } finally {
       createControllerRef.current = null
@@ -281,11 +282,11 @@ function TrialSession({ sourceId }: { sourceId: string }) {
       const next = await repository.trialUpgradeReport(outcome.record.id, bootFailed)
       const live = useInstanceStore.getState().states[outcome.record.id]
       if (live?.pid !== copy?.pid || live?.status !== copy?.status || live?.lastWebuiError !== copy?.lastWebuiError) {
-        setReportError('副本状态已变化，请重新生成报告。')
+        setReportError(tr('副本状态已变化，请重新生成报告。'))
       } else if (next) setReport(next)
-      else setReportError('浏览器模式没有真实副本可生成报告')
+      else setReportError(tr('浏览器模式没有真实副本可生成报告'))
     } catch (err) {
-      setReportError(parseThrownError(err).message || '生成升级报告失败')
+      setReportError(parseThrownError(err).message || tr('生成升级报告失败'))
     } finally {
       setReportBusy(false)
     }
@@ -296,16 +297,16 @@ function TrialSession({ sourceId }: { sourceId: string }) {
   const deleteCopy = async () => {
     if (!outcome) return
     const ok = await useUIStore.getState().confirm({
-      title: '删除这个测试副本？',
-      message: `「${outcome.record.name}」会从磁盘移除（含它的日志与升级报告）。源实例不受影响。`,
-      confirmLabel: '删除副本',
-      cancelLabel: '保留',
+      title: tr('删除这个测试副本？'),
+      message: tr('「{0}」会从磁盘移除（含它的日志与升级报告）。源实例不受影响。', outcome.record.name),
+      confirmLabel: tr('删除副本'),
+      cancelLabel: tr('保留'),
     })
     if (!ok) return
     try {
       if (await deleteInstance(outcome.record.id)) close()
     } catch (err) {
-      setError(parseThrownError(err).message || '删除副本失败')
+      setError(parseThrownError(err).message || tr('删除副本失败'))
     }
   }
 
@@ -359,15 +360,15 @@ function TrialSession({ sourceId }: { sourceId: string }) {
           exit="out"
           role="dialog"
           aria-modal="true"
-          aria-label="复制并试用新版"
+          aria-label={tr('复制并试用新版')}
           tabIndex={-1}
           className="relative flex max-h-[82vh] w-[620px] flex-col overflow-hidden rounded-xl bg-surface-raised shadow-pop ring-1 ring-inset ring-line outline-none"
         >
           <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
             <Copy size={15} className="text-ink-faint" />
-            <h2 className="text-md font-medium text-ink">复制并试用新版</h2>
-            <span className="truncate text-sm text-ink-faint">源：{sourceName}</span>
-            <Button size="sm" variant="ghost" onClick={close} disabled={step === 'progress'} className="ml-auto" aria-label="关闭">
+            <h2 className="text-md font-medium text-ink">{tr('复制并试用新版')}</h2>
+            <span className="truncate text-sm text-ink-faint">{tr('源：')}{sourceName}</span>
+            <Button size="sm" variant="ghost" onClick={close} disabled={step === 'progress'} className="ml-auto" aria-label={tr('关闭')}>
               <X size={14} />
             </Button>
           </div>
@@ -396,7 +397,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
               <>
                 {managedInstances.length > 1 && (
                   <label className="block space-y-1">
-                    <span className="text-sm text-ink-muted">源实例（不会被修改）</span>
+                    <span className="text-sm text-ink-muted">{tr('源实例（不会被修改）')}</span>
                     <select
                       value={sourceId}
                       onChange={(e) => useTrialWizardStore.getState().open(e.target.value, null)}
@@ -412,7 +413,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                 )}
 
                 <label className="block space-y-1">
-                  <span className="text-sm text-ink-muted">副本名称</span>
+                  <span className="text-sm text-ink-muted">{tr('副本名称')}</span>
                   <input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -422,15 +423,15 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="text-sm text-ink-muted">目标 DSH 版本</span>
+                  <span className="text-sm text-ink-muted">{tr('目标 DSH 版本')}</span>
                   <select
                     value={targetVersion}
                     onChange={(e) => selectTarget(e.target.value, resolvedRuntimeId)}
                     className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
                   >
-                    {versionOptions.length === 0 && <option value="">{loading ? '正在加载版本…' : '（没有已安装的版本）'}</option>}
+                    {versionOptions.length === 0 && <option value="">{loading ? tr('正在加载版本…') : tr('（没有已安装的版本）')}</option>}
                     {targetVersion && !versionOptions.some((v) => v.name === targetVersion) && (
-                      <option value={targetVersion} disabled>{targetVersion}（未安装）</option>
+                      <option value={targetVersion} disabled>{targetVersion}{tr('（未安装）')}</option>
                     )}
                     {versionOptions.map((v) => (
                       <option key={v.id} value={v.name}>
@@ -444,7 +445,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                   <Notice tone="info">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="flex-1">
-                        当前仅安装了 {versionOptions.length} 个 DSH 版本；如需试升级到其他版本，请先到版本库下载安装。
+                        {tr('当前仅安装了')} {versionOptions.length} {tr('个 DSH 版本；如需试升级到其他版本，请先到版本库下载安装。')}
                       </span>
                       <Button
                         size="xs"
@@ -454,56 +455,56 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                           useUIStore.getState().navigate({ name: 'versions' })
                         }}
                       >
-                        前往版本库
+                        {tr('前往版本库')}
                       </Button>
                     </div>
                   </Notice>
                 )}
 
                 <label className="block space-y-1">
-                  <span className="text-sm text-ink-muted">目标 Runtime</span>
+                  <span className="text-sm text-ink-muted">{tr('目标 Runtime')}</span>
                   <select
                     value={selectedNode?.id ?? ''}
                     onChange={(e) => setTargetRuntimeId(e.target.value)}
                     className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
                   >
-                    {!selectedNode && <option value="">请选择已安装的 Node</option>}
+                    {!selectedNode && <option value="">{tr('请选择已安装的 Node')}</option>}
                     {runtimes
                       .filter((r) => r.state.kind === 'installed')
                       .map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.name} · v{r.version}
-                          {target && nodeVerdict(r, target) === 'mismatch' ? '（版本不匹配）' : ''}
+                          {target && nodeVerdict(r, target) === 'mismatch' ? tr('（版本不匹配）') : ''}
                         </option>
                       ))}
                   </select>
                 </label>
-                {nodeConflict && <p className="text-sm text-warn">{nodeConflict}请选择匹配的 Node，或先前往「环境 → Node 运行时」安装。</p>}
+                {nodeConflict && <p className="text-sm text-warn">{nodeConflict}{tr('请选择匹配的 Node，或先前往「环境 → Node 运行时」安装。')}</p>}
                 {target && selectedNode && nodeVerdict(selectedNode, target) === 'unknown' && (
-                  <p className="text-xs text-ink-muted">Node 兼容性未验证，请在启动副本时确认。</p>
+                  <p className="text-xs text-ink-muted">{tr('Node 兼容性未验证，请在启动副本时确认。')}</p>
                 )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <span className="text-sm text-ink-muted">复制范围</span>
+                    <span className="text-sm text-ink-muted">{tr('复制范围')}</span>
                     <select
                       value={scope}
                       onChange={(e) => setScope(e.target.value as TrialRequest['scope'])}
                       className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
                     >
-                      <option value="config">环境配置（不含会话）</option>
-                      <option value="config+sessions">环境＋会话</option>
+                      <option value="config">{tr('环境配置（不含会话）')}</option>
+                      <option value="config+sessions">{tr('环境＋会话')}</option>
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-sm text-ink-muted">工作目录</span>
+                    <span className="text-sm text-ink-muted">{tr('工作目录')}</span>
                     <select
                       value={workspace}
                       onChange={(e) => setWorkspace(e.target.value as TrialRequest['workspace'])}
                       className="w-full rounded-md bg-surface-sunken px-2.5 py-1.5 text-ink ring-1 ring-inset ring-line-strong/60"
                     >
-                      <option value="fresh">新建副本专用空目录</option>
-                      <option value="shared">使用原工作目录（两实例共写）</option>
+                      <option value="fresh">{tr('新建副本专用空目录')}</option>
+                      <option value="shared">{tr('使用原工作目录（两实例共写）')}</option>
                     </select>
                   </div>
                 </div>
@@ -512,49 +513,48 @@ function TrialSession({ sourceId }: { sourceId: string }) {
 
                 {targetVersion && !preview && !previewError && (
                   <p className="flex items-center gap-2 text-sm text-ink-faint">
-                    <Spinner size={13} /> 正在计算预览与计划…
+                    <Spinner size={13} /> {tr('正在计算预览与计划…')}
                   </p>
                 )}
 
                 {preview && (
                   <div className="space-y-2 rounded-lg bg-surface-sunken/60 p-3 ring-1 ring-inset ring-line">
                     <p className="text-sm text-ink-muted">
-                      复制配置与插件到独立 HOME，绑定 <span className="font-mono">dsh-{preview.targetVersion}</span>
-                      {preview.targetInstalled ? '（已安装）' : '（未安装）'}，Runtime {preview.targetRuntimeId}
-                      {preview.targetRuntimeInstalled ? '（已安装）' : '（未安装）'}。预计 {formatBytes(preview.estimatedBytes)}。
+                      {tr('复制配置与插件到独立 HOME，绑定')} <span className="font-mono">dsh-{preview.targetVersion}</span>
+                      {preview.targetInstalled ? tr('（已安装）') : tr('（未安装）')}{tr('，Runtime')} {preview.targetRuntimeId}
+                      {preview.targetRuntimeInstalled ? tr('（已安装）') : tr('（未安装）')}{tr('。预计')} {formatBytes(preview.estimatedBytes)}{tr('。')}
                     </p>
                     {preview.pendingDownloads.length > 0 && (
                       <Notice tone="warn">
-                        请先通过对应页面安装：{preview.pendingDownloads.join('；')}
+                        {tr('请先通过对应页面安装：')}{preview.pendingDownloads.join(tr('；'))}
                       </Notice>
                     )}
                     {preview.conflicts.length > 0 && (
-                      <Notice tone="warn">已知插件冲突：{preview.conflicts.join('；')}</Notice>
+                      <Notice tone="warn">{tr('已知插件冲突：')}{preview.conflicts.join(tr('；'))}</Notice>
                     )}
                     {preview.mismatchedPackages?.length > 0 && (
                       <Notice tone="info">
                         <p className="font-medium">
-                          {preview.mismatchedPackages.length} 个 profile 内实体插件与目标版本不一致：
+                          {preview.mismatchedPackages.length} {tr('个 profile 内实体插件与目标版本不一致：')}
                         </p>
                         <p className="mt-1">
-                          创建时会自动处理：目标版本自带的包替换为目标版本，目标版本不再携带的包按
-                          profile 原样保留（见各条说明）。源实例不受影响。
+                          {tr('创建时会自动处理：目标版本自带的包替换为目标版本，目标版本不再携带的包按 profile 原样保留（见各条说明）。源实例不受影响。')}
                         </p>
                         <ul className="mt-1 list-disc pl-5">
                           {preview.mismatchedPackages.slice(0, 4).map((m) => (
                             <li key={m} className="break-all">{m}</li>
                           ))}
                           {preview.mismatchedPackages.length > 4 && (
-                            <li>……等 {preview.mismatchedPackages.length} 项</li>
+                            <li>{tr('……等')} {preview.mismatchedPackages.length} {tr('项')}</li>
                           )}
                         </ul>
                       </Notice>
                     )}
                     {preview.sessionCount !== null && (
                       <Notice tone={preview.sessionCwds.length ? 'warn' : 'info'}>
-                        将携带 {preview.sessionCount} 个会话。
+                        {tr('将携带')} {preview.sessionCount} {tr('个会话。')}
                         {preview.sessionCwds.length > 0 &&
-                          `会话引用原工作目录（如 ${preview.sessionCwds[0]}）；副本不会自动执行任何任务。`}
+                          tr('会话引用原工作目录（如 {0}）；副本不会自动执行任何任务。', preview.sessionCwds[0])}
                       </Notice>
                     )}
                     {/* #6: sessions that exist but cannot be read are named,
@@ -563,23 +563,23 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                     {preview.sessionsUnreadable?.length > 0 && (
                       <Notice tone="warn">
                         <p className="font-medium">
-                          源实例另有 {preview.sessionsUnreadable.length} 条会话无法读取，未计入上数：
+                          {tr('源实例另有')} {preview.sessionsUnreadable.length} {tr('条会话无法读取，未计入上数：')}
                         </p>
                         <ul className="mt-1 list-disc pl-5">
                           {preview.sessionsUnreadable.slice(0, 3).map((entry) => (
                             <li key={entry} className="break-all">{entry}</li>
                           ))}
                           {preview.sessionsUnreadable.length > 3 && (
-                            <li>……等 {preview.sessionsUnreadable.length} 项</li>
+                            <li>{tr('……等')} {preview.sessionsUnreadable.length} {tr('项')}</li>
                           )}
                         </ul>
                         <p className="mt-1">
-                          目录级复制仍会原样带上这些文件，但 PHL 无法核对其内容；请在 DSH 中确认。
+                          {tr('目录级复制仍会原样带上这些文件，但 PHL 无法核对其内容；请在 DSH 中确认。')}
                         </p>
                       </Notice>
                     )}
                     {workspace === 'shared' && (
-                      <Notice tone="warn">两个实例会操作同一批项目文件，请确认这是你想要的。</Notice>
+                      <Notice tone="warn">{tr('两个实例会操作同一批项目文件，请确认这是你想要的。')}</Notice>
                     )}
                     {preview.blocked.map((b) => (
                       <Notice key={b} tone="danger">{b}</Notice>
@@ -590,10 +590,10 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                 {runtimeStatus === 'running' && (
                   <Notice tone="warn">
                     <div className="flex items-center gap-2">
-                      <span className="flex-1">源实例正在运行：开始复制前必须停止它。</span>
+                      <span className="flex-1">{tr('源实例正在运行：开始复制前必须停止它。')}</span>
                       <Button size="sm" variant="secondary" disabled={stopping} onClick={() => void onStopSource()}>
                         {stopping ? <Spinner size={12} weight={2.6} /> : null}
-                        停止原实例
+                        {tr('停止原实例')}
                       </Button>
                     </div>
                   </Notice>
@@ -607,7 +607,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                 <p className="flex items-center gap-2 text-sm text-ink-muted">
                   <Spinner size={14} />
                   <span role="status">
-                    {cancelling ? '正在确认取消结果；若副本已经创建，会保留完整副本。' : '正在复制环境，源实例保持锁定…'}
+                    {cancelling ? tr('正在确认取消结果；若副本已经创建，会保留完整副本。') : tr('正在复制环境，源实例保持锁定…')}
                   </span>
                 </p>
                 <div className="h-1.5 overflow-hidden rounded-full bg-surface-sunken">
@@ -621,7 +621,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                 </p>
                 <div className="flex justify-end">
                   <Button variant="secondary" onClick={onCancelCreate} disabled={cancelling}>
-                    {cancelling ? '正在取消…' : '取消'}
+                    {cancelling ? tr('正在取消…') : tr('取消')}
                   </Button>
                 </div>
               </div>
@@ -632,7 +632,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                 outcome={outcome}
                 summary={changeSummary}
                 report={report}
-                reportError={reportError ?? (bootFailed ? '实例或 WebUI 启动异常，请打开副本排查。' : null)}
+                reportError={reportError ?? (bootFailed ? tr('实例或 WebUI 启动异常，请打开副本排查。') : null)}
               />
             )}
           </div>
@@ -640,9 +640,9 @@ function TrialSession({ sourceId }: { sourceId: string }) {
           <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
             {step === 'configure' && (
               <>
-                <span className="text-xs text-ink-faint">复制过程中源实例保持锁定，失败或取消均不修改源实例</span>
+                <span className="text-xs text-ink-faint">{tr('复制过程中源实例保持锁定，失败或取消均不修改源实例')}</span>
                 <div className="ml-auto flex gap-2">
-                  <Button variant="ghost" onClick={close}>取消</Button>
+                  <Button variant="ghost" onClick={close}>{tr('取消')}</Button>
                   <Button
                     variant="primary"
                     disabled={
@@ -659,7 +659,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                     }
                     onClick={() => void create()}
                   >
-                    创建副本
+                    {tr('创建副本')}
                   </Button>
                 </div>
               </>
@@ -667,7 +667,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
             {step === 'result' && outcome && (
               <>
                 <Button variant="ghost" onClick={() => void deleteCopy()}>
-                  删除副本
+                  {tr('删除副本')}
                 </Button>
                 <div className="ml-auto flex flex-wrap gap-2">
                   <Button
@@ -677,15 +677,15 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                       close()
                     }}
                   >
-                    比较环境
+                    {tr('比较环境')}
                   </Button>
                   <Button variant="secondary" disabled={reportBusy || copyStatus === 'starting' || copyStatus === 'stopping'} onClick={() => void generateReport()}>
-                    {reportBusy ? '生成中…' : report ? '刷新报告' : '生成升级报告'}
+                    {reportBusy ? tr('生成中…') : report ? tr('刷新报告') : tr('生成升级报告')}
                   </Button>
                   {copyStatus === 'running' ? (
                     <Button variant="secondary" onClick={() => void openWebUi(outcome.record.id)}>
                       <ExternalLink size={13} />
-                      打开 WebUI
+                      {tr('打开 WebUI')}
                     </Button>
                   ) : (
                     <Button
@@ -694,10 +694,10 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                       disabled={reportBusy || copyStatus === 'starting' || copyStatus === 'stopping'}
                       onClick={() => void onLaunchCopy()}
                     >
-                      {copyStatus === 'starting' ? '启动中…' : (
+                      {copyStatus === 'starting' ? tr('启动中…') : (
                         <>
                           <Play size={12} className="fill-current" />
-                          启动副本
+                          {tr('启动副本')}
                         </>
                       )}
                     </Button>
@@ -709,7 +709,7 @@ function TrialSession({ sourceId }: { sourceId: string }) {
                       close()
                     }}
                   >
-                    {bootFailed ? '故障排查' : '打开副本'}
+                    {bootFailed ? tr('故障排查') : tr('打开副本')}
                   </Button>
                 </div>
               </>

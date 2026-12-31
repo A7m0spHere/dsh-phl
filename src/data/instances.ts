@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import type { Instance } from '@/types'
 
 /**
@@ -11,6 +12,6 @@ export const instanceSeed: Instance[] = []
 
 /** Locally linked plugins that have no registry entry. */
 export const linkedPluginNames: Record<string, string> = {
-  'routing-lab-local': 'routing-lab (本地链接)',
-  'my-tool-bridge': 'my-tool-bridge (本地链接)',
+  get 'routing-lab-local'() { return tr('routing-lab (本地链接)') },
+  get 'my-tool-bridge'() { return tr('my-tool-bridge (本地链接)') },
 }

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /**
  * Plugins belong to an Instance, never to the machine. The catalog below is
  * the *registry* view; per-instance installs are recorded on the Instance.
@@ -64,29 +65,29 @@ export const PLUGIN_CATEGORIES: PluginCategory[] = [
 ]
 
 export const PLUGIN_CATEGORY_LABELS: Record<PluginCategory, string> = {
-  agi: '智能体',
-  ui: '界面',
-  usage: '用量',
-  theme: '主题',
-  model: '模型接入',
-  identity: '身份',
-  session: '会话',
-  memory: '记忆',
-  tools: '工具',
+  get agi() { return tr('智能体') },
+  get ui() { return tr('界面') },
+  get usage() { return tr('用量') },
+  get theme() { return tr('主题') },
+  get model() { return tr('模型接入') },
+  get identity() { return tr('身份') },
+  get session() { return tr('会话') },
+  get memory() { return tr('记忆') },
+  get tools() { return tr('工具') },
   wsl: 'WSL',
-  browser: '浏览器',
-  vision: '视觉',
-  voice: '语音',
-  docs: '文档',
-  skill: '技能',
-  workflow: '工作流',
+  get browser() { return tr('浏览器') },
+  get vision() { return tr('视觉') },
+  get voice() { return tr('语音') },
+  get docs() { return tr('文档') },
+  get skill() { return tr('技能') },
+  get workflow() { return tr('工作流') },
   git: 'Git',
-  notify: '通知',
-  dev: '开发',
-  security: '安全',
-  remote: '远程',
-  market: '市场',
-  fun: '趣味',
+  get notify() { return tr('通知') },
+  get dev() { return tr('开发') },
+  get security() { return tr('安全') },
+  get remote() { return tr('远程') },
+  get market() { return tr('市场') },
+  get fun() { return tr('趣味') },
 }
 
 /**

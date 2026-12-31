@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 
@@ -81,7 +82,7 @@ export interface DownloadRuntimeArgs {
 }
 
 export async function downloadNodeRuntime(args: DownloadRuntimeArgs): Promise<void> {
-  if (!isDesktop) throw new Error('Runtime 安装仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('Runtime 安装仅在桌面端可用'))
   const channel = new Channel<Parameters<DownloadRuntimeArgs['onProgress']>[0]>()
   channel.onmessage = args.onProgress
   await invoke('download_node_runtime', {
@@ -159,7 +160,7 @@ export interface ConvertRuntimeBindingArgs {
  * commit point, so a cancel before it leaves the old binding intact.
  */
 export async function convertRuntimeBinding(args: ConvertRuntimeBindingArgs): Promise<RuntimeConversionOutcome> {
-  if (!isDesktop) throw new Error('Runtime 绑定转换仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('Runtime 绑定转换仅在桌面端可用'))
   const channel = new Channel<Parameters<ConvertRuntimeBindingArgs['onProgress']>[0]>()
   channel.onmessage = args.onProgress
   return invoke('convert_runtime_binding', {

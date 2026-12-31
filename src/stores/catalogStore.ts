@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { create } from 'zustand'
 import { repository } from '@/services'
 import { parseThrownError } from '@/lib/errorCodes'
@@ -56,7 +57,7 @@ export const useCatalogStore = create<CatalogState>()((set, get) => ({
             observePendingReleases(versions, get().installVersion)
           })
           .catch((err) => {
-            recordFailure('版本目录')(err)
+            recordFailure(tr('版本目录'))(err)
             set({ versionsLoaded: true })
           }),
         repository
@@ -74,7 +75,7 @@ export const useCatalogStore = create<CatalogState>()((set, get) => ({
               }),
             })),
           )
-          .catch(recordFailure('Runtime 列表')),
+          .catch(recordFailure(tr('Runtime 列表'))),
         repository
           .listPlugins()
           .then((catalog) =>
@@ -85,15 +86,15 @@ export const useCatalogStore = create<CatalogState>()((set, get) => ({
               pluginsOrigin: catalog.origin ?? null,
             }),
           )
-          .catch(recordFailure('插件市场')),
+          .catch(recordFailure(tr('插件市场'))),
       ])
       set({ loaded: true })
       for (const [label, err] of failures) {
         useUIStore.getState().toast({
           kind: 'error',
-          title: `${label}加载失败`,
-          message: parseThrownError(err).message || '无法连接发布源，请检查网络。',
-          action: { label: '重试', run: () => void get().load() },
+          title: tr('{0}加载失败', label),
+          message: parseThrownError(err).message || tr('无法连接发布源，请检查网络。'),
+          action: { label: tr('重试'), run: () => void get().load() },
         })
       }
     } finally {

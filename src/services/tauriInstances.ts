@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import * as desktop from '@/lib/desktop'
 import { slugify } from '@/lib/format'
 import type { Instance, InstanceDraft, InstanceKind } from '@/types'
@@ -136,7 +137,7 @@ async function createInstance(
 ): Promise<Instance> {
   if (signal.aborted) throw new Cancelled()
 
-  onProgress({ step: 'create', progress: 0.1, detail: '写入 instance.json' })
+  onProgress({ step: 'create', progress: 0.1, detail: tr('写入 instance.json') })
   const id = newInstanceId(draft.name)
   // Browser-mode fallback for a draft built outside the wizard (apiInheritance
   // became required after the feature; old callers may still omit it).
@@ -178,8 +179,8 @@ async function createInstance(
   // and <root>/runtimes, and the instance only references them by id. That is
   // what lets several instances pin different versions without paying for
   // each one twice.
-  onProgress({ step: 'environment', progress: 0.55, detail: '关联 DSH 版本与 Runtime' })
-  onProgress({ step: 'configure', progress: 0.8, detail: '准备 DSH_HOME 与 profile' })
+  onProgress({ step: 'environment', progress: 0.55, detail: tr('关联 DSH 版本与 Runtime') })
+  onProgress({ step: 'configure', progress: 0.8, detail: tr('准备 DSH_HOME 与 profile') })
   onProgress({ step: 'done', progress: 1 })
   return fromRecord(record)
 }
@@ -193,7 +194,7 @@ async function cloneInstance(source: Instance, name: string, port: number): Prom
       ...toManifest(source),
       id,
       name,
-      note: `从 ${source.name} 克隆`,
+      note: tr('从 {0} 克隆', source.name),
       port,
       createdAt: new Date().toISOString(),
       lastRunAt: null,

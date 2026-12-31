@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { repository, Cancelled, type CopyProgress } from '@/services'
 import { parseThrownError } from '@/lib/errorCodes'
 import { isInstanceLiveForSnapshot } from '@/types/instance'
@@ -65,13 +66,13 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
       if (!instance || snapshotControllers.has(id)) return null
       const status = get().stateOf(id).status
       if (isInstanceLiveForSnapshot(status)) {
-        useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再创建快照' })
+        useUIStore.getState().toast({ kind: 'info', title: tr('先停止实例，再创建快照') })
         return null
       }
       if (pluginInstallActive(id)) {
         useUIStore
           .getState()
-          .toast({ kind: 'info', title: '有插件正在安装', message: '等插件安装完成后再创建快照。' })
+          .toast({ kind: 'info', title: tr('有插件正在安装'), message: tr('等插件安装完成后再创建快照。') })
         return null
       }
       const controller = new AbortController()
@@ -86,15 +87,15 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
         // would otherwise be resurrected by the stale array.
         const current = get().byId(id)
         get().updateInstance(id, { snapshots: [snap, ...(current?.snapshots ?? [])] })
-        useUIStore.getState().toast({ kind: 'success', title: '已创建快照', message: snap.label })
+        useUIStore.getState().toast({ kind: 'success', title: tr('已创建快照'), message: snap.label })
         return snap
       } catch (err) {
         if (err instanceof Cancelled) {
-          useUIStore.getState().toast({ kind: 'info', title: '已取消创建快照' })
+          useUIStore.getState().toast({ kind: 'info', title: tr('已取消创建快照') })
         } else {
           useUIStore
             .getState()
-            .toast({ kind: 'error', title: '创建快照失败', message: parseThrownError(err).message })
+            .toast({ kind: 'error', title: tr('创建快照失败'), message: parseThrownError(err).message })
         }
         return null
       } finally {
@@ -116,13 +117,13 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
       if (snapshotControllers.has(id)) return
       const status = get().stateOf(id).status
       if (isInstanceLiveForSnapshot(status)) {
-        useUIStore.getState().toast({ kind: 'info', title: '先停止实例，再还原快照' })
+        useUIStore.getState().toast({ kind: 'info', title: tr('先停止实例，再还原快照') })
         return
       }
       if (pluginInstallActive(id)) {
         useUIStore
           .getState()
-          .toast({ kind: 'info', title: '有插件正在安装', message: '等插件安装完成后再回滚。' })
+          .toast({ kind: 'info', title: tr('有插件正在安装'), message: tr('等插件安装完成后再回滚。') })
         return
       }
       const controller = new AbortController()
@@ -149,15 +150,15 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
         }))
         useUIStore
           .getState()
-          .toast({ kind: 'success', title: '已还原快照', message: restoreBindings
-            ? '版本、Node、插件与配置已回到快照时的状态。' : '插件与配置已回到快照时的状态。' })
+          .toast({ kind: 'success', title: tr('已还原快照'), message: restoreBindings
+            ? tr('版本、Node、插件与配置已回到快照时的状态。') : tr('插件与配置已回到快照时的状态。') })
       } catch (err) {
         if (err instanceof Cancelled) {
-          useUIStore.getState().toast({ kind: 'info', title: '已取消还原快照' })
+          useUIStore.getState().toast({ kind: 'info', title: tr('已取消还原快照') })
         } else {
           useUIStore
             .getState()
-            .toast({ kind: 'error', title: '还原快照失败', message: parseThrownError(err).message })
+            .toast({ kind: 'error', title: tr('还原快照失败'), message: parseThrownError(err).message })
           // A failed restore may leave a pending transaction. Refresh status
           // without performing recovery; the user still chooses whether to retry.
           await import('./instanceRecovery')
@@ -186,7 +187,7 @@ export function createSnapshotActions(set: InstanceSet, get: InstanceGet) {
       } catch (err) {
         useUIStore
           .getState()
-          .toast({ kind: 'error', title: '删除快照失败', message: parseThrownError(err).message })
+          .toast({ kind: 'error', title: tr('删除快照失败'), message: parseThrownError(err).message })
       } finally {
         set((cur) => {
           const deleting = { ...cur.deletingSnapshots }

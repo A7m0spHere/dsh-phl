@@ -41,6 +41,14 @@ export default defineConfig({
   build: {
     // WebView2 on Windows 10/11 and WKWebView both handle this comfortably.
     target: 'chrome110',
+    // Cache the translation catalog independently of the application code.
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/src/i18n/en/')) return 'messages-en'
+        },
+      },
+    },
     minify: process.env.TAURI_ENV_DEBUG ? false : 'esbuild',
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
   },

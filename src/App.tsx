@@ -1,3 +1,4 @@
+import { tr, useLanguage } from '@/i18n'
 import { parseThrownError } from '@/lib/errorCodes'
 import { useEffect, useRef, useState } from 'react'
 import { MotionConfig } from 'motion/react'
@@ -29,6 +30,8 @@ import { useSetupStore } from '@/features/setup/setupStore'
 import { useDesktopWindowLifecycle } from '@/features/settings/useDesktopWindowLifecycle'
 
 export default function App() {
+  // Re-render the shell in place, preserving forms, overlays and running tasks.
+  useLanguage()
   const loadInstances = useInstanceStore((s) => s.load)
   const loadCatalog = useCatalogStore((s) => s.load)
   const loadApiConfig = useApiConfigStore((s) => s.load)
@@ -79,14 +82,14 @@ export default function App() {
             ui.toast({
               kind: 'warn',
               title: journal.committed
-                ? '检测到待确认的数据目录迁移'
-                : '检测到未完成的数据目录迁移',
+                ? tr('检测到待确认的数据目录迁移')
+                : tr('检测到未完成的数据目录迁移'),
               message: journal.committed
-                ? '数据已全部到达新目录。前往「设置 → 存储」确认目录并清理迁移记录。'
-                : '部分数据仍在新目录中。前往「设置 → 存储」可从中断处继续，或将已复制的数据原路退回。',
+                ? tr('数据已全部到达新目录。前往「设置 → 存储」确认目录并清理迁移记录。')
+                : tr('部分数据仍在新目录中。前往「设置 → 存储」可从中断处继续，或将已复制的数据原路退回。'),
               duration: 10_000,
               action: {
-                label: '去处理',
+                label: tr('去处理'),
                 run: () => {
                   useViewStore.getState().setSettingsSection('storage')
                   useUIStore.getState().navigate({ name: 'settings' })
@@ -100,10 +103,10 @@ export default function App() {
         console.error('[phl] startup load failed:', err)
         useUIStore.getState().toast({
           kind: 'error',
-          title: '加载失败',
+          title: tr('加载失败'),
           message: parseThrownError(err).message,
           action: {
-            label: '重试',
+            label: tr('重试'),
             run: load,
           },
         })
@@ -214,7 +217,7 @@ export default function App() {
       if (useInstanceStore.getState().instances.length === 0) useSetupStore.getState().show()
       else useUIStore.getState().setGuideOpen(true)
     }).catch((err) => {
-      useUIStore.getState().toast({ kind: 'error', title: '首次运行引导失败', message: parseThrownError(err).message })
+      useUIStore.getState().toast({ kind: 'error', title: tr('首次运行引导失败'), message: parseThrownError(err).message })
     })
   }, [startupReady, instancesLoaded, catalogLoaded, createRoute])
 

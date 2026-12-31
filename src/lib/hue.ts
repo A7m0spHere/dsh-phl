@@ -1,15 +1,16 @@
+import { tr } from '@/i18n'
 /**
  * Every instance carries a stable identity colour so it stays recognisable
  * across the list, the detail header, the launch dock and toasts. The palette
  * is deliberately desaturated — it marks identity, it doesn't decorate.
  */
 export const HUES = [
-  { id: 0, label: '钢蓝', h: 219, s: 72 },
-  { id: 1, label: '紫罗兰', h: 258, s: 62 },
-  { id: 2, label: '青', h: 184, s: 58 },
-  { id: 3, label: '苔绿', h: 150, s: 44 },
-  { id: 4, label: '琥珀', h: 34, s: 74 },
-  { id: 5, label: '绯红', h: 344, s: 64 },
+  { id: 0, get label() { return tr('钢蓝') }, h: 219, s: 72 },
+  { id: 1, get label() { return tr('紫罗兰') }, h: 258, s: 62 },
+  { id: 2, get label() { return tr('青') }, h: 184, s: 58 },
+  { id: 3, get label() { return tr('苔绿') }, h: 150, s: 44 },
+  { id: 4, get label() { return tr('琥珀') }, h: 34, s: 74 },
+  { id: 5, get label() { return tr('绯红') }, h: 344, s: 64 },
 ] as const
 
 export interface HueTone {

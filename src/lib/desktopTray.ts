@@ -1,3 +1,4 @@
+import type { Language } from '@/i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { currentWindow, isDesktop, type Unlisten } from './desktopCore'
 
@@ -5,8 +6,8 @@ export async function hideToTray(): Promise<boolean> {
   return isDesktop && await invoke<boolean>('hide_to_tray')
 }
 
-export async function updateTray(running: number, busy: boolean): Promise<void> {
-  if (isDesktop) await invoke('update_tray', { running, busy })
+export async function updateTray(running: number, busy: boolean, language: Language): Promise<void> {
+  if (isDesktop) await invoke('update_tray', { running, busy, language })
 }
 
 export async function onTrayRequest(handler: (action: 'view' | 'stop') => void): Promise<Unlisten> {

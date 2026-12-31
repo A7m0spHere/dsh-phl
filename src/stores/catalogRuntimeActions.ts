@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { Cancelled, repository } from '@/services'
 import { parseThrownError } from '@/lib/errorCodes'
 import type { Runtime } from '@/types'
@@ -74,15 +75,15 @@ export function createRuntimeActions(
           controller.signal,
         )
         patch({ kind: 'installed', installedAt: new Date().toISOString() })
-        useUIStore.getState().toast({ kind: 'success', title: `${runtime.name} 安装完成` })
+        useUIStore.getState().toast({ kind: 'success', title: tr('{0} 安装完成', runtime.name) })
       } catch (err) {
         if (err instanceof Cancelled) {
           patch({ kind: 'available' })
         } else {
           const parsed = parseThrownError(err)
-          const reason = parsed.code ? `${parsed.message}（${parsed.hint}）` : parsed.message || '下载失败'
+          const reason = parsed.code ? tr('{0}（{1}）', parsed.message, parsed.hint) : parsed.message || tr('下载失败')
           patch({ kind: 'failed', reason })
-          useUIStore.getState().toast({ kind: 'error', title: `${runtime.name} 安装失败`, message: reason })
+          useUIStore.getState().toast({ kind: 'error', title: tr('{0} 安装失败', runtime.name), message: reason })
         }
       } finally {
         clearTransfer()
@@ -114,8 +115,8 @@ export function createRuntimeActions(
         }))
         useUIStore.getState().toast({
           kind: 'error',
-          title: '删除 Runtime 失败',
-          message: parseThrownError(err).message || '目录可能被其他程序占用。',
+          title: tr('删除 Runtime 失败'),
+          message: parseThrownError(err).message || tr('目录可能被其他程序占用。'),
           duration: 6000,
         })
         return

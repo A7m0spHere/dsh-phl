@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { withDesktopTransfer } from './desktopTransfer'
 import * as desktop from '@/lib/desktop'
 import type { RuntimeConversionOutcome, RuntimeConversionPreview } from '@/lib/desktop'
@@ -91,7 +92,7 @@ async function listRuntimes(): Promise<Runtime[]> {
     const major = Number(system.version.split('.')[0])
     out.push({
       id: 'node-system',
-      name: '系统 Node',
+      get name() { return tr('系统 Node') },
       major: Number.isFinite(major) ? major : 0,
       version: system.version,
       lts: false,
@@ -110,10 +111,10 @@ async function installRuntime(
   signal: AbortSignal,
 ): Promise<void> {
   if (runtime.system) {
-    throw new Error('系统 Node 由系统管理，PHL 不负责安装')
+    throw new Error(tr('系统 Node 由系统管理，PHL 不负责安装'))
   }
   if (!runtime.version) {
-    throw new Error('这个 Runtime 没有可用的下载源')
+    throw new Error(tr('这个 Runtime 没有可用的下载源'))
   }
   return withDesktopTransfer(`r:${runtime.id}`, signal, async (transferId) => {
     await desktop.downloadNodeRuntime({

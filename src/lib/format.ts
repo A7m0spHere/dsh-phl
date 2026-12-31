@@ -1,3 +1,4 @@
+import { language, tr } from '@/i18n'
 export function formatBytes(bytes: number, digits = 1): string {
   if (!bytes) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -11,13 +12,13 @@ export function formatSpeed(bytesPerSec: number): string {
 }
 
 export function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${Math.floor(seconds)} 秒`
+  if (seconds < 60) return tr('{0} 秒', Math.floor(seconds))
   const m = Math.floor(seconds / 60)
-  if (m < 60) return `${m} 分钟`
+  if (m < 60) return tr('{0} 分钟', m)
   const h = Math.floor(m / 60)
-  if (h < 24) return `${h} 小时 ${m % 60} 分`
+  if (h < 24) return tr('{0} 小时 {1} 分', h, m % 60)
   const d = Math.floor(h / 24)
-  return `${d} 天 ${h % 24} 小时`
+  return tr('{0} 天 {1} 小时', d, h % 24)
 }
 
 /** Compact uptime for the status line: `01:24:09`. */
@@ -28,19 +29,19 @@ export function formatClock(seconds: number): string {
 }
 
 export function formatRelative(iso?: string | number): string {
-  if (!iso) return '从未运行'
+  if (!iso) return tr('从未运行')
   const then = typeof iso === 'number' ? iso : new Date(iso).getTime()
   const diff = (Date.now() - then) / 1000
-  if (diff < 45) return '刚刚'
-  if (diff < 60) return '不到 1 分钟前'
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`
-  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)} 天前`
-  return new Date(then).toLocaleDateString('zh-CN')
+  if (diff < 45) return tr('刚刚')
+  if (diff < 60) return tr('不到 1 分钟前')
+  if (diff < 3600) return tr('{0} 分钟前', Math.floor(diff / 60))
+  if (diff < 86400) return tr('{0} 小时前', Math.floor(diff / 3600))
+  if (diff < 86400 * 30) return tr('{0} 天前', Math.floor(diff / 86400))
+  return new Date(then).toLocaleDateString(language())
 }
 
 export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('zh-CN', {
+  return new Date(iso).toLocaleDateString(language(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -48,7 +49,7 @@ export function formatDate(iso: string): string {
 }
 
 export function formatDateTime(iso: string | number): string {
-  return new Date(iso).toLocaleString('zh-CN', {
+  return new Date(iso).toLocaleString(language(), {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',

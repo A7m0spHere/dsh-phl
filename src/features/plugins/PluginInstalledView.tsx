@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useState } from 'react'
 import { motion } from 'motion/react'
 import { AlertTriangle, ArrowUpCircle, Blocks, Link2, Package2, RefreshCw, Trash2, X } from 'lucide-react'
@@ -14,17 +15,17 @@ import { STAGE_LABEL, SourceBadge, TransferInline } from './visuals'
 import { PluginHealthFindings } from './PluginHealthFindings'
 
 const TRUST_LABEL: Record<string, string> = {
-  verified: '已验证',
-  pinned: '已固定',
-  unverified: '未验证',
-  unknown: '信任未知',
+  get verified() { return tr('已验证') },
+  get pinned() { return tr('已固定') },
+  get unverified() { return tr('未验证') },
+  get unknown() { return tr('信任未知') },
 }
 
 const TRUST_HINT: Record<string, string> = {
-  verified: 'npm 固定版本，安装时已通过 registry sha512 校验',
-  pinned: '内容固定（校验和或 commit SHA），重装可复现',
-  unverified: '来源未固定（如 GitHub HEAD），内容可能随时变化，请确认来源可信',
-  unknown: '安装记录缺少信任信息（旧版本 PHL 安装）',
+  get verified() { return tr('npm 固定版本，安装时已通过 registry sha512 校验') },
+  get pinned() { return tr('内容固定（校验和或 commit SHA），重装可复现') },
+  get unverified() { return tr('来源未固定（如 GitHub HEAD），内容可能随时变化，请确认来源可信') },
+  get unknown() { return tr('安装记录缺少信任信息（旧版本 PHL 安装）') },
 }
 
 /**
@@ -37,10 +38,10 @@ async function updateWithTrustWarning(
 ): Promise<void> {
   if (plugin.trust === 'unverified' || plugin.trust === 'unknown') {
     const ok = await useUIStore.getState().confirm({
-      title: '更新未验证来源的插件？',
-      message: `「${plugin.name}」的安装来源未固定（${plugin.trust === 'unknown' ? '信任未知' : '如 GitHub HEAD'}），更新会以当前远端内容替换现有文件，且无法提前校验内容是否被改动。`,
-      confirmLabel: '仍然更新',
-      cancelLabel: '取消',
+      title: tr('更新未验证来源的插件？'),
+      message: tr('「{0}」的安装来源未固定（{1}），更新会以当前远端内容替换现有文件，且无法提前校验内容是否被改动。', plugin.name, plugin.trust === 'unknown' ? tr('信任未知') : tr('如 GitHub HEAD')),
+      confirmLabel: tr('仍然更新'),
+      cancelLabel: tr('取消'),
     })
     if (!ok) return
   }
@@ -87,15 +88,15 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
       {tab === 'installed' && p.upgradableCount > 0 && (
         <Notice
           tone="info"
-          title={`${p.upgradableCount} 个插件有新版本`}
+          title={tr('{0} 个插件有新版本', p.upgradableCount)}
           className="mb-4"
           action={
             <Button size="sm" variant="secondary" onClick={p.onGoUpdates}>
-              查看
+              {tr('查看')}
             </Button>
           }
         >
-          更新只作用于当前实例，其他实例仍保持原有版本。
+          {tr('更新只作用于当前实例，其他实例仍保持原有版本。')}
         </Notice>
       )}
 
@@ -111,7 +112,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
               setShowHealth((v) => !v)
             }}
           >
-            插件体检
+            {tr('插件体检')}
             {p.health && p.health.findings.length > 0 && (
               <Badge tone="warn">{p.health.findings.length}</Badge>
             )}
@@ -121,9 +122,9 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
       {tab === 'installed' && showHealth && p.health && (
         <div className="mb-4 space-y-2 rounded-lg bg-surface p-3.5 ring-1 ring-inset ring-line">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-ink">插件环境体检</span>
+            <span className="text-sm font-medium text-ink">{tr('插件环境体检')}</span>
             <span className="text-xs text-ink-faint">
-              只读诊断；仅「恢复安装事务」「停用冲突插件」提供修复按钮
+              {tr('只读诊断；仅「恢复安装事务」「停用冲突插件」提供修复按钮')}
             </span>
           </div>
           <PluginHealthFindings
@@ -139,12 +140,12 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
         <div className="mb-3 flex items-center justify-between gap-2">
           <span className="text-sm text-ink-faint">
             {checkCounts.checking > 0
-              ? `正在检查 ${checkCounts.checking} 个插件…`
+              ? tr('正在检查 {0} 个插件…', checkCounts.checking)
               : checkCounts.failed > 0
-                ? `${checkCounts.failed} 个插件检查失败，可重新检查`
+                ? tr('{0} 个插件检查失败，可重新检查', checkCounts.failed)
                 : checkCounts.unresolvable > 0
-                  ? `${checkCounts.unresolvable} 个插件的来源无法检查更新`
-                  : '更新只作用于当前实例的插件。'}
+                  ? tr('{0} 个插件的来源无法检查更新', checkCounts.unresolvable)
+                  : tr('更新只作用于当前实例的插件。')}
           </span>
           <Button
             size="sm"
@@ -153,7 +154,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
             onClick={p.onRecheck}
           >
             <RefreshCw size={13} className={checkCounts.checking > 0 ? 'animate-spin' : undefined} />
-            {checkCounts.checking > 0 ? '检查中…' : '重新检查'}
+            {checkCounts.checking > 0 ? tr('检查中…') : tr('重新检查')}
           </Button>
         </div>
       )}
@@ -164,24 +165,24 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
           title={
             tab === 'updates'
               ? checkCounts.checking > 0
-                ? '正在检查更新…'
+                ? tr('正在检查更新…')
                 : checkCounts.failed > 0
-                  ? '部分插件未能完成检查'
-                  : '未发现可确认的更新'
-              : '这个实例还没有插件'
+                  ? tr('部分插件未能完成检查')
+                  : tr('未发现可确认的更新')
+              : tr('这个实例还没有插件')
           }
           description={
             tab === 'updates'
               ? checkCounts.checking > 0
-                ? '检查完成后，可更新的插件会显示在这里。'
+                ? tr('检查完成后，可更新的插件会显示在这里。')
                 : checkCounts.failed > 0
-                  ? '网络或插件来源可能临时不可用，点上方“重新检查”重试。'
-                  : '当前列表中没有检测到可升级的插件。'
-              : '从插件库里挑一个装进这个实例，它不会影响其他实例。'
+                  ? tr('网络或插件来源可能临时不可用，点上方“重新检查”重试。')
+                  : tr('当前列表中没有检测到可升级的插件。')
+              : tr('从插件库里挑一个装进这个实例，它不会影响其他实例。')
           }
           action={
             <Button variant="secondary" onClick={p.onGoRegistry}>
-              浏览插件库
+              {tr('浏览插件库')}
             </Button>
           }
         />
@@ -217,9 +218,9 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                       <span className={cn('text-base', row.enabled ? 'text-ink' : 'text-ink-faint')}>
                         {row.name}
                       </span>
-                      {row.linked && <Badge tone="accent">本地链接</Badge>}
+                      {row.linked && <Badge tone="accent">{tr('本地链接')}</Badge>}
                       {row.manageable === false && (
-                        <Tooltip content="这个 bundle 由 DSH profile 管理；PHL 在这里只显示，不会修改它。">
+                        <Tooltip content={tr('这个 bundle 由 DSH profile 管理；PHL 在这里只显示，不会修改它。')}>
                           <Badge tone="neutral">DSH bundle</Badge>
                         </Tooltip>
                       )}
@@ -245,19 +246,19 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                       {row.check?.status === 'checking' && (
                         <span className="inline-flex items-center gap-1 text-ink-faint">
                           <RefreshCw size={11} className="animate-spin" />
-                          检查中…
+                          {tr('检查中…')}
                         </span>
                       )}
                       {row.check?.status === 'error' && (
                         <Tooltip content={row.check.message}>
                           <span className="inline-flex items-center gap-1 text-warn">
                             <AlertTriangle size={11} />
-                            检查失败 · 可重新检查
+                            {tr('检查失败 · 可重新检查')}
                           </span>
                         </Tooltip>
                       )}
                       {row.check?.status === 'unresolvable' && (
-                        <span className="text-ink-faint">该来源无法检查更新</span>
+                        <span className="text-ink-faint">{tr('该来源无法检查更新')}</span>
                       )}
                       {row.meta && (
                         <>
@@ -270,7 +271,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
 
                   <div className="flex shrink-0 items-center gap-1.5">
                     {stage ? (
-                      <Badge tone="warn">{STAGE_LABEL[stage] ?? '安装中'}</Badge>
+                      <Badge tone="warn">{STAGE_LABEL[stage] ?? tr('安装中')}</Badge>
                     ) : (
                       row.manageable !== false &&
                       row.outdated &&
@@ -283,17 +284,17 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                           }
                         >
                           <ArrowUpCircle size={12} />
-                          更新
+                          {tr('更新')}
                         </Button>
                       )
                     )}
                     {!stage && row.manageable !== false && (
-                      <Tooltip content={row.enabled ? '停用' : '启用'}>
+                      <Tooltip content={row.enabled ? tr('停用') : tr('启用')}>
                         <Switch
                           checked={row.enabled}
                           disabled={!row.canToggle}
                           onChange={(v) => void p.setEnabled(instanceId, row, v)}
-                          label={`启用 ${row.name}`}
+                          label={tr('启用 {0}', row.name)}
                         />
                       </Tooltip>
                     )}
@@ -302,7 +303,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                         size="sm"
                         variant="ghost"
                         onClick={() => setConfirmUninstall(confirmationKey)}
-                        aria-label={`卸载 ${row.registryId ?? row.name}`}
+                        aria-label={tr('卸载 {0}', row.registryId ?? row.name)}
                         className="opacity-0 transition-opacity group-hover/row:opacity-100 focus:opacity-100"
                       >
                         <Trash2 size={12} />
@@ -310,9 +311,9 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                     )}
                     {!stage && unconfirmed && (
                       <Tooltip content={instance.managementMode === 'external'
-                        ? '外部实例的插件由原环境管理，PHL 不会卸载。'
-                        : '找不到唯一的已装插件记录。退出并重新打开 PHL 后再核对。'}>
-                        <span className="text-xs text-ink-faint">不可卸载</span>
+                        ? tr('外部实例的插件由原环境管理，PHL 不会卸载。')
+                        : tr('找不到唯一的已装插件记录。退出并重新打开 PHL 后再核对。')}>
+                        <span className="text-xs text-ink-faint">{tr('不可卸载')}</span>
                       </Tooltip>
                     )}
                     {!stage && uninstallable && confirmUninstall === confirmationKey && (
@@ -320,7 +321,7 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                         <Button
                           size="sm"
                           variant="danger"
-                          aria-label={`确认卸载 ${row.registryId ?? row.name}`}
+                          aria-label={tr('确认卸载 {0}', row.registryId ?? row.name)}
                           onClick={() => {
                             setConfirmUninstall(null)
                             void p.uninstall(instanceId, {
@@ -328,9 +329,9 @@ export function PluginInstalledView(p: PluginInstalledViewProps) {
                             })
                           }}
                         >
-                          确认卸载
+                          {tr('确认卸载')}
                         </Button>
-                        <Button size="sm" variant="ghost" aria-label="取消卸载" onClick={() => setConfirmUninstall(null)}>
+                        <Button size="sm" variant="ghost" aria-label={tr('取消卸载')} onClick={() => setConfirmUninstall(null)}>
                           <X size={12} />
                         </Button>
                       </div>

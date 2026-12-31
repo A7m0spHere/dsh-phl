@@ -1,3 +1,4 @@
+import { language, tr } from '@/i18n'
 import {
   useState
 } from 'react'
@@ -21,6 +22,10 @@ import type { Plugin } from '@/types'
  * avatars, source/trust badges, popularity and the inline transfer widget.
  */
 
+export function pluginSummary(plugin: Pick<Plugin, 'summary' | 'summaryEn'>): string {
+  return language() === 'en' && plugin.summaryEn?.trim() ? plugin.summaryEn : plugin.summary
+}
+
 export const REGISTRY_PAGE = 60
 
 /**
@@ -43,14 +48,14 @@ export const popularity = (p: Plugin) => p.downloads + (p.stars ?? 0) * 10
 
 /** PCL-style stage labels — every phase of the pipeline gets a name. */
 export const STAGE_LABEL: Record<string, string> = {
-  queued: '排队中…',
-  preparing: '准备中',
-  downloading: '下载中',
-  verifying: '校验中',
-  installing: '安装中',
-  deps: '安装依赖（pnpm）…',
-  committing: '提交变更…',
-  removing: '正在卸载…',
+  get queued() { return tr('排队中…') },
+  get preparing() { return tr('准备中') },
+  get downloading() { return tr('下载中') },
+  get verifying() { return tr('校验中') },
+  get installing() { return tr('安装中') },
+  get deps() { return tr('安装依赖（pnpm）…') },
+  get committing() { return tr('提交变更…') },
+  get removing() { return tr('正在卸载…') },
 }
 
 /** Stages with no trustworthy ratio — npm/pnpm only draw their bar on a TTY,
@@ -75,11 +80,11 @@ export function SourceBadge({ plugin }: { plugin: Plugin }) {
     )
   }
   if (plugin.source.kind === 'tarball') {
-    return <Badge tone="outline">预构建包</Badge>
+    return <Badge tone="outline">{tr('预构建包')}</Badge>
   }
   return (
     <Badge tone="outline" icon={<Github size={9} />}>
-      源码
+      {tr('源码')}
     </Badge>
   )
 }
@@ -93,7 +98,7 @@ export function Popularity({ plugin }: { plugin: Plugin }) {
           {formatCount(plugin.stars)}
         </span>
       )}
-      {plugin.downloads > 0 && <span>{formatCount(plugin.downloads)} 次安装</span>}
+      {plugin.downloads > 0 && <span>{formatCount(plugin.downloads)} {tr('次安装')}</span>}
     </>
   )
 }
@@ -167,7 +172,7 @@ export function AuthorBadge({ plugin }: { plugin: Plugin }) {
     return <span className="text-xs font-medium text-ink-muted">{plugin.author}</span>
   }
   return (
-    <Tooltip content={`查看 ${plugin.author} 的 GitHub 主页`}>
+    <Tooltip content={tr('查看 {0} 的 GitHub 主页', plugin.author)}>
       <button
         className="group/author inline-flex items-center gap-1 rounded-full bg-surface-sunken px-2 py-0.5 text-xs font-medium text-ink-muted ring-1 ring-inset ring-line transition-colors duration-150 hover:text-accent-ink hover:ring-accent-ink/30"
         onClick={(e) => {
@@ -229,7 +234,7 @@ export function TransferInline({ instanceId, pluginId }: { instanceId: string; p
                     recovery — a dead "取消" would lie about that. */}
                 {transfer.stage === 'removing' ? null : (
                   <Button size="sm" variant="ghost" onClick={() => cancel(instanceId, pluginId)}>
-                    取消
+                    {tr('取消')}
                   </Button>
                 )}
               </span>
@@ -250,6 +255,6 @@ export function TransferInline({ instanceId, pluginId }: { instanceId: string; p
  * discovery got in the way of the browsing it was meant to support. And the
  * market row only has space for a truncated one-liner, which is exactly the
  * complaint: you cannot tell what a plugin is *for* from the list. Here the
- * summary is never clipped, both languages are shown, and the stats that say
+ * summary is never clipped, and the stats that say
  * whether a plugin is alive sit next to it.
  */

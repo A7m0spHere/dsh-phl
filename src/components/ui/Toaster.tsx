@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { forwardRef, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
@@ -83,7 +84,7 @@ const ToastRow = forwardRef<HTMLDivElement, { toast: ToastModel }>(function Toas
           )}
           <button
             onClick={() => dismiss(toast.id)}
-            aria-label="关闭"
+            aria-label={tr('关闭')}
             className="rounded-xs p-1 text-ink-faint transition-colors hover:bg-surface-hover hover:text-ink"
           >
             <X size={13} />

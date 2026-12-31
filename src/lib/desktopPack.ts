@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /**
  * `.phlpack` export/install bridge (domain module, roadmap O-13).
  *
@@ -89,7 +90,7 @@ export interface RemotePackExportReport {
 }
 
 export async function previewInstancePackExport(id: string): Promise<RemotePackExportPlan> {
-  if (!isDesktop) throw new Error('导出整合包仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('导出整合包仅在桌面端可用'))
   return invoke<RemotePackExportPlan>('preview_instance_pack_export', { id })
 }
 
@@ -99,7 +100,7 @@ export async function exportInstancePack(
   options: PackExportOptions,
   signal?: AbortSignal,
 ): Promise<RemotePackExportReport> {
-  if (!isDesktop) throw new Error('导出整合包仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('导出整合包仅在桌面端可用'))
   return invokeCancellable<RemotePackExportReport>('export_instance_pack', { id, dest, options }, 'export', signal)
 }
 
@@ -153,7 +154,7 @@ export interface RemotePackInstallOutcome {
 }
 
 export async function previewPack(path: string): Promise<RemotePackPreview> {
-  if (!isDesktop) throw new Error('整合包安装仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('整合包安装仅在桌面端可用'))
   return invoke<RemotePackPreview>('preview_pack', { path })
 }
 
@@ -163,7 +164,7 @@ export async function installPack(
   onProgress?: (p: { progress: number; bytesDone: number; bytesTotal: number }) => void,
   signal?: AbortSignal,
 ): Promise<RemotePackInstallOutcome> {
-  if (!isDesktop) throw new Error('整合包安装仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('整合包安装仅在桌面端可用'))
   const channel = new Channel<{ progress: number; bytesDone: number; bytesTotal: number }>()
   if (onProgress) channel.onmessage = onProgress
   return invokeCancellable<RemotePackInstallOutcome>(
@@ -227,7 +228,7 @@ export interface CommunityPackInstallOutcome {
 }
 
 export async function previewCommunityPack(path: string): Promise<CommunityPackPreview> {
-  if (!isDesktop) throw new Error('整合包安装仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('整合包安装仅在桌面端可用'))
   return invoke<CommunityPackPreview>('preview_community_pack', { path })
 }
 
@@ -236,7 +237,7 @@ export async function preparePackDependencies(
   onProgress?: (p: { progress: number; bytesDone: number; bytesTotal: number }) => void,
   signal?: AbortSignal,
 ): Promise<CommunityPackInstallOutcome> {
-  if (!isDesktop) throw new Error('整合包依赖安装仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('整合包依赖安装仅在桌面端可用'))
   const channel = new Channel<{ progress: number; bytesDone: number; bytesTotal: number }>()
   if (onProgress) channel.onmessage = onProgress
   return invokeCancellable<CommunityPackInstallOutcome>(
@@ -252,7 +253,7 @@ export async function installCommunityPack(
   onProgress?: (p: { progress: number; bytesDone: number; bytesTotal: number }) => void,
   signal?: AbortSignal,
 ): Promise<CommunityPackInstallOutcome> {
-  if (!isDesktop) throw new Error('整合包安装仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('整合包安装仅在桌面端可用'))
   const channel = new Channel<{ progress: number; bytesDone: number; bytesTotal: number }>()
   if (onProgress) channel.onmessage = onProgress
   return invokeCancellable<CommunityPackInstallOutcome>(
@@ -271,9 +272,9 @@ export async function choosePackSavePath(defaultName: string): Promise<string | 
   try {
     const { save } = await import('@tauri-apps/plugin-dialog')
     const picked = await save({
-      title: '导出整合包',
+      title: tr('导出整合包'),
       defaultPath: defaultName.endsWith('.phlpack') ? defaultName : `${defaultName}.phlpack`,
-      filters: [{ name: 'PHL 整合包', extensions: ['phlpack'] }],
+      filters: [{ name: tr('PHL 整合包'), extensions: ['phlpack'] }],
     })
     return typeof picked === 'string' ? picked : null
   } catch {
@@ -287,10 +288,10 @@ export async function choosePackOpenPath(): Promise<string | null> {
   try {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const picked = await open({
-      title: '选择 PHL 整合包',
+      title: tr('选择 PHL 整合包'),
       multiple: false,
       directory: false,
-      filters: [{ name: 'PHL 整合包', extensions: ['phlpack'] }],
+      filters: [{ name: tr('PHL 整合包'), extensions: ['phlpack'] }],
     })
     return typeof picked === 'string' ? picked : null
   } catch {

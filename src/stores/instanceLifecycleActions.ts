@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { repository, Cancelled, KeptRunningError, LaunchError } from '@/services'
 import { isDesktop, openDshWebUi, onInstanceExited, onWebuiPageError, type WebUiOpenResult } from '@/lib/desktop'
 import { parseThrownError } from '@/lib/errorCodes'
@@ -94,12 +95,12 @@ export function createLifecycleActions(
       if (crashed) {
         useUIStore.getState().toast({
           kind: 'error',
-          title: `${instance?.name ?? instanceId} 进程异常退出`,
-          message: `退出码 ${code ?? '未知'}。日志在实例目录的 logs/ 下。`,
-          action: { label: '故障排查', run: () => useUIStore.getState().push({ name: 'instance', id: instanceId }) },
+          title: tr('{0} 进程异常退出', instance?.name ?? instanceId),
+          message: tr('退出码 {0}。日志在实例目录的 logs/ 下。', code ?? tr('未知')),
+          action: { label: tr('故障排查'), run: () => useUIStore.getState().push({ name: 'instance', id: instanceId }) },
         })
       } else {
-        useUIStore.getState().toast({ kind: 'info', title: `${instance?.name ?? instanceId} 已退出` })
+        useUIStore.getState().toast({ kind: 'info', title: tr('{0} 已退出', instance?.name ?? instanceId) })
       }
     })
   }
@@ -138,9 +139,9 @@ export function createLifecycleActions(
       useUIStore.getState().toast({
         kind: 'error',
         duration: 12_000,
-        title: `「${instance?.name ?? instanceId}」${reading.headline}`,
+        title: tr('「{0}」{1}', instance?.name ?? instanceId, reading.headline),
         message: [...reading.causes.slice(0, 3), reading.hint].join('\n'),
-        action: { label: '故障排查', run: () => useUIStore.getState().push({ name: 'instance', id: instanceId }) },
+        action: { label: tr('故障排查'), run: () => useUIStore.getState().push({ name: 'instance', id: instanceId }) },
       })
     })
   }
@@ -188,8 +189,8 @@ export function createLifecycleActions(
       const exited = exitedDuringLaunch.get(id)
       if (exited?.pid === outcome.pid) {
         throw new LaunchError(
-          '进程在启动完成前退出',
-          `退出码 ${exited.code ?? '未知'}，请查看实例 logs/ 下的日志。`,
+          tr('进程在启动完成前退出'),
+          tr('退出码 {0}，请查看实例 logs/ 下的日志。', exited.code ?? tr('未知')),
         )
       }
 
@@ -206,9 +207,9 @@ export function createLifecycleActions(
       if (autoOpen) void get().openWebUi(id)
       ui.toast({
         kind: 'success',
-        title: `${instance.name} ${safeMode ? '安全模式已就绪' : '已就绪'}`,
-        message: autoOpen ? 'WebUI 已在独立窗口打开' : `WebUI 运行在 localhost:${outcome.port}`,
-        action: { label: '打开', run: () => void get().openWebUi(id) },
+        title: `${instance.name} ${safeMode ? tr('安全模式已就绪') : tr('已就绪')}`,
+        message: autoOpen ? tr('WebUI 已在独立窗口打开') : tr('WebUI 运行在 localhost:{0}', outcome.port),
+        action: { label: tr('打开'), run: () => void get().openWebUi(id) },
       })
     } catch (err) {
       if (err instanceof KeptRunningError) {
@@ -218,7 +219,7 @@ export function createLifecycleActions(
             status: 'stopped',
             lastExit: { code: exited.code, at: Date.now(), ranFor: 0 },
           })
-          ui.toast({ kind: 'info', title: `${instance.name} 已确认退出` })
+          ui.toast({ kind: 'info', title: tr('{0} 已确认退出', instance.name) })
           return
         }
         patch({
@@ -228,14 +229,14 @@ export function createLifecycleActions(
         if (!safeMode) get().updateInstance(id, { port: err.port, lastRunAt: new Date().toISOString() })
         ui.toast({
           kind: 'warn',
-          title: `${instance.name} 未能确认退出，已保留为运行中`,
-          message: `${err.detail} 端口 ${err.port} 仍被占用；可直接重试停止。`,
+          title: tr('{0} 未能确认退出，已保留为运行中', instance.name),
+          message: tr('{0} 端口 {1} 仍被占用；可直接重试停止。', err.detail, err.port),
           duration: 9000,
-          action: { label: '停止', run: () => void get().stop(id) },
+          action: { label: tr('停止'), run: () => void get().stop(id) },
         })
       } else if (err instanceof Cancelled) {
         patch(STOPPED)
-        ui.toast({ kind: 'info', title: `已取消启动 ${instance.name}` })
+        ui.toast({ kind: 'info', title: tr('已取消启动 {0}', instance.name) })
       } else if (err instanceof LaunchError) {
         patch({
           ...(safeMode ? { safeMode } : {}),
@@ -245,9 +246,9 @@ export function createLifecycleActions(
         })
         ui.toast({
           kind: 'error',
-          title: `${instance.name} 启动失败`,
+          title: tr('{0} 启动失败', instance.name),
           message: err.title,
-          action: { label: '故障排查', run: () => ui.push({ name: 'instance', id }) },
+          action: { label: tr('故障排查'), run: () => ui.push({ name: 'instance', id }) },
         })
       } else {
         const parsed = parseThrownError(err)
@@ -255,12 +256,12 @@ export function createLifecycleActions(
           ...(safeMode ? { safeMode } : {}),
           status: 'error',
           phase: lastPhase,
-          error: { title: '未知错误', detail: parsed.message, code: parsed.code ?? undefined },
+          error: { title: tr('未知错误'), detail: parsed.message, code: parsed.code ?? undefined },
         })
         ui.toast({
           kind: 'error',
-          title: `${instance.name} 启动失败`,
-          action: { label: '故障排查', run: () => ui.push({ name: 'instance', id }) },
+          title: tr('{0} 启动失败', instance.name),
+          action: { label: tr('故障排查'), run: () => ui.push({ name: 'instance', id }) },
         })
       }
     } finally {
@@ -286,11 +287,11 @@ export function createLifecycleActions(
       if (!exitedDuringStop.has(id)) {
           set((cur) => ({ states: { ...cur.states, [id]: {
             ...state,
-            error: { title: '停止失败', detail: parseThrownError(err).message, hint: '请查看日志后重试停止。' },
+            error: { title: tr('停止失败'), detail: parseThrownError(err).message, hint: tr('请查看日志后重试停止。') },
           } } }))
         useUIStore.getState().toast({
           kind: 'error',
-          title: `${instance.name} 停止失败`,
+          title: tr('{0} 停止失败', instance.name),
           message: parseThrownError(err).message,
         })
         return false
@@ -308,7 +309,7 @@ export function createLifecycleActions(
       })
     }
     set((cur) => ({ states: { ...cur.states, [id]: STOPPED } }))
-    useUIStore.getState().toast({ kind: 'info', title: `${instance.name} 已停止` })
+    useUIStore.getState().toast({ kind: 'info', title: tr('{0} 已停止', instance.name) })
     return true
   }
 
@@ -410,7 +411,7 @@ export function createLifecycleActions(
 
     async openWebUi(id: string): Promise<WebUiOpenResult> {
       const instance = get().byId(id)
-      if (!instance) return { ok: false, reason: '实例不存在' }
+      if (!instance) return { ok: false, reason: tr('实例不存在') }
       const state = get().states[id]
       const url = state?.webUrl ?? `http://localhost:${state?.activePort ?? instance.port}`
       try {
@@ -418,12 +419,12 @@ export function createLifecycleActions(
         if (port > 0 && port < MIN_WEB_PORT) {
           useUIStore.getState().toast({
             kind: 'warn',
-            title: `${instance.name} 的 WebUI 端口 ${port} 无法在浏览器中打开`,
-            message: '这是浏览器封锁的保留端口。停止实例后重新启动，会自动换用可用端口。',
+            title: tr('{0} 的 WebUI 端口 {1} 无法在浏览器中打开', instance.name, port),
+            message: tr('这是浏览器封锁的保留端口。停止实例后重新启动，会自动换用可用端口。'),
             duration: 9000,
-            action: { label: '停止', run: () => void get().stop(id) },
+            action: { label: tr('停止'), run: () => void get().stop(id) },
           })
-          return { ok: false, reason: `WebUI 使用了浏览器封锁的端口 ${port}，请停止实例后重新启动。` }
+          return { ok: false, reason: tr('WebUI 使用了浏览器封锁的端口 {0}，请停止实例后重新启动。', port) }
         }
       } catch {
         // Unparseable URL: let the open itself surface the failure as before.
@@ -432,7 +433,7 @@ export function createLifecycleActions(
       if (!result.ok) {
         useUIStore.getState().toast({
           kind: 'error',
-          title: `无法打开 ${instance.name} 的 WebUI`,
+          title: tr('无法打开 {0} 的 WebUI', instance.name),
           message: result.reason,
           duration: 8000,
         })

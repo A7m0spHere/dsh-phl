@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useState } from 'react'
 import { PackageCheck, PackagePlus } from 'lucide-react'
 import { Button, Notice, Spinner } from '@/components/ui'
@@ -49,37 +50,37 @@ export function DependencyRetryCard({
       if (!outcome) {
         useUIStore.getState().toast({
           kind: 'warn',
-          title: '无法重试依赖安装',
-          message: '桌面端不可用：浏览器模式不会真正安装依赖。',
+          title: tr('无法重试依赖安装'),
+          message: tr('桌面端不可用：浏览器模式不会真正安装依赖。'),
         })
       } else if (outcome.readiness === 'readyToLaunch' && outcome.dependencyFailures.length === 0) {
         useUIStore.getState().toast({
           kind: 'success',
-          title: '依赖安装完成',
-          message: '实例已就绪',
+          title: tr('依赖安装完成'),
+          message: tr('实例已就绪'),
         })
       } else {
         // A failed attempt is a normal `Ok(outcome)` with reasons, never an
         // exception (round-4 counterexample: 「安装完成、实例已就绪」 after a
         // failed install). Say exactly what the backend said and keep the
         // instance pending.
-        const reasons = outcome.dependencyFailures.join('；')
+        const reasons = outcome.dependencyFailures.join(tr('；'))
         useUIStore.getState().toast({
           kind: 'error',
-          title: '依赖安装未完成',
-          message: reasons || '实例仍处于待补依赖状态，可再次重试。',
+          title: tr('依赖安装未完成'),
+          message: reasons || tr('实例仍处于待补依赖状态，可再次重试。'),
           duration: 8000,
         })
       }
       await reload()
     } catch (err) {
       if (err instanceof Cancelled) {
-        useUIStore.getState().toast({ kind: 'info', title: '已取消', message: '实例状态未改变' })
+        useUIStore.getState().toast({ kind: 'info', title: tr('已取消'), message: tr('实例状态未改变') })
       } else {
         useUIStore.getState().toast({
           kind: 'error',
-          title: '依赖安装失败',
-          message: parseThrownError(err).message || '实例保持待补依赖状态，可再次重试。',
+          title: tr('依赖安装失败'),
+          message: parseThrownError(err).message || tr('实例保持待补依赖状态，可再次重试。'),
           duration: 8000,
         })
       }
@@ -99,8 +100,8 @@ export function DependencyRetryCard({
           <PackageCheck size={14} className="mt-0.5 shrink-0" />
           <span className="flex-1">
             {corrupt
-              ? '整合包导入记录缺失或已损坏，实例无法确认依赖状态，启动被拒绝。该记录无法在本地重建（依赖计划就存在其中），请重新导入原整合包。'
-              : '整合包依赖尚未安装完成，实例无法启动。'}
+              ? tr('整合包导入记录缺失或已损坏，实例无法确认依赖状态，启动被拒绝。该记录无法在本地重建（依赖计划就存在其中），请重新导入原整合包。')
+              : tr('整合包依赖尚未安装完成，实例无法启动。')}
           </span>
         </div>
         {failures.length > 0 && (
@@ -126,7 +127,7 @@ export function DependencyRetryCard({
             onClick={() => void onRetry()}
           >
             {running ? <Spinner size={12} weight={2.6} /> : null}
-            重试依赖安装
+            {tr('重试依赖安装')}
           </Button>
           {corrupt && (
             <Button
@@ -136,13 +137,13 @@ export function DependencyRetryCard({
               onClick={onReimport}
             >
               <PackagePlus size={12} />
-              重新导入整合包
+              {tr('重新导入整合包')}
             </Button>
           )}
         </div>
         {corrupt && (
           <p className="text-xs leading-relaxed text-ink-faint">
-            「重试」对损坏记录只会确认状态并报出原因；要恢复可用实例，请重新导入原包。
+            {tr('「重试」对损坏记录只会确认状态并报出原因；要恢复可用实例，请重新导入原包。')}
           </p>
         )}
       </div>

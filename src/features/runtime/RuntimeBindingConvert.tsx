@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useEffect, useState } from 'react'
 import { ArrowRightLeft } from 'lucide-react'
 import { Badge, Button, Notice, ProgressBar, Spinner } from '@/components/ui'
@@ -56,16 +57,16 @@ export function RuntimeBindingConvert({ instanceId }: { instanceId: string }) {
       await repository.convertRuntimeBinding(instanceId, (p) => setProgress(p), new AbortController().signal)
       useUIStore.getState().toast({
         kind: 'success',
-        title: '已转为精确 Runtime 绑定',
-        message: `实例现在绑定 ${targetId}`,
+        title: tr('已转为精确 Runtime 绑定'),
+        message: tr('实例现在绑定 {0}', targetId),
       })
       await reloadInstances()
     } catch (err) {
       if (!(err instanceof Cancelled)) {
         useUIStore.getState().toast({
           kind: 'error',
-          title: '转换失败',
-          message: parseThrownError(err).message || '旧绑定保持不变。',
+          title: tr('转换失败'),
+          message: parseThrownError(err).message || tr('旧绑定保持不变。'),
           duration: 6000,
         })
       }
@@ -79,21 +80,21 @@ export function RuntimeBindingConvert({ instanceId }: { instanceId: string }) {
     <div className="rounded-lg bg-surface-sunken/60 p-3 ring-1 ring-inset ring-line">
       <div className="flex items-center gap-2">
         <ArrowRightLeft size={14} className="text-ink-faint" />
-        <span className="text-sm font-medium text-ink">旧式 Runtime 绑定</span>
+        <span className="text-sm font-medium text-ink">{tr('旧式 Runtime 绑定')}</span>
         <Badge tone="warn">node-{preview.legacyMajor}</Badge>
         <div className="ml-auto">
           <Button size="sm" variant="secondary" disabled={running || !!blockedReason} onClick={() => void onConvert()}>
             {running ? <Spinner size={12} weight={2.6} /> : null}
-            转为精确绑定
+            {tr('转为精确绑定')}
           </Button>
         </div>
       </div>
       <p className="mt-1.5 text-sm leading-relaxed text-ink-faint">
-        当前绑定 {legacyId}
-        {recordedVersion ? `（标记 v${recordedVersion}` : ''}
-        {binaryVersion ? `，实际 v${binaryVersion}）` : recordedVersion ? '）' : ''}
-        。转换会安装并验证精确对象 <span className="font-mono">{targetId || '—'}</span>
-        {targetInstalled ? '（已安装，无需下载）' : ''}，成功后原子更新本实例绑定；旧目录保留，可稍后清理。
+        {tr('当前绑定')} {legacyId}
+        {recordedVersion ? tr('（标记 v{0}', recordedVersion) : ''}
+        {binaryVersion ? tr('，实际 v{0}）', binaryVersion) : recordedVersion ? tr('）') : ''}
+        {tr('。转换会安装并验证精确对象')} <span className="font-mono">{targetId || '—'}</span>
+        {targetInstalled ? tr('（已安装，无需下载）') : ''}{tr('，成功后原子更新本实例绑定；旧目录保留，可稍后清理。')}
       </p>
       {blockedReason && !running && (
         <Notice tone="warn" className="mt-2">
@@ -110,12 +111,12 @@ export function RuntimeBindingConvert({ instanceId }: { instanceId: string }) {
           />
           <p className="mt-1 text-sm text-ink-faint">
             {progress.stage === 'downloading'
-              ? '正在下载精确版本…'
+              ? tr('正在下载精确版本…')
               : progress.stage === 'verifying'
-                ? '正在校验二进制与 SHASUMS…'
+                ? tr('正在校验二进制与 SHASUMS…')
                 : progress.stage === 'committing'
-                  ? '正在更新实例绑定…'
-                  : '准备中…'}
+                  ? tr('正在更新实例绑定…')
+                  : tr('准备中…')}
           </p>
         </div>
       )}

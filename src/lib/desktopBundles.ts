@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type { RemoteInstanceManifest, RemoteInstanceRecord } from './desktopInstances'
@@ -31,7 +32,7 @@ export async function chooseBundleFile(): Promise<string | null> {
   try {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const picked = await open({
-      title: '选择 PHL Bundle 文件',
+      title: tr('选择 PHL Bundle 文件'),
       multiple: false,
       directory: false,
       filters: [{ name: 'PHL Bundle', extensions: ['json'] }],
@@ -69,7 +70,7 @@ export interface RemoteBundleImportOutcome {
 
 /** 导出预览:列出将不写入 Bundle 的字段,不产生任何文件。 */
 export async function previewInstanceExport(id: string): Promise<RemoteBundleExportReport> {
-  if (!isDesktop) throw new Error('导出 Bundle 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('导出 Bundle 仅在桌面端可用'))
   return invoke('preview_instance_export', { id })
 }
 
@@ -77,12 +78,12 @@ export async function exportInstanceBundle(
   id: string,
   dest: string,
 ): Promise<RemoteBundleExportReport> {
-  if (!isDesktop) throw new Error('导出 Bundle 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('导出 Bundle 仅在桌面端可用'))
   return invoke('export_instance_bundle', { id, dest })
 }
 
 export async function readInstanceBundle(path: string): Promise<RemoteBundlePreview> {
-  if (!isDesktop) throw new Error('导入 Bundle 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('导入 Bundle 仅在桌面端可用'))
   return invoke('read_instance_bundle', { path })
 }
 
@@ -90,6 +91,6 @@ export async function importInstanceBundle(
   path: string,
   manifest: RemoteInstanceManifest,
 ): Promise<RemoteBundleImportOutcome> {
-  if (!isDesktop) throw new Error('导入 Bundle 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('导入 Bundle 仅在桌面端可用'))
   return invoke('import_instance_bundle', { path, manifest })
 }

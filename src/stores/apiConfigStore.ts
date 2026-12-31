@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { parseThrownError } from '@/lib/errorCodes'
 import { create } from 'zustand'
 import * as desktop from '@/lib/desktop'
@@ -159,7 +160,7 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
       }
       // No stale network response may replace edits, deletions or a switched root.
       if (get().config !== config || root !== useSettingsStore.getState().root) {
-        useUIStore.getState().toast({ kind: 'info', title: '配置已发生变化，本次补全未应用，请重试' })
+        useUIStore.getState().toast({ kind: 'info', title: tr('配置已发生变化，本次补全未应用，请重试') })
         return
       }
       const combined: import('@/types').ModelMetadataBatch = {
@@ -168,9 +169,9 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
         openrouterConsulted: batches.some((b) => b.openrouterConsulted),
       }
       if (combined.results.some((r) => r.changed) && !await get().save({ ...config, providers })) return
-      useUIStore.getState().toast({ kind: 'info', title: '模型信息补全完成', message: metadataSummary(combined) })
+      useUIStore.getState().toast({ kind: 'info', title: tr('模型信息补全完成'), message: metadataSummary(combined) })
     } catch (err) {
-      useUIStore.getState().toast({ kind: 'warn', title: '模型信息补全暂不可用', message: parseThrownError(err).message })
+      useUIStore.getState().toast({ kind: 'warn', title: tr('模型信息补全暂不可用'), message: parseThrownError(err).message })
     } finally { set({ enriching: false }) }
   },
 
@@ -205,7 +206,7 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
       } catch (err) {
         useUIStore.getState().toast({
           kind: 'error',
-          title: '保存 API 配置库失败',
+          title: tr('保存 API 配置库失败'),
           message: parseThrownError(err).message,
         })
         return null
@@ -308,7 +309,7 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
   async syncInstance(instanceId, binding) {
     const { config, syncing } = get()
     if (!config) {
-      useUIStore.getState().toast({ kind: 'info', title: '还没有全局配置库', message: '先在「模型与 API」页创建供应商配置。' })
+      useUIStore.getState().toast({ kind: 'info', title: tr('还没有全局配置库'), message: tr('先在「模型与 API」页创建供应商配置。') })
       return null
     }
     if (syncing) {
@@ -317,8 +318,8 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
       // enabled, and the click did nothing at all.
       useUIStore.getState().toast({
         kind: 'info',
-        title: '已有同步任务正在执行',
-        message: '请等待当前实例的同步完成后再试。',
+        title: tr('已有同步任务正在执行'),
+        message: tr('请等待当前实例的同步完成后再试。'),
       })
       return null
     }
@@ -328,7 +329,7 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
       if (desktop.isDesktop) {
         const snapshot = get().snapshots[instanceId]
         if (!snapshot?.revision || snapshot.conflict) {
-          throw new Error(snapshot?.conflict || '请先刷新并核对实例模型配置')
+          throw new Error(snapshot?.conflict || tr('请先刷新并核对实例模型配置'))
         }
         applied = await desktop.syncInstanceApi(instanceId, binding, config, snapshot.revision)
       } else {
@@ -342,7 +343,7 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
     } catch (err) {
       useUIStore.getState().toast({
         kind: 'error',
-        title: '同步 API 配置失败',
+        title: tr('同步 API 配置失败'),
         message: parseThrownError(err).message,
       })
       return null
@@ -363,7 +364,7 @@ export const useApiConfigStore = create<ApiConfigState>()((set, get) => ({
     } catch (err) {
       useUIStore.getState().toast({
         kind: 'error',
-        title: '从实例导入失败',
+        title: tr('从实例导入失败'),
         message: parseThrownError(err).message,
       })
       return null

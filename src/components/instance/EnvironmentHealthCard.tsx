@@ -1,3 +1,5 @@
+import { reportText } from '@/i18n/reports'
+import { tr } from '@/i18n'
 import { parseThrownError } from '@/lib/errorCodes'
 import { categoryLabel, repairActionLabel } from '@/lib/healthCategories'
 import { useCallback, useEffect, useState } from 'react'
@@ -20,9 +22,9 @@ import { useUIStore } from '@/stores'
  */
 
 const OVERALL_TONE = {
-  healthy: { tone: 'ok' as const, label: '健康' },
-  degraded: { tone: 'warn' as const, label: '降级' },
-  broken: { tone: 'danger' as const, label: '异常' },
+  healthy: { tone: 'ok' as const, get label() { return tr('健康') } },
+  degraded: { tone: 'warn' as const, get label() { return tr('降级') } },
+  broken: { tone: 'danger' as const, get label() { return tr('异常') } },
 } as const
 
 function StatusIcon({ check }: { check: RemoteVerifyCheck }) {
@@ -38,9 +40,9 @@ const NAV_ROUTES: Record<
   string,
   { label: string; route: 'versions' | 'runtimes' | 'installPack' }
 > = {
-  'install-version': { label: '去安装版本', route: 'versions' },
-  'install-runtime': { label: '去安装 Runtime', route: 'runtimes' },
-  'reimport-pack': { label: '重新导入整合包', route: 'installPack' },
+  'install-version': { get label() { return tr('去安装版本') }, route: 'versions' },
+  'install-runtime': { get label() { return tr('去安装 Runtime') }, route: 'runtimes' },
+  'reimport-pack': { get label() { return tr('重新导入整合包') }, route: 'installPack' },
 }
 
 export function EnvironmentHealthCard({ instanceId }: { instanceId: string }) {
@@ -86,12 +88,12 @@ export function EnvironmentHealthCard({ instanceId }: { instanceId: string }) {
       const outcome = await repairInstance(instanceId, actions)
       const parts: string[] = []
       if (outcome.applied.length > 0)
-        parts.push(`已修复：${outcome.applied.map(repairActionLabel).join('、')}`)
+        parts.push(tr('已修复：{0}', outcome.applied.map(repairActionLabel).join(tr('、'))))
       if (outcome.requiresUser.length > 0)
         parts.push(
-          `需要重新安装（请在版本/Runtime 页操作）：${outcome.requiresUser.map(repairActionLabel).join('、')}`,
+          tr('需要重新安装（请在版本/Runtime 页操作）：{0}', outcome.requiresUser.map(repairActionLabel).join(tr('、'))),
         )
-      setRepairNote(parts.join('；') || '没有可执行的修复动作')
+      setRepairNote(parts.join(tr('；')) || tr('没有可执行的修复动作'))
       await run()
     } catch (err) {
       setRepairNote(parseThrownError(err).message)
@@ -105,9 +107,9 @@ export function EnvironmentHealthCard({ instanceId }: { instanceId: string }) {
 
   return (
     <SectionCard
-      title="环境健康"
+      title={tr('环境健康')}
       icon={<ShieldCheck size={14} />}
-      description={report ? `${report.checks.length} 项检查` : '检查中…'}
+      description={report ? tr('{0} 项检查', report.checks.length) : tr('检查中…')}
       collapsible
       defaultOpen={report?.overall !== 'healthy'}
       extra={
@@ -116,18 +118,18 @@ export function EnvironmentHealthCard({ instanceId }: { instanceId: string }) {
           {repairable && (
             <Button size="xs" variant="secondary" onClick={() => void repair()} disabled={repairing || running}>
               <Wrench size={12} />
-              修复可修复问题
+              {tr('修复可修复问题')}
             </Button>
           )}
           <Button size="xs" variant="ghost" onClick={() => void run()} disabled={running || repairing}>
             <RefreshCw size={12} className={cn(running && 'animate-spin')} />
-            重新检查
+            {tr('重新检查')}
           </Button>
         </>
       }
     >
       {error && (
-        <p className="px-3 py-3 text-sm text-danger">检查失败：{error}</p>
+        <p className="px-3 py-3 text-sm text-danger">{tr('检查失败：')}{error}</p>
       )}
       {repairNote && (
         <p className="border-b border-line/60 px-3 py-2 text-sm text-ink-muted">{repairNote}</p>
@@ -162,13 +164,13 @@ export function EnvironmentHealthCard({ instanceId }: { instanceId: string }) {
                     check.status === 'fail' ? 'text-danger' : check.status === 'warn' ? 'text-warn' : 'text-ink',
                   )}
                 >
-                  {check.message}
+                  {reportText(check.message)}
                 </span>
                 {check.repairable && (
                   <span className="mt-0.5 flex items-center gap-2 text-sm text-ink-faint">
                     <span>
-                      可修复
-                      {check.repairAction && NAV_ROUTES[check.repairAction] ? '：需要重新安装' : ''}
+                      {tr('可修复')}
+                      {check.repairAction && NAV_ROUTES[check.repairAction] ? tr('：需要重新安装') : ''}
                     </span>
                     {check.repairAction && NAV_ROUTES[check.repairAction] && (
                       <Button

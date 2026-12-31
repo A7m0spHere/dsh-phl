@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { PageShell } from '@/components/layout/Page'
 import { useState } from 'react'
 import { FileInput, Loader2 } from 'lucide-react'
@@ -24,7 +25,7 @@ import { installTemplatePlugins, templateToDraft } from '@/services/templates'
  */
 export function TemplateImportPage() {
   return (
-    <PageShell title="导入模板" subtitle="使用 .phl-template.json 复用版本、运行时、配置与插件清单。">
+    <PageShell title={tr('导入模板')} subtitle={tr('使用 .phl-template.json 复用版本、运行时、配置与插件清单。')}>
       <TemplateImportSection />
     </PageShell>
   )
@@ -41,8 +42,8 @@ function TemplateImportSection() {
 
   if (!isDesktop) {
     return (
-      <Notice tone="info" title="从模板文件创建">
-        实例模板的导入与创建仅在桌面应用内可用。
+      <Notice tone="info" title={tr('从模板文件创建')}>
+        {tr('实例模板的导入与创建仅在桌面应用内可用。')}
       </Notice>
     )
   }
@@ -88,14 +89,14 @@ function TemplateImportSection() {
             setInstallLine(
               `${p.index + 1}/${p.total} · ${p.registryId} · ${
                 p.stage === 'installing'
-                  ? '安装中…'
+                  ? tr('安装中…')
                   : p.stage === 'done'
-                    ? '完成'
+                    ? tr('完成')
                     : p.stage === 'failed'
-                      ? `失败：${p.detail ?? ''}`
+                      ? tr('失败：{0}', p.detail ?? '')
                       : p.stage === 'skipped'
-                        ? '跳过（需手动安装）'
-                        : '排队中'
+                        ? tr('跳过（需手动安装）')
+                        : tr('排队中')
               }`,
             ),
           controller.signal,
@@ -105,21 +106,21 @@ function TemplateImportSection() {
         // patched the store — reload the list or the detail page shows 0
         // plugins right after the toast claims success.
         await useInstanceStore.getState().reload()
-        const parts = [`已安装 ${outcome.installed} 个`]
-        if (outcome.disabled > 0) parts.push(`其中 ${outcome.disabled} 个按模板停用`)
-        if (outcome.skipped.length > 0) parts.push(`跳过 ${outcome.skipped.length} 个（缺来源记录）`)
+        const parts = [tr('已安装 {0} 个', outcome.installed)]
+        if (outcome.disabled > 0) parts.push(tr('其中 {0} 个按模板停用', outcome.disabled))
+        if (outcome.skipped.length > 0) parts.push(tr('跳过 {0} 个（缺来源记录）', outcome.skipped.length))
         if (outcome.failed.length > 0) {
           useUIStore.getState().toast({
             kind: 'error',
-            title: '部分模板插件未装成',
-            message: outcome.failed.join('；'),
+            title: tr('部分模板插件未装成'),
+            message: outcome.failed.join(tr('；')),
             duration: 10000,
           })
         }
         useUIStore.getState().toast({
           kind: outcome.failed.length > 0 ? 'info' : 'success',
-          title: '模板插件安装完成',
-          message: parts.join('，') + '。',
+          title: tr('模板插件安装完成'),
+          message: parts.join(tr('，')) + tr('。'),
         })
       }
       push({ name: 'instance', id: instance.id })
@@ -133,14 +134,14 @@ function TemplateImportSection() {
   return (
     <section className="rounded-lg bg-surface p-4 ring-1 ring-inset ring-line">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-base font-medium text-ink">从模板文件创建</h2>
+        <h2 className="text-base font-medium text-ink">{tr('从模板文件创建')}</h2>
         <span className="text-xs text-ink-faint">
-          模板不含凭据值。请先安装所需的 DSH 和 Node，创建后会按清单重装插件。
+          {tr('模板不含凭据值。请先安装所需的 DSH 和 Node，创建后会按清单重装插件。')}
         </span>
         <div className="ml-auto">
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void pick()}>
             {busy ? <Loader2 size={13} className="animate-spin" /> : <FileInput size={13} />}
-            选择模板文件
+            {tr('选择模板文件')}
           </Button>
         </div>
       </div>
@@ -154,14 +155,14 @@ function TemplateImportSection() {
       {file && preview && (
         <div className="mt-3 space-y-2 text-sm text-ink-muted">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="accent">dsh-{file.dshVersion || '未绑定'}</Badge>
+            <Badge tone="accent">dsh-{file.dshVersion || tr('未绑定')}</Badge>
             <Badge tone={preview.dshVersionInstalled ? 'ok' : 'warn'}>
-              {preview.dshVersionInstalled ? '版本已安装' : '版本未安装'}
+              {preview.dshVersionInstalled ? tr('版本已安装') : tr('版本未安装')}
             </Badge>
             <Badge tone={preview.runtimeInstalled ? 'ok' : 'warn'}>
-              {preview.runtimeInstalled ? 'Runtime 就绪' : 'Runtime 未安装'}
+              {preview.runtimeInstalled ? tr('Runtime 就绪') : tr('Runtime 未安装')}
             </Badge>
-            <Badge tone="neutral">{file.plugins.length} 个插件</Badge>
+            <Badge tone="neutral">{tr('{0} 个插件', file.plugins.length)}</Badge>
           </div>
           {preview.blocked.map((b) => (
             <Notice key={b} tone="danger">
@@ -179,9 +180,9 @@ function TemplateImportSection() {
                 <li key={p.registryId} className="flex flex-wrap items-center gap-2">
                   <span className="text-ink">{p.registryId}</span>
                   <span className="font-mono text-xs text-ink-faint">{p.version}</span>
-                  {!p.enabled && <Badge tone="neutral">按模板停用</Badge>}
+                  {!p.enabled && <Badge tone="neutral">{tr('按模板停用')}</Badge>}
                   {p.sourceStatus === 'missing' && (
-                    <span className="text-xs text-warn">缺来源记录，需手动安装</span>
+                    <span className="text-xs text-warn">{tr('缺来源记录，需手动安装')}</span>
                   )}
                 </li>
               ))}
@@ -189,7 +190,7 @@ function TemplateImportSection() {
           )}
           {file.plugins.some((p) => p.engineRange) && (
             <details className="text-xs text-ink-faint">
-              <summary className="cursor-pointer">技术信息 · 模板记录的 engines.dsh 声明</summary>
+              <summary className="cursor-pointer">{tr('技术信息 · 模板记录的 engines.dsh 声明')}</summary>
               {file.plugins.filter((p) => p.engineRange).map((p) => (
                 <div key={p.registryId} className="mt-1 break-words">{p.registryId} · {p.engineRange}</div>
               ))}
@@ -199,16 +200,16 @@ function TemplateImportSection() {
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="实例名称"
+              placeholder={tr('实例名称')}
               className="w-64"
-              aria-label="模板实例名称"
+              aria-label={tr('模板实例名称')}
             />
             <Button
               variant="primary"
               disabled={busy || blocked || missingComponents || !name.trim()}
               onClick={() => void create()}
             >
-              {busy ? '创建中…' : '创建实例并安装模板插件'}
+              {busy ? tr('创建中…') : tr('创建实例并安装模板插件')}
             </Button>
             {installLine && <span className="text-xs text-ink-faint">{installLine}</span>}
           </div>

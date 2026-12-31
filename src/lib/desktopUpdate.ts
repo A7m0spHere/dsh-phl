@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { isDesktop, isWindows } from './desktopCore'
 import {
   UPDATE_MANIFEST_URL,
@@ -108,16 +109,16 @@ async function checkManifestForManualUpdate(): Promise<AppUpdateInfo | null> {
   try {
     response = await fetch(UPDATE_MANIFEST_URL, { cache: 'no-store' })
   } catch (err) {
-    throw new Error('无法读取更新清单：' + describeError(err))
+    throw new Error(tr('无法读取更新清单：') + describeError(err))
   }
   if (!response.ok) {
-    throw new Error('无法读取更新清单：HTTP ' + response.status)
+    throw new Error(tr('无法读取更新清单：HTTP') + ' ' + response.status)
   }
   let payload: unknown
   try {
     payload = await response.json()
   } catch {
-    throw new Error('更新清单不是有效的 JSON')
+    throw new Error(tr('更新清单不是有效的 JSON'))
   }
   const manifest = parseUpdateManifest(payload)
   pending = null
@@ -149,11 +150,11 @@ function describeError(err: unknown): string {
 export async function installAppUpdate(
   onProgress: (progress: UpdateProgress) => void,
 ): Promise<void> {
-  if (!isDesktop) throw new Error('应用更新仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('应用更新仅在桌面端可用'))
   if (updateMode() === 'manual') {
-    throw new Error('当前平台暂不支持应用内更新，请手动下载安装包')
+    throw new Error(tr('当前平台暂不支持应用内更新，请手动下载安装包'))
   }
-  if (!pending) throw new Error('没有可安装的更新，请先检查更新')
+  if (!pending) throw new Error(tr('没有可安装的更新，请先检查更新'))
   let total: number | null = null
   let downloaded = 0
   await pending.downloadAndInstall((event) => {

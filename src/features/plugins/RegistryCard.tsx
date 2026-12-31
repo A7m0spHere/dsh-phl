@@ -1,3 +1,4 @@
+import { tr, useLanguage } from '@/i18n'
 import { useSetupStore } from '@/features/setup/setupStore'
 /** One market row: catalog entry + install state for the selected instance. */
 import { Fragment, memo } from 'react'
@@ -7,6 +8,7 @@ import { useCatalogStore, useUIStore, pluginKey } from '@/stores'
 import { PLUGIN_CATEGORY_LABELS, type Plugin, type PluginCategory } from '@/types'
 import { Badge, Button, Card } from '@/components/ui'
 import {
+  pluginSummary,
   SourceBadge,
   PluginAvatar,
   AuthorBadge,
@@ -26,6 +28,7 @@ export const RegistryCard = memo(function RegistryCard({
   installedVersion?: string
   onSelect: (id: string) => void
 }) {
+  useLanguage()
   const install = useCatalogStore((s) => s.installPlugin)
   const transfer = useCatalogStore((s) =>
     instanceId ? s.pluginTransfers[pluginKey(instanceId, plugin.id)] : undefined,
@@ -40,10 +43,10 @@ export const RegistryCard = memo(function RegistryCard({
     if (!instanceId) {
       useUIStore.getState().toast({
         kind: 'info',
-        title: '先创建一个实例',
-        message: '插件安装在实例内部；创建后即可一键安装。',
+        title: tr('先创建一个实例'),
+        message: tr('插件安装在实例内部；创建后即可一键安装。'),
         action: {
-          label: '新建实例',
+          label: tr('新建实例'),
           run: () => useSetupStore.getState().show(),
         },
       })
@@ -67,13 +70,13 @@ export const RegistryCard = memo(function RegistryCard({
                   {plugin.name}
                 </span>
                 {subtitle && <span className="truncate text-sm text-ink-faint">｜ {subtitle}</span>}
-                {plugin.official && <Badge tone="accent">官方</Badge>}
+                {plugin.official && <Badge tone="accent">{tr('官方')}</Badge>}
               </span>
               <span className="mt-1 flex min-w-0 items-center gap-1.5">
                 <Badge tone="outline">
                   {PLUGIN_CATEGORY_LABELS[plugin.category as PluginCategory] ?? plugin.category}
                 </Badge>
-                <span className="min-w-0 flex-1 truncate text-sm text-ink-muted">{plugin.summary}</span>
+                <span className="min-w-0 flex-1 truncate text-sm text-ink-muted">{pluginSummary(plugin)}</span>
               </span>
             </button>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-faint">
@@ -81,7 +84,7 @@ export const RegistryCard = memo(function RegistryCard({
                   plain metrics after them read as one `·`-separated run,
                   matching the version and installed rows. */}
               <AuthorBadge plugin={plugin} />
-              {!instanceId && <Badge tone="neutral">创建实例后可安装</Badge>}
+              {!instanceId && <Badge tone="neutral">{tr('创建实例后可安装')}</Badge>}
               <SourceBadge plugin={plugin} />
               {[
                 plugin.downloads > 0 ? (
@@ -121,16 +124,16 @@ export const RegistryCard = memo(function RegistryCard({
             <span className="font-mono text-xs text-ink-faint">{installedVersion}</span>
           )}
           {installedVersion ? (
-            <Badge tone="neutral">已安装</Badge>
+            <Badge tone="neutral">{tr('已安装')}</Badge>
           ) : transfer ? (
-            <Badge tone="warn">安装中…</Badge>
+            <Badge tone="warn">{tr('安装中…')}</Badge>
           ) : (
             <Button
               size="sm"
               variant="primary"
               onClick={onInstall}
             >
-              安装
+              {tr('安装')}
             </Button>
           )}
         </div>

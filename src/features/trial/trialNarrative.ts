@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import type { ApiBinding, DshVersion, Instance, Runtime } from '@/types'
 import { isVersionInstalled } from '@/types/version'
 import { resolveBoundVersion } from '@/lib/instanceVersion'
@@ -157,26 +158,26 @@ export function pickTrialUpgradeCandidate(
 /** Readable Chinese label for an instance's API / config source binding. */
 export function apiSourceLabel(api: ApiBinding | null | undefined): string {
   if (!api || api.inheritance === 'none') {
-    return '不托管（沿用实例内配置文件）'
+    return tr('不托管（沿用实例内配置文件）')
   }
   if (api.inheritance === 'default') {
     return api.defaultModel
-      ? `继承全局默认（${api.defaultModel.providerName}/${api.defaultModel.model}）`
-      : '继承全局默认供应商'
+      ? tr('继承全局默认（{0}/{1}）', api.defaultModel.providerName, api.defaultModel.model)
+      : tr('继承全局默认供应商')
   }
   const count = api.providerIds.length
-  return count > 0 ? `自选供应商（${count} 个）` : '自选供应商（未绑定）'
+  return count > 0 ? tr('自选供应商（{0} 个）', count) : tr('自选供应商（未绑定）')
 }
 
 function runtimeDisplay(runtimes: readonly Runtime[], id: string): string {
   const found = runtimes.find((r) => r.id === id)
-  return found ? `${found.name} (v${found.version})` : id || '未指定'
+  return found ? `${found.name} (v${found.version})` : id || tr('未指定')
 }
 
 function versionDisplay(versions: readonly DshVersion[], versionIdOrName: string): string {
   const found = resolveBoundVersion(versions, versionIdOrName)
   if (found) return found.name
-  return versionIdOrName.replace(/^dsh-/, '') || '未绑定'
+  return versionIdOrName.replace(/^dsh-/, '') || tr('未绑定')
 }
 
 /** Build the structured before → after summary shown on the trial result page. */
@@ -190,9 +191,9 @@ export function summarizeTrialChanges(params: {
   runtimes: readonly Runtime[]
 }): TrialChangeSummary {
   const { source, targetVersion, targetRuntimeId, scope, workspace, versions, runtimes } = params
-  const dshFrom = source ? versionDisplay(versions, source.versionId) : '未知'
+  const dshFrom = source ? versionDisplay(versions, source.versionId) : tr('未知')
   const dshTo = versionDisplay(versions, targetVersion)
-  const runtimeFrom = source ? runtimeDisplay(runtimes, source.runtimeId) : '未知'
+  const runtimeFrom = source ? runtimeDisplay(runtimes, source.runtimeId) : tr('未知')
   const runtimeTo = runtimeDisplay(runtimes, targetRuntimeId)
 
   return {
@@ -203,10 +204,10 @@ export function summarizeTrialChanges(params: {
     runtimeTo,
     runtimeChanged: (source?.runtimeId ?? '') !== targetRuntimeId,
     apiSource: apiSourceLabel(source?.api),
-    scopeLabel: scope === 'config+sessions' ? '环境配置＋会话' : '仅环境配置（不含会话）',
-    workspaceLabel: workspace === 'shared' ? '共用原工作目录' : '新建副本专用空目录',
+    scopeLabel: scope === 'config+sessions' ? tr('环境配置＋会话') : tr('仅环境配置（不含会话）'),
+    workspaceLabel: workspace === 'shared' ? tr('共用原工作目录') : tr('新建副本专用空目录'),
     workspaceWarning: workspace === 'shared'
-      ? '两实例共用项目文件。试跑可能修改这些文件；删除副本不会撤销这些修改。'
+      ? tr('两实例共用项目文件。试跑可能修改这些文件；删除副本不会撤销这些修改。')
       : null,
   }
 }

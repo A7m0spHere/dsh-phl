@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { stagePackMarket, type MarketPack } from '@/lib/desktopPackMarket'
 import { parseThrownError } from '@/lib/errorCodes'
 import { create } from 'zustand'
@@ -69,7 +70,7 @@ function requestManifest(preview: RemotePackPreview, name: string): PackInstallR
   return {
     id: newInstanceId(name || preview.name),
     name: (name || preview.name).trim(),
-    note: '来自整合包',
+    note: tr('来自整合包'),
     kind: 'sandbox',
     hue: 0,
     // Canonical id, not the pack's bare version string — the same phantom-
@@ -141,7 +142,7 @@ export const usePackStore = create<PackState>((set, get) => ({
         const second = parseThrownError(err2).message
         set({
           previewState: 'error',
-          previewError: second === first ? first : `${first}（按社区包解析：${second}）`,
+          previewError: second === first ? first : tr('{0}（按社区包解析：{1}）', first, second),
         })
       }
     }
@@ -220,20 +221,20 @@ export const usePackStore = create<PackState>((set, get) => ({
       if (installController !== controller) return
       set({ installing: false })
       const notes: string[] = []
-      if (outcome.sessionsImported > 0) notes.push(`导入 ${outcome.sessionsImported} 条历史对话`)
+      if (outcome.sessionsImported > 0) notes.push(tr('导入 {0} 条历史对话', outcome.sessionsImported))
       if (outcome.deferredPlugins.length > 0)
-        notes.push(`${outcome.deferredPlugins.length} 个远程插件需在插件页安装`)
+        notes.push(tr('{0} 个远程插件需在插件页安装', outcome.deferredPlugins.length))
       if (outcome.credentialNames.length > 0)
-        notes.push(`需重新配置凭据：${outcome.credentialNames.join('、')}`)
+        notes.push(tr('需重新配置凭据：{0}', outcome.credentialNames.join(tr('、'))))
       ui.toast({
         kind: 'success',
-        title: `已安装「${outcome.record.name}」`,
-        message: notes.length > 0 ? notes.join(' · ') : '整合包已安装为可启动的实例。',
+        title: tr('已安装「{0}」', outcome.record.name),
+        message: notes.length > 0 ? notes.join(' · ') : tr('整合包已安装为可启动的实例。'),
       })
     } catch (err) {
       if (installController !== controller) return
       const message = parseThrownError(err).message
-      set({ installing: false, installError: message === 'cancelled' ? '安装已取消' : message })
+      set({ installing: false, installError: message === 'cancelled' ? tr('安装已取消') : message })
     } finally {
       if (installController === controller) installController = null
     }
@@ -275,18 +276,18 @@ export const usePackStore = create<PackState>((set, get) => ({
       set({ installing: false })
       const notes: string[] = []
       if (outcome.readiness === 'needsDependencies')
-        notes.push('依赖未完成，实例保持待补依赖状态，可在实例详情重试')
+        notes.push(tr('依赖未完成，实例保持待补依赖状态，可在实例详情重试'))
       if (outcome.dependencyFailures.length > 0)
-        notes.push(outcome.dependencyFailures.slice(0, 3).join('；'))
+        notes.push(outcome.dependencyFailures.slice(0, 3).join(tr('；')))
       ui.toast({
         kind: outcome.readiness === 'readyToLaunch' ? 'success' : 'warn',
-        title: `已安装「${outcome.record.name}」`,
-        message: notes.length > 0 ? notes.join(' · ') : '社区整合包已安装。',
+        title: tr('已安装「{0}」', outcome.record.name),
+        message: notes.length > 0 ? notes.join(' · ') : tr('社区整合包已安装。'),
       })
     } catch (err) {
       if (installController !== controller) return
       const message = parseThrownError(err).message
-      set({ installing: false, installError: message === 'cancelled' ? '安装已取消' : message })
+      set({ installing: false, installError: message === 'cancelled' ? tr('安装已取消') : message })
     } finally {
       if (installController === controller) installController = null
     }

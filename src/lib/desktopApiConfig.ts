@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type {
@@ -23,7 +24,7 @@ export async function loadApiConfig(): Promise<ApiConfig | null> {
 }
 
 export async function saveApiConfig(config: ApiConfig): Promise<ApiConfig> {
-  if (!isDesktop) throw new Error('API 配置库仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('API 配置库仅在桌面端可用'))
   return invoke('save_api_config', { config })
 }
 
@@ -34,7 +35,7 @@ export async function saveApiConfig(config: ApiConfig): Promise<ApiConfig> {
  * Callers re-run `loadApiConfig` afterwards to refresh the stored flags.
  */
 export async function deleteProviderCredential(providerId: string): Promise<void> {
-  if (!isDesktop) throw new Error('清除密钥仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('清除密钥仅在桌面端可用'))
   return invoke('delete_provider_credential', { id: providerId })
 }
 
@@ -45,7 +46,7 @@ export async function syncInstanceApi(
   config: ApiConfig,
   expectedRevision: string,
 ): Promise<ApiBinding> {
-  if (!isDesktop) throw new Error('API 配置同步仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('API 配置同步仅在桌面端可用'))
   return invoke('sync_instance_api', { instanceId, binding, config, expectedRevision })
 }
 
@@ -92,7 +93,7 @@ export async function fetchProviderModels(args: {
   /** Lets the backend fall back to this provider's OS-stored credential. */
   providerId?: string
 }): Promise<RemoteModel[]> {
-  if (!isDesktop) throw new Error('获取模型列表仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('获取模型列表仅在桌面端可用'))
   return invoke('fetch_provider_models', {
     baseUrl: args.baseURL,
     api: args.api ?? null,

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /** The model-catalog editor: per-provider /models discovery + manual entries. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -171,7 +172,7 @@ export function ModelEditor({
       if (alive.current) setMetadataMessage(metadataSummary(batch))
       return batch.results.map((r) => r.model)
     } catch {
-      if (alive.current) setMetadataMessage('补全暂不可用，模型仍可添加和保存；稍后可重试。')
+      if (alive.current) setMetadataMessage(tr('补全暂不可用，模型仍可添加和保存；稍后可重试。'))
       return candidates
     }
   }
@@ -185,7 +186,7 @@ export function ModelEditor({
       const completed = await resolve(candidates)
       if (!alive.current) return
       if (!isCurrent(snapshot)) {
-        setMetadataMessage('配置已发生变化，本次补全未应用，请重试。')
+        setMetadataMessage(tr('配置已发生变化，本次补全未应用，请重试。'))
         return
       }
       onChange(index === undefined ? completed : models.map((m, i) => i === index ? completed[0] : m))
@@ -202,7 +203,7 @@ export function ModelEditor({
         const completed = await resolve(picked)
         if (!alive.current) return
         if (!isCurrent(snapshot)) {
-          setMetadataMessage('配置已发生变化，请重新选择模型。')
+          setMetadataMessage(tr('配置已发生变化，请重新选择模型。'))
           return
         }
         onChange([...models, ...completed])
@@ -214,12 +215,12 @@ export function ModelEditor({
   return (
     <fieldset disabled={enriching} className="min-w-0">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
-        <Tooltip content="补全只填写缺失字段；保存后可同步到实例。来源记录仅保存在 PHL。">
-          <span className="text-sm font-medium text-ink-muted">模型</span>
+        <Tooltip content={tr('补全只填写缺失字段；保存后可同步到实例。来源记录仅保存在 PHL。')}>
+          <span className="text-sm font-medium text-ink-muted">{tr('模型')}</span>
         </Tooltip>
         <div className="flex flex-wrap items-center gap-1">
           {models.some((m) => m.id.trim()) && <Button size="sm" variant="ghost" onClick={() => void completeModels()}>
-            {enriching ? <Spinner size={12} weight={2.6} /> : <WandSparkles size={12} />}补全模型信息
+            {enriching ? <Spinner size={12} weight={2.6} /> : <WandSparkles size={12} />}{tr('补全模型信息')}
           </Button>}
           {isDesktop &&
             (() => {
@@ -231,7 +232,7 @@ export function ModelEditor({
                   onClick={() => void doFetch(false)}
                 >
                   {fetching ? <Spinner size={12} weight={2.6} /> : <CloudDownload size={12} />}
-                  获取可用模型
+                  {tr('获取可用模型')}
                 </Button>
               )
               // The Tooltip wrapper listens on the span, so wrapping an
@@ -240,12 +241,12 @@ export function ModelEditor({
               return canFetch ? (
                 btn
               ) : (
-                <Tooltip content="填写 Base URL 后可从端点获取模型列表">{btn}</Tooltip>
+                <Tooltip content={tr('填写 Base URL 后可从端点获取模型列表')}>{btn}</Tooltip>
               )
             })()}
           <Button size="sm" variant="ghost" onClick={() => onChange([...models, { id: '' }])}>
             <Plus size={12} />
-            添加
+            {tr('添加')}
           </Button>
         </div>
       </div>
@@ -263,14 +264,14 @@ export function ModelEditor({
             <div className="mb-1.5 rounded-md bg-surface-sunken ring-1 ring-inset ring-line">
               {error ? (
                 <div className="p-2.5">
-                  <p className="text-sm leading-relaxed text-warn">获取失败：{error}</p>
+                  <p className="text-sm leading-relaxed text-warn">{tr('获取失败：')}{error}</p>
                   {needKey && (
                     <div className="mt-2 space-y-1.5">
                       <Input
                         type="password"
                         value={tempKey}
                         onChange={(e) => setTempKey(e.target.value)}
-                        placeholder="临时粘贴密钥（仅本次请求使用，不会保存）"
+                        placeholder={tr('临时粘贴密钥（仅本次请求使用，不会保存）')}
                         className="max-w-sm font-mono"
                       />
                       <div className="flex items-center gap-1.5">
@@ -281,10 +282,10 @@ export function ModelEditor({
                           onClick={() => void doFetch(true)}
                         >
                           {fetching ? <Spinner size={12} weight={2.6} /> : <CloudDownload size={12} />}
-                          使用该密钥获取
+                          {tr('使用该密钥获取')}
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => { closePicker(); setError(null) }}>
-                          取消
+                          {tr('取消')}
                         </Button>
                       </div>
                     </div>
@@ -293,7 +294,7 @@ export function ModelEditor({
                     <div className="mt-1.5">
                       <Button size="sm" variant="ghost" onClick={() => void doFetch(true)}>
                         <RefreshCw size={12} />
-                        重试
+                        {tr('重试')}
                       </Button>
                     </div>
                   )}
@@ -304,28 +305,28 @@ export function ModelEditor({
                     <Input
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="搜索模型"
+                      placeholder={tr('搜索模型')}
                       prefix={<Search size={12} />}
                       className="w-52"
                     />
                     <span className="text-sm text-ink-faint">
-                      {listing?.length ?? 0} 个可选 · 已添加 {existing.size} 个 · 已选 {selected.size} 个
+                      {tr('{0} 个可选 · 已添加 {1} 个 · 已选 {2} 个', listing?.length ?? 0, existing.size, selected.size)}
                     </span>
                     <div className="ml-auto flex items-center gap-1">
                       <Button size="sm" variant="ghost" onClick={() => void doFetch(true)} disabled={fetching}>
                         <RefreshCw size={12} className={cn(fetching && 'animate-spin')} />
-                        刷新
+                        {tr('刷新')}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setSelected(new Set(visible.map((m) => m.id).filter((id) => !existing.has(id))))}>
-                        全选
+                        {tr('全选')}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-                        清空
+                        {tr('清空')}
                       </Button>
                     </div>
                   </div>
                   {(listing?.length ?? 0) === 0 ? (
-                    <p className="px-2.5 pb-2.5 text-sm text-ink-faint">该端点未返回模型列表。</p>
+                    <p className="px-2.5 pb-2.5 text-sm text-ink-faint">{tr('该端点未返回模型列表。')}</p>
                   ) : (
                     <div className="max-h-64 overflow-y-auto px-2.5">
                       {visible.map((m) => {
@@ -349,22 +350,22 @@ export function ModelEditor({
                             {m.name && m.name !== m.id && (
                               <span className="max-w-[200px] truncate text-ink-faint">{m.name}</span>
                             )}
-                            {added && <Badge tone="neutral">已添加</Badge>}
+                            {added && <Badge tone="neutral">{tr('已添加')}</Badge>}
                           </label>
                         )
                       })}
                       {visible.length === 0 && (
-                        <p className="py-2 text-sm text-ink-faint">没有匹配「{query}」的模型。</p>
+                        <p className="py-2 text-sm text-ink-faint">{tr('没有匹配「')}{query}{tr('」的模型。')}</p>
                       )}
                     </div>
                   )}
                   <div className="flex items-center justify-end gap-1.5 border-t border-line px-2.5 py-1.5">
                     <Button size="sm" variant="ghost" onClick={closePicker}>
-                      取消
+                      {tr('取消')}
                     </Button>
                     <Button size="sm" variant="primary" disabled={selected.size === 0} onClick={confirmAdd}>
                       <Download size={12} />
-                      添加所选（{selected.size}）
+                      {tr('添加所选（')}{selected.size}{tr('）')}
                     </Button>
                   </div>
                 </>
@@ -376,7 +377,7 @@ export function ModelEditor({
 
       {models.length === 0 ? (
         <div className="rounded-md bg-surface-sunken px-3 py-2 text-sm leading-relaxed text-ink-faint ring-1 ring-inset ring-line">
-          不填任何模型时，DSH 使用其内置目录
+          {tr('不填任何模型时，DSH 使用其内置目录')}
         </div>
       ) : (
         <div className="space-y-1.5">

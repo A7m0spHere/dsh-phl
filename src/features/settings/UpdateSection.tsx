@@ -1,3 +1,4 @@
+import { language, tr } from '@/i18n'
 import { formatBytes } from '@/lib/format'
 import { isDesktop, openExternal } from '@/lib/desktop'
 import { appVersion, updateMode } from '@/lib/desktopUpdate'
@@ -33,37 +34,37 @@ export function UpdateSection() {
   const manualUpdates = isDesktop && updateMode() === 'manual'
 
   const statusText = () => {
-    if (!isDesktop) return '浏览器模式下没有更新器，桌面端才会检查。'
-    if (status === 'checking') return '正在检查…'
+    if (!isDesktop) return tr('浏览器模式下没有更新器，桌面端才会检查。')
+    if (status === 'checking') return tr('正在检查…')
     if (status === 'available' && info)
       return info.manual
-        ? '发现新版本 ' + info.version + '（当前 ' + info.currentVersion + '）；当前平台暂不支持应用内更新，请下载安装包手动安装。'
-        : '发现新版本 ' + info.version + '（当前 ' + info.currentVersion + '）'
+        ? tr('发现新版本 {0}（当前 {1}）；当前平台暂不支持应用内更新，请下载安装包手动安装。', info.version, info.currentVersion)
+        : tr('发现新版本 {0}（当前 {1}）', info.version, info.currentVersion)
     if (status === 'downloading')
       return total
-        ? '正在下载 ' + formatBytes(downloaded) + ' / ' + formatBytes(total)
-        : '正在下载 ' + formatBytes(downloaded)
-    if (status === 'installing') return '正在安装，应用会自动重启。'
-    if (status === 'error') return '检查失败：' + (error ?? '未知错误')
+        ? tr('正在下载') + ' ' + formatBytes(downloaded) + ' / ' + formatBytes(total)
+        : tr('正在下载') + ' ' + formatBytes(downloaded)
+    if (status === 'installing') return tr('正在安装，应用会自动重启。')
+    if (status === 'error') return tr('检查失败：') + (error ?? tr('未知错误'))
     if (status === 'current')
-      return '已是最新版本' + (checkedAt ? '（' + timeOf(checkedAt) + ' 检查）' : '')
-    return checkedAt ? '上次检查：' + timeOf(checkedAt) : '还没有检查过。'
+      return checkedAt ? tr('已是最新版本（{0} 检查）', timeOf(checkedAt)) : tr('已是最新版本')
+    return checkedAt ? tr('上次检查：') + timeOf(checkedAt) : tr('还没有检查过。')
   }
 
   return (
     <PageSection
-      title="应用更新"
+      title={tr('应用更新')}
       description={
         manualUpdates
-          ? '从 GitHub 上的更新清单检查新版本；当前平台没有应用内更新链，只提示版本并提供下载入口。'
-          : '从 GitHub 上的签名清单检查新版本；清单经过签名校验，只有你点了「下载并安装」才会下载。'
+          ? tr('从 GitHub 上的更新清单检查新版本；当前平台没有应用内更新链，只提示版本并提供下载入口。')
+          : tr('从 GitHub 上的签名清单检查新版本；清单经过签名校验，只有你点了「下载并安装」才会下载。')
       }
     >
       <div className="rounded-lg bg-surface p-4 ring-1 ring-inset ring-line">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="text-base text-ink">
-              当前版本 <span className="num">{current || '未知'}</span>
+              {tr('当前版本')} <span className="num">{current || tr('未知')}</span>
             </div>
             <div className="mt-1 text-sm leading-relaxed text-ink-muted">{statusText()}</div>
           </div>
@@ -75,16 +76,16 @@ export function UpdateSection() {
                   variant="primary"
                   onClick={() => void openExternal(releaseUrl(info.version))}
                 >
-                  前往下载
+                  {tr('前往下载')}
                 </Button>
               ) : (
                 <Button size="sm" variant="primary" onClick={() => void install()}>
-                  下载并安装
+                  {tr('下载并安装')}
                 </Button>
               )
             ) : (
               <Button size="sm" variant="secondary" disabled={busy || !isDesktop} onClick={() => void check()}>
-                {status === 'checking' ? '检查中…' : '检查更新'}
+                {status === 'checking' ? tr('检查中…') : tr('检查更新')}
               </Button>
             )}
           </div>
@@ -102,7 +103,7 @@ export function UpdateSection() {
 
         {status === 'available' && info?.notes && (
           <details className="mt-3 rounded-lg bg-surface-sunken p-3 text-sm text-ink-muted ring-1 ring-inset ring-line">
-            <summary className="cursor-pointer select-none text-ink">这一版更新了什么</summary>
+            <summary className="cursor-pointer select-none text-ink">{tr('这一版更新了什么')}</summary>
             <div className="mt-2 whitespace-pre-wrap leading-relaxed">{readableNotes(info.notes)}</div>
           </details>
         )}
@@ -110,13 +111,13 @@ export function UpdateSection() {
 
       <div className="mt-2 rounded-lg bg-surface px-4 ring-1 ring-inset ring-line">
         <SettingRow
-          title="启动后自动检查更新"
-          description="只读取更新清单，不会自动下载或安装"
+          title={tr('启动后自动检查更新')}
+          description={tr('只读取更新清单，不会自动下载或安装')}
           control={
             <Switch
               checked={autoCheck}
               onChange={(v) => setSetting('autoUpdateCheck', v)}
-              label="启动后自动检查更新"
+              label={tr('启动后自动检查更新')}
             />
           }
         />
@@ -126,7 +127,7 @@ export function UpdateSection() {
 }
 
 function timeOf(ms: number) {
-  return new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  return new Date(ms).toLocaleTimeString(language(), { hour: '2-digit', minute: '2-digit' })
 }
 
 /**

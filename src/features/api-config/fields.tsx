@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /* Form fields and the provider form machinery (Batch F, T-105). */
 
 import { useState, type ReactNode } from 'react'
@@ -19,9 +20,9 @@ import { ModelEditor } from './ModelEditor'
  * ------------------------------------------------------------------ */
 
 export const KIND_LABEL: Record<ApiProvider['kind'], string> = {
-  official: '官方',
-  aggregator: '中转',
-  custom: '自定义',
+  get official() { return tr('官方') },
+  get aggregator() { return tr('中转') },
+  get custom() { return tr('自定义') },
 }
 
 /** Protocol options. The `api:` value is written verbatim into settings.yaml
@@ -34,11 +35,11 @@ const API_CHOICES: { value: string; label: string }[] = [
   { value: 'openai-completions', label: 'openai-completions' },
   { value: 'openai-responses', label: 'openai-responses' },
   { value: 'anthropic', label: 'anthropic' },
-  { value: '', label: '留空 · DSH 默认' },
+  { value: '', get label() { return tr('留空 · DSH 默认') } },
 ]
 
 export function formatSynced(iso?: string): string {
-  if (!iso) return '从未同步'
+  if (!iso) return tr('从未同步')
   const d = new Date(iso)
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
@@ -97,8 +98,8 @@ export function ApiKeyField({ value, onChange }: { value: string; onChange: (v: 
       label="API Key"
       hint={
         value.trim()
-          ? '将保存在 PHL 本地配置中，实例启动时自动注入 DSH 环境；系统环境变量若存在同名值则优先'
-          : '可选：直接粘贴密钥；若已在系统环境或 DSH 凭据中配置，留空即可'
+          ? tr('将保存在 PHL 本地配置中，实例启动时自动注入 DSH 环境；系统环境变量若存在同名值则优先')
+          : tr('可选：直接粘贴密钥；若已在系统环境或 DSH 凭据中配置，留空即可')
       }
     >
       <div className="flex items-center gap-1.5">
@@ -116,7 +117,7 @@ export function ApiKeyField({ value, onChange }: { value: string; onChange: (v: 
           size="sm"
           variant="ghost"
           onClick={() => setShow((v) => !v)}
-          aria-label={show ? '隐藏密钥' : '显示密钥'}
+          aria-label={show ? tr('隐藏密钥') : tr('显示密钥')}
         >
           {show ? <EyeOff size={13} /> : <Eye size={13} />}
         </Button>
@@ -187,34 +188,34 @@ export function ProviderFields({
 }) {
   return (
     <div className="grid grid-cols-2 gap-x-3 gap-y-3">
-      <Field label="名称">
+      <Field label={tr('名称')}>
         <Input
           value={form.displayName}
           onChange={(e) => patch({ displayName: e.target.value })}
-          placeholder="如 DeepSeek 官方"
+          placeholder={tr('如 DeepSeek 官方')}
         />
       </Field>
       <Field
-        label="标识（模型配置中的供应商名称）"
+        label={tr('标识（模型配置中的供应商名称）')}
         hint={
           form.name.trim()
             ? undefined
-            : `留空则自动使用：${suggestProviderName(form.displayName || 'provider')}`
+            : tr('留空则自动使用：{0}', suggestProviderName(form.displayName || 'provider'))
         }
       >
         <Input
           value={form.name}
           onChange={(e) => patch({ name: e.target.value })}
-          placeholder="留空按名称生成"
+          placeholder={tr('留空按名称生成')}
           className="font-mono"
         />
       </Field>
       <div className="col-span-2">
-        <Field label="协议">
+        <Field label={tr('协议')}>
           <ChoiceGrid options={API_CHOICES} value={form.api} onChange={(v) => patch({ api: v })} cols={4} />
         </Field>
       </div>
-      <Field label="Base URL" hint="留空使用 DSH 内置端点">
+      <Field label="Base URL" hint={tr('留空使用 DSH 内置端点')}>
         <Input
           value={form.baseURL}
           onChange={(e) => patch({ baseURL: e.target.value })}
@@ -222,7 +223,7 @@ export function ProviderFields({
           className="font-mono"
         />
       </Field>
-      <Field label="密钥环境变量名" hint="DSH 从这个变量读 key；也是本地 key 注入时的变量名">
+      <Field label={tr('密钥环境变量名')} hint={tr('DSH 从这个变量读 key；也是本地 key 注入时的变量名')}>
         <Input
           value={form.apiKeyEnv}
           onChange={(e) => patch({ apiKeyEnv: e.target.value })}
@@ -253,20 +254,20 @@ export function ProviderFields({
         />
       </div>
       <div className="col-span-2">
-        <Field label="备注">
+        <Field label={tr('备注')}>
           <Input value={form.notes} onChange={(e) => patch({ notes: e.target.value })} />
         </Field>
       </div>
       {withEnabled && (
         <div className="col-span-2">
           <SettingRow
-            title="启用"
-            description="停用后此供应商不再下发给继承全局配置的实例"
+            title={tr('启用')}
+            description={tr('停用后此供应商不再下发给继承全局配置的实例')}
             control={
                   <Switch
                     checked={form.enabled}
                     onChange={(v) => patch({ enabled: v })}
-                    label="启用该供应商"
+                    label={tr('启用该供应商')}
                   />
                 }
           />
@@ -311,8 +312,8 @@ export function NewProviderCard({
       setForm(presetToForm(preset))
       toast({
         kind: 'info',
-        title: `已填入 ${preset.label} 预设`,
-        message: '填好 API Key 后，点「获取可用模型」拉取你账号下的模型清单。',
+        title: tr('已填入 {0} 预设', preset.label),
+        message: tr('填好 API Key 后，点「获取可用模型」拉取你账号下的模型清单。'),
         duration: 4000,
       })
     } else {
@@ -328,11 +329,11 @@ export function NewProviderCard({
     const displayName = form.displayName.trim()
     const name = (form.name.trim() || suggestProviderName(displayName)).toLowerCase()
     if (!displayName) {
-      toast({ kind: 'error', title: '请填写供应商名称' })
+      toast({ kind: 'error', title: tr('请填写供应商名称') })
       return
     }
     if (config?.providers.some((p) => p.name === name)) {
-      toast({ kind: 'error', title: '供应商标识重复', message: `${name} 已存在。` })
+      toast({ kind: 'error', title: tr('供应商标识重复'), message: tr('{0} 已存在。', name) })
       return
     }
     const created = await addProvider({
@@ -348,7 +349,7 @@ export function NewProviderCard({
     })
     if (created) {
       onCancel()
-      toast({ kind: 'success', title: `已添加到全局库：${name}`, message: '在下方实例行或实例详情页里下发给需要的实例。' })
+      toast({ kind: 'success', title: tr('已添加到全局库：{0}', name), message: tr('在下方实例行或实例详情页里下发给需要的实例。') })
     }
   }
 
@@ -360,17 +361,17 @@ export function NewProviderCard({
             <Plus size={16} />
           </span>
           <div className="min-w-0 flex-1">
-            <span className="text-md font-medium text-ink">新建供应商</span>
-            <p className="text-sm text-ink-faint">加入全局库后，可下发给任意托管实例</p>
+            <span className="text-md font-medium text-ink">{tr('新建供应商')}</span>
+            <p className="text-sm text-ink-faint">{tr('加入全局库后，可下发给任意托管实例')}</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button size="sm" variant="secondary" onClick={onCancel}>
               <X size={12} />
-              取消
+              {tr('取消')}
             </Button>
             <Button size="sm" variant="primary" disabled={saving || modelsEnriching} onClick={() => void save()}>
               <Check size={12} />
-              {modelsEnriching ? '模型补全中…' : saving ? '保存中…' : '保存到全局库'}
+              {modelsEnriching ? tr('模型补全中…') : saving ? tr('保存中…') : tr('保存到全局库')}
             </Button>
           </div>
         </div>
@@ -379,12 +380,12 @@ export function NewProviderCard({
             editable — a preset is a starting value, not a lock. */}
         <div className="border-t border-line px-3.5 py-3">
           <div className="mb-2 flex items-center gap-2">
-            <span className="text-sm font-medium text-ink-muted">从预设开始</span>
-            <span className="text-sm text-ink-faint">选择厂商自动填入地址与模型，仍可修改</span>
+            <span className="text-sm font-medium text-ink-muted">{tr('从预设开始')}</span>
+            <span className="text-sm text-ink-faint">{tr('选择厂商自动填入地址与模型，仍可修改')}</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             <PresetChip active={presetId === 'custom'} onClick={() => applyPreset('custom')}>
-              自定义
+              {tr('自定义')}
             </PresetChip>
             {VENDOR_PRESETS.map((p) => (
               <PresetChip key={p.id} active={presetId === p.id} onClick={() => applyPreset(p.id)}>
@@ -396,7 +397,7 @@ export function NewProviderCard({
             const sel = VENDOR_PRESETS.find((p) => p.id === presetId)
             return sel?.consoleUrl ? (
               <p className="mt-2 text-sm text-ink-faint">
-                密钥在{' '}
+                {tr('密钥在')}{' '}
                 <a
                   href={sel.consoleUrl}
                   target="_blank"
@@ -405,7 +406,7 @@ export function NewProviderCard({
                 >
                   {sel.notes.split(' · ').pop()}
                 </a>{' '}
-                创建后填入 DSH，或在下方临时输入
+                {tr('创建后填入 DSH，或在下方临时输入')}
               </p>
             ) : null
           })()}

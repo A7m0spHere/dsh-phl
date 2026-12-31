@@ -1,3 +1,5 @@
+import { reportText } from '@/i18n/reports'
+import { tr } from '@/i18n'
 /**
  * The task centre's label layer (O-10 / audit P3-8, P3-9). Kept out of the
  * component so a node-environment test can import it — and so a kind added
@@ -16,60 +18,60 @@ type PhaseView = Pick<TaskInfo, 'phase' | 'cancelRequested' | 'state'>
  * enumeration was what this file exists to end.
  */
 export const DIRECTORY_LABEL: Record<string, string> = {
-  instances: '实例目录',
-  versions: '版本目录',
-  runtimes: 'Runtime 目录',
-  config: '配置目录',
-  cache: '缓存目录',
+  get instances() { return tr('实例目录') },
+  get versions() { return tr('版本目录') },
+  get runtimes() { return tr('Runtime 目录') },
+  get config() { return tr('配置目录') },
+  get cache() { return tr('缓存目录') },
 }
 
 export const KIND_LABEL: Record<string, string> = {
-  'plugin-install': '安装插件',
-  'plugin-uninstall': '卸载插件',
-  'plugin-toggle': '插件开关',
-  'plugin-matrix': '插件批量启停',
-  'plugin-health-repair': '插件体检修复',
-  'instance-create': '创建实例',
-  'instance-save': '保存实例',
-  'instance-delete': '删除实例',
-  'instance-clone': '克隆实例',
-  'instance-repair': '修复实例',
-  'snapshot-create': '创建快照',
-  'snapshot-restore': '恢复快照',
-  'snapshot-delete': '删除快照',
-  'bundle-import': '导入 Bundle',
-  'version-install': '安装 DSH 版本',
-  'version-remove': '删除 DSH 版本',
-  'runtime-install': '安装 Runtime',
-  'runtime-remove': '删除 Runtime',
-  'runtime-convert': '转换 Runtime 绑定',
-  'trial-create': '创建试升级副本',
-  'community-pack-install': '安装社区整合包',
-  'pack-dependencies': '安装整合包依赖',
-  'root-migration': '迁移数据目录',
-  'root-set': '更改数据目录',
-  'root-migration-finish': '完成目录迁移',
-  'root-migration-undo': '撤销目录迁移',
-  adopt: '接入本机 DSH',
-  'pack-export': '导出整合包',
-  'pack-install': '安装整合包',
-  'session-copy': '迁移会话',
-  'cache-clear': '清理下载缓存',
+  get 'plugin-install'() { return tr('安装插件') },
+  get 'plugin-uninstall'() { return tr('卸载插件') },
+  get 'plugin-toggle'() { return tr('插件开关') },
+  get 'plugin-matrix'() { return tr('插件批量启停') },
+  get 'plugin-health-repair'() { return tr('插件体检修复') },
+  get 'instance-create'() { return tr('创建实例') },
+  get 'instance-save'() { return tr('保存实例') },
+  get 'instance-delete'() { return tr('删除实例') },
+  get 'instance-clone'() { return tr('克隆实例') },
+  get 'instance-repair'() { return tr('修复实例') },
+  get 'snapshot-create'() { return tr('创建快照') },
+  get 'snapshot-restore'() { return tr('恢复快照') },
+  get 'snapshot-delete'() { return tr('删除快照') },
+  get 'bundle-import'() { return tr('导入 Bundle') },
+  get 'version-install'() { return tr('安装 DSH 版本') },
+  get 'version-remove'() { return tr('删除 DSH 版本') },
+  get 'runtime-install'() { return tr('安装 Runtime') },
+  get 'runtime-remove'() { return tr('删除 Runtime') },
+  get 'runtime-convert'() { return tr('转换 Runtime 绑定') },
+  get 'trial-create'() { return tr('创建试升级副本') },
+  get 'community-pack-install'() { return tr('安装社区整合包') },
+  get 'pack-dependencies'() { return tr('安装整合包依赖') },
+  get 'root-migration'() { return tr('迁移数据目录') },
+  get 'root-set'() { return tr('更改数据目录') },
+  get 'root-migration-finish'() { return tr('完成目录迁移') },
+  get 'root-migration-undo'() { return tr('撤销目录迁移') },
+  get adopt() { return tr('接入本机 DSH') },
+  get 'pack-export'() { return tr('导出整合包') },
+  get 'pack-install'() { return tr('安装整合包') },
+  get 'session-copy'() { return tr('迁移会话') },
+  get 'cache-clear'() { return tr('清理下载缓存') },
 }
 
 export const PHASE_LABEL: Record<string, string> = {
-  started: '准备中',
-  resolving: '解析来源',
-  downloading: '下载中',
-  verifying: '校验完整性',
-  extracting: '解压中',
-  'installing-deps': '安装依赖',
-  checking: '健康检查',
-  committing: '提交变更',
-  removing: '删除目录',
-  copying: '复制文件',
-  moving: '搬迁',
-  committed: '提交完成',
+  get started() { return tr('准备中') },
+  get resolving() { return tr('解析来源') },
+  get downloading() { return tr('下载中') },
+  get verifying() { return tr('校验完整性') },
+  get extracting() { return tr('解压中') },
+  get 'installing-deps'() { return tr('安装依赖') },
+  get checking() { return tr('健康检查') },
+  get committing() { return tr('提交变更') },
+  get removing() { return tr('删除目录') },
+  get copying() { return tr('复制文件') },
+  get moving() { return tr('搬迁') },
+  get committed() { return tr('提交完成') },
 }
 
 export function kindLabel(kind: string): string {
@@ -79,21 +81,20 @@ export function kindLabel(kind: string): string {
 /**
  * Localise a phase token without enumerating every compound string the
  * backend can produce: fixed tokens first, then the migration directory
- * phases (forward = bare kind, undo = `撤销 <kind>`), then phases the
- * backend already emits in Chinese (write-list / unpack-packs steps) pass
- * through unchanged. A token with no mapping shows verbatim — the test
+ * phases (forward = bare kind, undo = `撤销 <kind>`), then legacy Chinese
+ * pack installation phases. A token with no mapping shows verbatim — the test
  * below fails first when Rust adds one without a label.
  */
 export function phaseText(t: PhaseView): string {
-  if (t.cancelRequested && t.state === 'running') return '正在取消…'
+  if (t.cancelRequested && t.state === 'running') return tr('正在取消…')
   const direct = PHASE_LABEL[t.phase]
   if (direct) return direct
   const directory = DIRECTORY_LABEL[t.phase]
-  if (directory) return `搬运${directory}`
+  if (directory) return tr('搬运{0}', directory)
   const undo = /^撤销\s+(\S+)$/.exec(t.phase)
   if (undo) {
     const dir = DIRECTORY_LABEL[undo[1]]
-    if (dir) return `撤销${dir}`
+    if (dir) return tr('撤销{0}', dir)
   }
-  return t.phase
+  return reportText(t.phase)
 }

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button, Notice, Select, Tooltip } from '@/components/ui'
 import { PluginHealthFindings } from '@/features/plugins/PluginHealthFindings'
@@ -68,8 +69,8 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
   const canRestore = snapshot && !live && !checking && !snapshotOp && !deletingSnapshots[`${id}:${snapshot.id}`]
   const canSafeStart = isDesktop && !state.safeMode && instance.profile === 'web' &&
     version?.state.kind === 'installed' && runtime?.state.kind === 'installed'
-  const failureTitle = failure.kind === 'exit' ? 'DSH 进程异常退出' : failure.kind === 'webui'
-    ? failure.error.headline : failure.state.safeMode ? `安全模式启动失败 · ${failure.error.title}` : failure.error.title
+  const failureTitle = failure.kind === 'exit' ? tr('DSH 进程异常退出') : failure.kind === 'webui'
+    ? failure.error.headline : failure.state.safeMode ? tr('安全模式启动失败 · {0}', failure.error.title) : failure.error.title
 
   const scan = async (repair?: PluginRepairAction) => {
     const current = ++scanId.current
@@ -84,7 +85,7 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
     } catch (err) {
       if (scanId.current !== current) return
       setHealth(null)
-      setCheckError(`${repair ? '插件修复' : '插件检查'}失败。${parseThrownError(err).message}`)
+      setCheckError(tr('{0}失败。{1}', repair ? tr('插件修复') : tr('插件检查'), parseThrownError(err).message))
     } finally {
       if (scanId.current === current) setChecking(false)
     }
@@ -107,7 +108,7 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
     try {
       await navigator.clipboard.writeText(text)
       setPreview(null)
-      useUIStore.getState().toast({ kind: 'success', title: '已复制脱敏诊断' })
+      useUIStore.getState().toast({ kind: 'success', title: tr('已复制脱敏诊断') })
     } catch {
       setPreview(text)
     }
@@ -128,13 +129,13 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
     try {
       await revealPath(path)
     } catch (err) {
-      useUIStore.getState().toast({ kind: 'error', title: '无法打开日志', message: parseThrownError(err).message })
+      useUIStore.getState().toast({ kind: 'error', title: tr('无法打开日志'), message: parseThrownError(err).message })
     }
   }
 
   return (
     <Notice tone="danger" title={failureTitle} className="mb-4">
-      {failure.kind === 'exit' && <p>退出码 {failure.exit.code ?? '未知'}。可检查插件或查看启动日志。</p>}
+      {failure.kind === 'exit' && <p>{tr('退出码')} {failure.exit.code ?? tr('未知')}{tr('。可检查插件或查看启动日志。')}</p>}
       {failure.kind !== 'exit' && (
         <>
           {failure.kind === 'webui' && failure.error.causes.length > 0 && (
@@ -144,39 +145,39 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
           )}
           <p>{failure.error.hint}</p>
           <details className="mt-1 break-words">
-            <summary className="cursor-pointer">查看本地错误详情</summary>
-            <p className="mt-1 whitespace-pre-wrap">{failure.error.detail || '没有可用的错误详情。'}</p>
+            <summary className="cursor-pointer">{tr('查看本地错误详情')}</summary>
+            <p className="mt-1 whitespace-pre-wrap">{failure.error.detail || tr('没有可用的错误详情。')}</p>
           </details>
         </>
       )}
 
       <div className="mt-2.5 flex flex-wrap gap-2">
         {canSafeStart && (
-          <Tooltip content="使用临时设置和工作目录，仅加载 DSH 随包组件">
+          <Tooltip content={tr('使用临时设置和工作目录，仅加载 DSH 随包组件')}>
             <Button size="sm" variant="secondary" onClick={() => void onSafeStart()}>
-              {live ? '停止并以安全模式启动' : '以安全模式启动'}
+              {live ? tr('停止并以安全模式启动') : tr('以安全模式启动')}
             </Button>
           </Tooltip>
         )}
         {(!version || version.state.kind !== 'installed') && (
-          <Button size="sm" variant="secondary" onClick={() => push({ name: 'versions' })}>去安装 DSH</Button>
+          <Button size="sm" variant="secondary" onClick={() => push({ name: 'versions' })}>{tr('去安装 DSH')}</Button>
         )}
         {(!runtime || runtime.state.kind !== 'installed') && (
-          <Button size="sm" variant="secondary" onClick={() => push({ name: 'runtimes' })}>去安装 Node</Button>
+          <Button size="sm" variant="secondary" onClick={() => push({ name: 'runtimes' })}>{tr('去安装 Node')}</Button>
         )}
         {isDesktop && (
           <Button size="sm" variant="secondary" disabled={checking || !!snapshotOp} onClick={() => void scan()}>
-            {checking ? '检查中…' : '检查插件'}
+            {checking ? tr('检查中…') : tr('检查插件')}
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={openPlugins}>打开插件页</Button>
-        {isDesktop && <Button size="sm" variant="ghost" onClick={() => void openLogs()}>查看本地日志</Button>}
-        <Button size="sm" variant="ghost" onClick={() => void copyReport()}>复制脱敏诊断</Button>
+        <Button size="sm" variant="ghost" onClick={openPlugins}>{tr('打开插件页')}</Button>
+        {isDesktop && <Button size="sm" variant="ghost" onClick={() => void openLogs()}>{tr('查看本地日志')}</Button>}
+        <Button size="sm" variant="ghost" onClick={() => void copyReport()}>{tr('复制脱敏诊断')}</Button>
         {live && failure.kind === 'webui' && (
-          <Button size="sm" variant="ghost" disabled={checking} onClick={() => void stopForRecovery()}>停止后继续救援</Button>
+          <Button size="sm" variant="ghost" disabled={checking} onClick={() => void stopForRecovery()}>{tr('停止后继续救援')}</Button>
         )}
         {failure.kind === 'launch' && (
-          <Button size="sm" variant="ghost" onClick={onDismiss}>忽略</Button>
+          <Button size="sm" variant="ghost" onClick={onDismiss}>{tr('忽略')}</Button>
         )}
       </div>
 
@@ -185,7 +186,7 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
           {snapshot && (
             <>
               <div className="min-w-0 flex-1 basis-56">
-                <label className="block text-sm font-medium text-ink" htmlFor={snapshotField}>可用快照</label>
+                <label className="block text-sm font-medium text-ink" htmlFor={snapshotField}>{tr('可用快照')}</label>
                 <Select id={snapshotField} className="mt-1 w-full" value={snapshot.id} disabled={live || !!snapshotOp}
                   onChange={(e) => setSnapshotId(e.target.value)}>
                   {snapshots.map((item) => (
@@ -195,26 +196,26 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
               </div>
               <Button size="sm" variant="secondary"
                 disabled={!canRestore} onClick={() => void restore(false)}>
-                {snapshotOp === 'restore' ? '正在还原…' : '还原快照'}
+                {snapshotOp === 'restore' ? tr('正在还原…') : tr('还原快照')}
               </Button>
               {bindingChanged && (
                 <Button size="sm" variant="secondary" disabled={!canRestore} onClick={() => void restore(true)}>
-                  回滚版本与环境
+                  {tr('回滚版本与环境')}
                 </Button>
               )}
             </>
           )}
           <Button size="sm" variant="ghost" disabled={live || checking || !!snapshotOp}
             onClick={() => void useInstanceStore.getState().createSnapshot(id)}>
-            {snapshotOp === 'create' ? '正在创建…' : '创建当前快照'}
+            {snapshotOp === 'create' ? tr('正在创建…') : tr('创建当前快照')}
           </Button>
-          {!snapshot && <p className="text-sm text-ink-faint">暂无可还原快照。</p>}
-          {live && <p className="w-full text-sm text-ink-faint">停止实例后可操作快照。</p>}
+          {!snapshot && <p className="text-sm text-ink-faint">{tr('暂无可还原快照。')}</p>}
+          {live && <p className="w-full text-sm text-ink-faint">{tr('停止实例后可操作快照。')}</p>}
         </div>
       )}
 
       {checkError && <p role="alert" className="mt-2 break-words text-sm text-danger">{checkError}</p>}
-      {repairLabel && <p role="status" className="mt-2 text-sm text-ink-muted">已执行「{repairLabel}」，下方是重新检查的结果。</p>}
+      {repairLabel && <p role="status" className="mt-2 text-sm text-ink-muted">{tr('已执行「')}{repairLabel}{tr('」，下方是重新检查的结果。')}</p>}
       {health && (
         <div className="mt-2.5 border-t border-line/60 pt-2.5">
           <PluginHealthFindings report={health} busy={checking || !!snapshotOp} live={live} onRepair={(action) => void scan(action)} />
@@ -222,7 +223,7 @@ export function InstanceRecovery({ instance, state, version, runtime, onSafeStar
       )}
       {preview && (
         <label className="mt-2 block">
-          剪贴板不可用，可手动复制下方诊断。
+          {tr('剪贴板不可用，可手动复制下方诊断。')}
           <textarea className="mt-1 min-h-28 w-full rounded bg-surface p-2 text-ink" value={preview} readOnly />
         </label>
       )}

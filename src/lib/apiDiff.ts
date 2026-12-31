@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import type { ApiBinding, ApiConfig, ApiModelRef, ApiProvider, ProviderLiveView } from '@/types'
 
 /**
@@ -37,7 +38,7 @@ function compareProvider(live: ApiProvider, lib: ApiProvider) {
     if (managedIds.has(model.id)) managedModels.push(model)
     else localModelIds.push(model.id)
   }
-  const diff: string[] = []
+  const diff: ('协议' | '端点' | '密钥变量' | '模型清单')[] = []
   if (norm(live.api) !== norm(lib.api)) diff.push('协议')
   if (norm(live.baseURL) !== norm(lib.baseURL)) diff.push('端点')
   if (live.apiKeyEnv !== lib.apiKeyEnv) diff.push('密钥变量')
@@ -46,7 +47,7 @@ function compareProvider(live: ApiProvider, lib: ApiProvider) {
 }
 
 export function providerFieldDiff(live: ApiProvider, lib: ApiProvider): string[] {
-  return compareProvider(live, lib).diff
+  return compareProvider(live, lib).diff.map((key) => tr(key))
 }
 
 /** Which library providers a binding currently pulls in. */
@@ -80,7 +81,7 @@ export function classifyInstance(
       continue
     }
     const { diff, localModelIds } = compareProvider(actual, lib)
-    out.push({ provider: actual, state: diff.length ? 'modified' : 'matched', diff, localModelIds })
+    out.push({ provider: actual, state: diff.length ? 'modified' : 'matched', diff: diff.map((key) => tr(key)), localModelIds })
   }
   for (const [name, actual] of byName) {
     if (boundNames.has(name)) continue

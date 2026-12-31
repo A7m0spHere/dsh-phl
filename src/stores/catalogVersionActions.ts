@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { Cancelled, repository } from '@/services'
 import type { DshVersion } from '@/types'
 import { isVersionBusy, keepVersionStateOnRefresh } from '@/types/version'
@@ -35,10 +36,10 @@ export function createVersionActions(
             added.length
               ? {
                   kind: 'success',
-                  title: added.length === 1 ? `发现新版本 ${added[0].name}` : `发现 ${added.length} 个新版本`,
-                  message: added.map((version) => version.name).slice(0, 5).join('、'),
+                  title: added.length === 1 ? tr('发现新版本 {0}', added[0].name) : tr('发现 {0} 个新版本', added.length),
+                  message: added.map((version) => version.name).slice(0, 5).join(tr('、')),
                 }
-              : { kind: 'info', title: '已是最新版本', message: '版本目录已同步，没有发现新版本。' },
+              : { kind: 'info', title: tr('已是最新版本'), message: tr('版本目录已同步，没有发现新版本。') },
           )
         }
       } catch (err) {
@@ -46,9 +47,9 @@ export function createVersionActions(
         if (!silent) {
           useUIStore.getState().toast({
             kind: 'error',
-            title: '同步版本目录失败',
-            message: parseThrownError(err).message || '无法连接发布源，请检查网络后重试。',
-            action: { label: '重试', run: () => void get().refreshVersions() },
+            title: tr('同步版本目录失败'),
+            message: parseThrownError(err).message || tr('无法连接发布源，请检查网络后重试。'),
+            action: { label: tr('重试'), run: () => void get().refreshVersions() },
           })
         }
       } finally {
@@ -136,22 +137,22 @@ export function createVersionActions(
         patch({ kind: 'installed', installedAt: new Date().toISOString() })
         useUIStore.getState().toast({
           kind: 'success',
-          title: `DSH ${version.name} 安装完成`,
-          message: '现在可以在实例中固定使用这个版本。',
+          title: tr('DSH {0} 安装完成', version.name),
+          message: tr('现在可以在实例中固定使用这个版本。'),
         })
       } catch (err) {
         if (err instanceof Cancelled) {
           patch({ kind: 'available' })
-          useUIStore.getState().toast({ kind: 'info', title: `已取消下载 ${version.name}` })
+          useUIStore.getState().toast({ kind: 'info', title: tr('已取消下载 {0}', version.name) })
         } else {
           const parsed = parseThrownError(err)
-          const reason = parsed.code ? `${parsed.message}（${parsed.hint}）` : parsed.message || '下载中断，未能校验完整性'
+          const reason = parsed.code ? tr('{0}（{1}）', parsed.message, parsed.hint) : parsed.message || tr('下载中断，未能校验完整性')
           patch({ kind: 'failed', reason })
           useUIStore.getState().toast({
             kind: 'error',
-            title: `DSH ${version.name} 安装失败`,
+            title: tr('DSH {0} 安装失败', version.name),
             message: reason,
-            action: { label: '重试', run: () => get().installVersion(id) },
+            action: { label: tr('重试'), run: () => get().installVersion(id) },
           })
         }
       } finally {
@@ -187,9 +188,9 @@ export function createVersionActions(
         }))
         const parsed = parseThrownError(err)
         const message = parsed.code
-          ? `${parsed.message}（${parsed.hint}）`
-          : parsed.message || '版本目录无法移除，可能被其他程序占用。'
-        useUIStore.getState().toast({ kind: 'error', title: '删除版本失败', message, duration: 6000 })
+          ? tr('{0}（{1}）', parsed.message, parsed.hint)
+          : parsed.message || tr('版本目录无法移除，可能被其他程序占用。')
+        useUIStore.getState().toast({ kind: 'error', title: tr('删除版本失败'), message, duration: 6000 })
         return
       }
       set((current) => ({

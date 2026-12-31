@@ -1,3 +1,4 @@
+import { tr, useLanguage } from '@/i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Search } from 'lucide-react'
@@ -19,6 +20,7 @@ const FLASH_MS = 1000
  * feel what each binding actually is.
  */
 export function ShortcutsSection() {
+  const language = useLanguage()
   const { t, scale, stagger, riseItem } = useMotion()
   const mac = useMemo(isMacPlatform, [])
   const [query, setQuery] = useState('')
@@ -60,7 +62,7 @@ export function ShortcutsSection() {
         return haystack.includes(q)
       }),
     })).filter((g) => g.items.length > 0)
-  }, [q, mac])
+  }, [language, q, mac])
 
   return (
     <div>
@@ -69,8 +71,8 @@ export function ShortcutsSection() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索快捷键或功能"
-          aria-label="搜索快捷键"
+          placeholder={tr('搜索快捷键或功能')}
+          aria-label={tr('搜索快捷键')}
           className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-faint"
         />
         <span className="flex shrink-0 items-center gap-1.5 text-2xs text-ink-faint">
@@ -84,12 +86,12 @@ export function ShortcutsSection() {
             )}
             <span className="relative h-1.5 w-1.5 rounded-full bg-accent" />
           </span>
-          试试按下快捷键
+          {tr('试试按下快捷键')}
         </span>
       </div>
 
       {groups.length === 0 && (
-        <p className="py-10 text-center text-base text-ink-faint">没有匹配的快捷键</p>
+        <p className="py-10 text-center text-base text-ink-faint">{tr('没有匹配的快捷键')}</p>
       )}
 
       {groups.map((g) => (

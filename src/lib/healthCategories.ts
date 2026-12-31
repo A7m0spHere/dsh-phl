@@ -1,20 +1,20 @@
+import { tr } from '@/i18n'
 /**
  * Display labels for the verify report's check categories (audit C-14).
- * The backend tokens (`dsh`, `manifest`, …) used to render verbatim — the
- * card mixed English identifiers into an otherwise fully Chinese surface.
+ * Keep backend tokens (`dsh`, `manifest`, …) separate from display labels.
  * `healthCategories.test.ts` enumerates every `VerifyCheck::` construction
  * in `src-tauri/src/verify.rs` and fails when a token lacks a label here,
  * so this map cannot silently fall behind the backend.
  */
 
 export const CATEGORY_LABEL: Record<string, string> = {
-  manifest: '实例清单',
-  dsh: 'DSH 程序',
+  get manifest() { return tr('实例清单') },
+  get dsh() { return tr('DSH 程序') },
   runtime: 'Runtime',
-  config: '配置文件',
-  plugins: '插件配置',
-  api: 'API 配置',
-  launch: '启动条件',
+  get config() { return tr('配置文件') },
+  get plugins() { return tr('插件配置') },
+  get api() { return tr('API 配置') },
+  get launch() { return tr('启动条件') },
 }
 
 export function categoryLabel(category: string): string {
@@ -29,16 +29,16 @@ export function categoryLabel(category: string): string {
  * backend can emit, so this map cannot fall behind either.
  */
 export const REPAIR_ACTION_LABEL: Record<string, string> = {
-  'recreate-workspace': '重建 workspace 目录',
-  'recreate-skeleton': '重建实例目录骨架',
-  'cleanup-txn': '清理中断的安装残留',
-  'disable-conflicting-plugins': '关闭已知会让 DSH 出问题的插件',
-  'install-version': '安装 DSH 版本',
-  'reinstall-version': '重装 DSH 版本',
-  'install-runtime': '安装 Runtime',
-  'prepare-pack-dependencies': '重试整合包依赖安装',
-  'reimport-pack': '重新导入整合包',
-  'reinstall-runtime': '重装 Runtime',
+  get 'recreate-workspace'() { return tr('重建 workspace 目录') },
+  get 'recreate-skeleton'() { return tr('重建实例目录骨架') },
+  get 'cleanup-txn'() { return tr('清理中断的安装残留') },
+  get 'disable-conflicting-plugins'() { return tr('关闭已知会让 DSH 出问题的插件') },
+  get 'install-version'() { return tr('安装 DSH 版本') },
+  get 'reinstall-version'() { return tr('重装 DSH 版本') },
+  get 'install-runtime'() { return tr('安装 Runtime') },
+  get 'prepare-pack-dependencies'() { return tr('重试整合包依赖安装') },
+  get 'reimport-pack'() { return tr('重新导入整合包') },
+  get 'reinstall-runtime'() { return tr('重装 Runtime') },
 }
 
 export function repairActionLabel(action: string): string {

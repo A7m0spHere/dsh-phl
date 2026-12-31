@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { parseThrownError } from '@/lib/errorCodes'
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowLeft, Check, Download, ShieldCheck } from 'lucide-react'
@@ -62,22 +63,22 @@ export function PackExportPage({ id }: { id: string }) {
       const embedded = plan.plugins.filter((p) => p.registryId.trim() && embed.has(p.registryId))
       if (embedded.length > 0) {
         const ok = await confirm({
-          title: '把插件文件放进整合包？',
-          message: `已选插件：${embedded.map((p) => p.pluginId).join('、')}。`,
-          detail: '请确认你有权分发这些插件，并检查文件内容是否包含私有代码、配置或密钥。PHL 只排除已识别的凭据变量值和符合规则的文件名，不扫描文件正文。',
+          title: tr('把插件文件放进整合包？'),
+          message: tr('已选插件：{0}。', embedded.map((p) => p.pluginId).join(tr('、'))),
+          detail: tr('请确认你有权分发这些插件，并检查文件内容是否包含私有代码、配置或密钥。PHL 只排除已识别的凭据变量值和符合规则的文件名，不扫描文件正文。'),
           tone: 'danger',
-          confirmLabel: '确认内置所选插件',
+          confirmLabel: tr('确认内置所选插件'),
         })
         if (!ok) return
       }
       let sessionsPrivacyAck = false
       if (includeSessions && plan.sessionCount > 0) {
         const ok = await confirm({
-          title: '包含历史对话？',
-          message: '历史对话可能包含：用户输入、文件内容、项目路径、工具调用结果、私有代码，以及 Token 等敏感信息。',
-          detail: '分享整合包前请确认你了解相关隐私风险。',
+          title: tr('包含历史对话？'),
+          message: tr('历史对话可能包含：用户输入、文件内容、项目路径、工具调用结果、私有代码，以及 Token 等敏感信息。'),
+          detail: tr('分享整合包前请确认你了解相关隐私风险。'),
           tone: 'danger',
-          confirmLabel: '我已了解，包含对话',
+          confirmLabel: tr('我已了解，包含对话'),
         })
         if (!ok) return
         sessionsPrivacyAck = true
@@ -100,8 +101,8 @@ export function PackExportPage({ id }: { id: string }) {
       if (report.secretFilesWithheld.length > 0) {
         toast({
           kind: 'warn',
-          title: '已扣下疑似凭据文件',
-          message: `以下内容按规格 §12 未打包（对方安装后需重新配置）：${report.secretFilesWithheld.join('、')}`,
+          title: tr('已扣下疑似凭据文件'),
+          message: tr('以下内容按规格 §12 未打包（对方安装后需重新配置）：{0}', report.secretFilesWithheld.join(tr('、'))),
         })
       }
       // Links never ride in a pack (machine paths are meaningless on another
@@ -110,27 +111,27 @@ export function PackExportPage({ id }: { id: string }) {
       if (report.linksSkipped.length > 0) {
         toast({
           kind: 'info',
-          title: `未打包 ${report.linksSkipped.length} 个文件系统链接`,
-          message: '整合包只携带文件本体；受管的依赖链接会在对方安装时自动重建。',
+          title: tr('未打包 {0} 个文件系统链接', report.linksSkipped.length),
+          message: tr('整合包只携带文件本体；受管的依赖链接会在对方安装时自动重建。'),
         })
       }
       toast({
         kind: 'success',
-        title: '整合包已导出',
+        title: tr('整合包已导出'),
         message:
-          `${report.pluginCount} 个插件（内置 ${report.embeddedCount}）` +
-          (report.sessionsIncluded ? ' · 含历史对话' : '') +
-          (report.credentialNames.length ? ` · 已排除 ${report.credentialNames.length} 项已识别的凭据变量` : '') +
-          (report.embeddedCount || report.sessionsIncluded ? ' · 分享前请自行核对包内内容' : ''),
+          tr('{0} 个插件（内置 {1}）', report.pluginCount, report.embeddedCount) +
+          (report.sessionsIncluded ? ' ' + tr('· 含历史对话') : '') +
+          (report.credentialNames.length ? ' ' + tr('· 已排除 {0} 项已识别的凭据变量', report.credentialNames.length) : '') +
+          (report.embeddedCount || report.sessionsIncluded ? ' ' + tr('· 分享前请自行核对包内内容') : ''),
       })
       navigate({ name: 'instance', id })
     } catch (e) {
       const msg = parseThrownError(e).message
       if (msg === 'cancelled') {
-        toast({ kind: 'info', title: '已取消导出' })
+        toast({ kind: 'info', title: tr('已取消导出') })
       } else {
         setError(msg)
-        toast({ kind: 'error', title: '导出失败', message: msg })
+        toast({ kind: 'error', title: tr('导出失败'), message: msg })
       }
     } finally {
       exportStarting.current = false
@@ -149,23 +150,23 @@ export function PackExportPage({ id }: { id: string }) {
 
   return (
     <PageShell
-      title="导出整合包"
-      subtitle="生成 .phlpack，包含环境配置和插件清单。内置插件文件与历史对话均默认不包含。"
+      title={tr('导出整合包')}
+      subtitle={tr('生成 .phlpack，包含环境配置和插件清单。内置插件文件与历史对话均默认不包含。')}
       actions={
         <Button variant="ghost" onClick={() => push({ name: 'instance', id })}>
           <ArrowLeft size={13} />
-          返回
+          {tr('返回')}
         </Button>
       }
     >
       {!isDesktop ? (
         <EmptyState
           icon={<Download size={20} />}
-          title="桌面端功能"
-          description="导出整合包需要桌面版 PHL 读取实例目录。浏览器模式（npm run dev）下此流程不可用。"
+          title={tr('桌面端功能')}
+          description={tr('导出整合包需要桌面版 PHL 读取实例目录。浏览器模式（npm run dev）下此流程不可用。')}
         />
       ) : error && !plan ? (
-        <Card tone="danger" className="p-4 text-sm text-ink">无法生成导出预览：{error}</Card>
+        <Card tone="danger" className="p-4 text-sm text-ink">{tr('无法生成导出预览：')}{error}</Card>
       ) : !plan ? (
         <Skeleton className="h-[220px]" />
       ) : (
@@ -183,13 +184,13 @@ export function PackExportPage({ id }: { id: string }) {
             )}
             <div className="flex items-center gap-2 text-xs text-ink-muted">
               <ShieldCheck size={13} className="text-ok" />
-              自动排除已识别的凭据变量值和符合规则的文件名；不检查插件、对话或配置正文。
+              {tr('自动排除已识别的凭据变量值和符合规则的文件名；不检查插件、对话或配置正文。')}
             </div>
           </SectionCard>
 
-          <SectionCard title="插件" description="勾选才会内置插件文件；可重新下载的插件不勾选时只记录来源。">
+          <SectionCard title={tr('插件')} description={tr('勾选才会内置插件文件；可重新下载的插件不勾选时只记录来源。')}>
             <div className="flex flex-col gap-1.5">
-              {plan.plugins.length === 0 && <p className="text-sm text-ink-faint">该实例还没有插件。</p>}
+              {plan.plugins.length === 0 && <p className="text-sm text-ink-faint">{tr('该实例还没有插件。')}</p>}
               {plan.plugins.map((p) => (
                 <label key={p.registryId || p.pluginId} className="flex items-center gap-2 text-sm">
                   <Checkbox
@@ -202,37 +203,36 @@ export function PackExportPage({ id }: { id: string }) {
                     <span className="ml-2 text-xs text-ink-faint">v{p.version}</span>
                   </span>
                   {p.registryAvailable ? (
-                    <Badge tone="neutral">可远程下载</Badge>
+                    <Badge tone="neutral">{tr('可远程下载')}</Badge>
                   ) : (
-                    <Badge tone="warn">建议内置</Badge>
+                    <Badge tone="warn">{tr('建议内置')}</Badge>
                   )}
-                  {p.licenseUnknown && <Badge tone="warn">许可未知</Badge>}
+                  {p.licenseUnknown && <Badge tone="warn">{tr('许可未知')}</Badge>}
                 </label>
               ))}
             </div>
             {missingEmbeds.length > 0 && (
               <p className="mt-2 text-xs text-warn" role="status">
-                无法重新下载的插件必须明确选择内置才能导出此实例：
-                {missingEmbeds.map((p) => p.pluginId).join('、')}。
-                如不宜分享文件，或插件没有可用标识，请返回，勿导出此实例。
+                {tr('无法重新下载的插件必须明确选择内置才能导出此实例：')}
+                {missingEmbeds.map((p) => p.pluginId).join(tr('、'))}{tr('。 如不宜分享文件，或插件没有可用标识，请返回，勿导出此实例。')}
               </p>
             )}
           </SectionCard>
 
-          <SectionCard title="历史对话" description={`该实例有 ${plan.sessionCount} 条历史对话。默认不包含。`}>
+          <SectionCard title={tr('历史对话')} description={tr('该实例有 {0} 条历史对话。默认不包含。', plan.sessionCount)}>
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
                 checked={includeSessions}
                 disabled={working || plan.sessionCount === 0}
                 onChange={() => setIncludeSessions((v) => !v)}
               />
-              包含历史对话（勾选后将二次确认隐私风险）
+              {tr('包含历史对话（勾选后将二次确认隐私风险）')}
             </label>
           </SectionCard>
 
           {working && (
             <Card className="p-4">
-              <p className="mb-2 text-sm text-ink">正在打包…</p>
+              <p className="mb-2 text-sm text-ink">{tr('正在打包…')}</p>
               <ProgressBar value={progress} active />
             </Card>
           )}
@@ -240,12 +240,12 @@ export function PackExportPage({ id }: { id: string }) {
           <div className="flex justify-end">
             {working && (
               <Button variant="secondary" onClick={() => exportController.current?.abort()}>
-                取消导出
+                {tr('取消导出')}
               </Button>
             )}
             <Button variant="primary" disabled={working || missingEmbeds.length > 0} onClick={() => void startExport()}>
               {working ? <Spinner size={13} /> : <Check size={13} />}
-              导出为 .phlpack
+              {tr('导出为 .phlpack')}
             </Button>
           </div>
         </div>

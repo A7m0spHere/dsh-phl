@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronUp, ExternalLink, Play, RotateCcw, Square, X } from 'lucide-react'
@@ -119,7 +120,7 @@ export function LaunchDock() {
                         {phaseIndex >= 0 ? `${phaseIndex + 1}/${LAUNCH_PHASES.length}` : ''}
                       </span>
                       {status === 'stopping'
-                        ? '正在停止进程'
+                        ? tr('正在停止进程')
                         : LAUNCH_PHASE_LABEL[state.phase ?? 'resolve-version']}
                     </span>
                   ) : failed ? (
@@ -143,7 +144,7 @@ export function LaunchDock() {
           <Tooltip content={`localhost:${state.activePort ?? target.port}`}>
             <Button variant="secondary" size="md" onClick={openWebUI}>
               <ExternalLink size={12} />
-              打开 WebUI
+              {tr('打开 WebUI')}
             </Button>
           </Tooltip>
         )}
@@ -163,19 +164,19 @@ export function LaunchDock() {
           >
             {running ? (
               <>
-                <Square size={12} /> 停止
+                <Square size={12} /> {tr('停止')}
               </>
             ) : busy ? (
               <>
-                <X size={12} /> 取消启动
+                <X size={12} /> {tr('取消启动')}
               </>
             ) : failed ? (
               <>
-                <RotateCcw size={12} /> 重试
+                <RotateCcw size={12} /> {tr('重试')}
               </>
             ) : (
               <>
-                <Play size={12} className="fill-current" /> 启动
+                <Play size={12} className="fill-current" /> {tr('启动')}
               </>
             )}
           </Button>
@@ -197,9 +198,9 @@ export function LaunchDock() {
               onSelect: () => setFocus(i.id),
             }))}
             trigger={({ toggle: openMenu, menuProps }) => (
-              <Tooltip content="切换启动目标" side="top">
+              <Tooltip content={tr('切换启动目标')} side="top">
                 <IconButton
-                  label="切换启动目标"
+                  label={tr('切换启动目标')}
                   size="hero"
                   variant={running ? 'secondary' : 'primary'}
                   onClick={openMenu}

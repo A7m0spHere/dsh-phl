@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { parseThrownError } from '@/lib/errorCodes'
 import { create } from 'zustand'
 import {
@@ -169,7 +170,7 @@ export const useAdoptionStore = create<AdoptionState>((set, get) => ({
     } catch (err) {
       ui.toast({
         kind: 'error',
-        title: '该目录不是可接入的 DSH',
+        title: tr('该目录不是可接入的 DSH'),
         message: parseThrownError(err).message,
       })
     }
@@ -185,7 +186,7 @@ export const useAdoptionStore = create<AdoptionState>((set, get) => ({
     } catch (err) {
       ui.toast({
         kind: 'error',
-        title: '无法识别该 DSH 可执行文件',
+        title: tr('无法识别该 DSH 可执行文件'),
         message: parseThrownError(err).message,
       })
     }
@@ -270,11 +271,11 @@ export const useAdoptionStore = create<AdoptionState>((set, get) => ({
     if (!candidate) return
     const ui = useUIStore.getState()
     if (candidate.alreadyManaged) {
-      ui.toast({ kind: 'warn', title: '该环境已被实例管理', message: '无需再次接入。' })
+      ui.toast({ kind: 'warn', title: tr('该环境已被实例管理'), message: tr('无需再次接入。') })
       return
     }
     // Seed the name from the display label; strip a leading `~/.` noise.
-    if (!get().name) set({ name: candidate.displayName.replace(/^~[\\/]/, '') || '接入的 DSH' })
+    if (!get().name) set({ name: candidate.displayName.replace(/^~[\\/]/, '') || tr('接入的 DSH') })
     // Pre-bind a version: the detected one when PHL has it installed (the
     // common case for a home that was itself PHL-managed before), otherwise
     // the only installed version when there is exactly one. Anything else
@@ -340,15 +341,15 @@ export const useAdoptionStore = create<AdoptionState>((set, get) => ({
       set({ submitting: false })
       ui.toast({
         kind: 'success',
-        title: `已接入「${outcome.record.name}」`,
+        title: tr('已接入「{0}」', outcome.record.name),
         message:
           preview.mode === 'external'
-            ? '原地接入完成：历史对话与配置保持不变。'
+            ? tr('原地接入完成：历史对话与配置保持不变。')
             : preview.sessionStrategy === 'none'
-              ? '复制完成：历史对话未迁移，环境已隔离到 PHL。'
+              ? tr('复制完成：历史对话未迁移，环境已隔离到 PHL。')
               : preview.sessionStrategy === 'selected'
-                ? `复制完成：已迁移 ${preview.selectedSessionCount} 条选定的历史对话。`
-                : '复制完成：历史对话随环境一起接入。',
+                ? tr('复制完成：已迁移 {0} 条选定的历史对话。', preview.selectedSessionCount)
+                : tr('复制完成：历史对话随环境一起接入。'),
       })
     } catch (err) {
       set({ submitting: false, submitError: parseThrownError(err).message })
@@ -375,7 +376,7 @@ function adoptionManifest(
   return {
     id: newInstanceId(name || candidate.displayName),
     name: (name || candidate.displayName).trim(),
-    note: '接入的本机 DSH',
+    note: tr('接入的本机 DSH'),
     kind: 'sandbox',
     hue: 0,
     versionId,

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke, Channel } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type { ApiBinding } from '@/types'
@@ -108,7 +109,7 @@ export async function recoverInstanceRecords(instanceId: string): Promise<Remote
 export async function createInstanceDir(
   manifest: RemoteInstanceManifest,
 ): Promise<RemoteInstanceRecord> {
-  if (!isDesktop) throw new Error('创建实例目录仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('创建实例目录仅在桌面端可用'))
   return invoke('create_instance', { manifest })
 }
 
@@ -135,7 +136,7 @@ export interface CloneInstanceArgs {
 export async function cloneInstanceDir(
   args: CloneInstanceArgs,
 ): Promise<RemoteInstanceRecord> {
-  if (!isDesktop) throw new Error('克隆实例仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('克隆实例仅在桌面端可用'))
   const channel = new Channel<Parameters<CloneInstanceArgs['onProgress']>[0]>()
   channel.onmessage = args.onProgress
   return invoke('clone_instance', {
@@ -169,7 +170,7 @@ export async function createInstanceSnapshot(
   transferId: string,
   onProgress: (event: { progress: number; bytesDone: number; bytesTotal: number }) => void,
 ): Promise<RemoteSnapshotInfo> {
-  if (!isDesktop) throw new Error('创建快照仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('创建快照仅在桌面端可用'))
   const channel = new Channel<Parameters<typeof onProgress>[0]>()
   channel.onmessage = onProgress
   return invoke('create_instance_snapshot', { id, transferId, onProgress: channel })
@@ -182,7 +183,7 @@ export async function restoreInstanceSnapshot(
   onProgress: (event: { progress: number; bytesDone: number; bytesTotal: number }) => void,
   restoreBindings = false,
 ): Promise<RemoteInstanceRecord> {
-  if (!isDesktop) throw new Error('还原快照仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('还原快照仅在桌面端可用'))
   const channel = new Channel<Parameters<typeof onProgress>[0]>()
   channel.onmessage = onProgress
   return invoke('restore_instance_snapshot', { id, transferId, snapshotId, restoreBindings, onProgress: channel })

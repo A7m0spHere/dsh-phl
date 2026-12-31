@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 /**
  * Local DSH discovery + adoption bridge (desktop domain module, roadmap O-13).
  *
@@ -54,13 +55,13 @@ export async function discoverDsh(): Promise<RemoteDshCandidate[]> {
 
 /** Inspect a manually chosen DSH_HOME. Throws when the pick is not a home. */
 export async function inspectDshHome(path: string): Promise<RemoteDshCandidate> {
-  if (!isDesktop) throw new Error('接入本机 DSH 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('接入本机 DSH 仅在桌面端可用'))
   return invoke<RemoteDshCandidate>('inspect_dsh_home', { path })
 }
 
 /** Inspect a manually chosen DSH executable; its home is inferred. */
 export async function inspectDshExecutable(path: string): Promise<RemoteDshCandidate> {
-  if (!isDesktop) throw new Error('接入本机 DSH 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('接入本机 DSH 仅在桌面端可用'))
   return invoke<RemoteDshCandidate>('inspect_dsh_executable', { path })
 }
 
@@ -99,7 +100,7 @@ export interface RemoteAdoptionPreview {
 }
 
 export async function previewAdoption(req: AdoptionRequest): Promise<RemoteAdoptionPreview> {
-  if (!isDesktop) throw new Error('接入本机 DSH 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('接入本机 DSH 仅在桌面端可用'))
   return invoke<RemoteAdoptionPreview>('preview_adoption', { req })
 }
 
@@ -117,7 +118,7 @@ export async function adoptInstance(
   req: AdoptionRequest,
   onProgress?: (p: { progress: number; bytesDone: number; bytesTotal: number }) => void,
 ): Promise<RemoteAdoptionOutcome> {
-  if (!isDesktop) throw new Error('接入本机 DSH 仅在桌面端可用')
+  if (!isDesktop) throw new Error(tr('接入本机 DSH 仅在桌面端可用'))
   const channel = new Channel<{ progress: number; bytesDone: number; bytesTotal: number }>()
   if (onProgress) channel.onmessage = onProgress
   return invoke<RemoteAdoptionOutcome>('adopt_instance', { req, onProgress: channel })
@@ -136,7 +137,7 @@ export async function chooseDshHome(): Promise<string | null> {
   if (!isDesktop) return null
   try {
     const { open } = await import('@tauri-apps/plugin-dialog')
-    const picked = await open({ title: '选择 DSH_HOME 目录', directory: true, multiple: false })
+    const picked = await open({ title: tr('选择 DSH_HOME 目录'), directory: true, multiple: false })
     return typeof picked === 'string' ? picked : null
   } catch {
     return null
@@ -149,7 +150,7 @@ export async function chooseDshExecutable(): Promise<string | null> {
   try {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const picked = await open({
-      title: '选择 DSH 可执行文件',
+      title: tr('选择 DSH 可执行文件'),
       directory: false,
       multiple: false,
     })

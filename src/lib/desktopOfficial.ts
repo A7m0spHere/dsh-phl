@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktop } from './desktopCore'
 import type { OfficialDesktopInfo, OfficialDesktopQuitOutcome } from '@/types'
@@ -22,11 +23,11 @@ export async function inspectOfficialDesktop(): Promise<OfficialDesktopInfo | nu
 }
 
 export async function launchOfficialDesktop(): Promise<void> {
-  if (!isDesktop) throw new Error('官方桌面端管理仅在桌面应用内可用')
+  if (!isDesktop) throw new Error(tr('官方桌面端管理仅在桌面应用内可用'))
   await invoke('launch_official_desktop')
 }
 
 export async function quitOfficialDesktop(force: boolean): Promise<OfficialDesktopQuitOutcome> {
-  if (!isDesktop) throw new Error('官方桌面端管理仅在桌面应用内可用')
+  if (!isDesktop) throw new Error(tr('官方桌面端管理仅在桌面应用内可用'))
   return invoke<OfficialDesktopQuitOutcome>('quit_official_desktop', { force })
 }

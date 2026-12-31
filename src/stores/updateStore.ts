@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { create } from 'zustand'
 import {
   checkAppUpdate,
@@ -64,17 +65,17 @@ export const useUpdateStore = create<UpdateState>()((set, get) => ({
       if (info) {
         useUIStore.getState().toast({
           kind: 'info',
-          title: '有新版本 ' + info.version,
+          title: tr('有新版本') + ' ' + info.version,
           message: info.manual
-            ? '当前平台暂不支持应用内更新，请到 设置 → 关于 前往下载页手动安装。'
-            : '设置 → 关于 里可以下载并安装。',
+            ? tr('当前平台暂不支持应用内更新，请到 设置 → 关于 前往下载页手动安装。')
+            : tr('设置 → 关于 里可以下载并安装。'),
           duration: 6000,
         })
       } else if (!silent) {
         useUIStore.getState().toast({
           kind: 'success',
-          title: '已是最新版本',
-          message: '当前版本 ' + (get().info?.currentVersion ?? ''),
+          title: tr('已是最新版本'),
+          message: tr('当前版本') + ' ' + (get().info?.currentVersion ?? ''),
         })
       }
     } catch (err) {
@@ -83,7 +84,7 @@ export const useUpdateStore = create<UpdateState>()((set, get) => ({
       if (!silent) {
         useUIStore.getState().toast({
           kind: 'error',
-          title: '检查更新失败',
+          title: tr('检查更新失败'),
           message,
         })
       }
@@ -99,8 +100,8 @@ export const useUpdateStore = create<UpdateState>()((set, get) => ({
     if (info.manual) {
       useUIStore.getState().toast({
         kind: 'info',
-        title: '请手动下载安装包',
-        message: '当前平台暂不支持应用内更新，请到 GitHub Releases 下载后覆盖安装。',
+        title: tr('请手动下载安装包'),
+        message: tr('当前平台暂不支持应用内更新，请到 GitHub Releases 下载后覆盖安装。'),
       })
       return
     }
@@ -118,7 +119,7 @@ export const useUpdateStore = create<UpdateState>()((set, get) => ({
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       set({ status: 'error', error: message })
-      useUIStore.getState().toast({ kind: 'error', title: '安装更新失败', message })
+      useUIStore.getState().toast({ kind: 'error', title: tr('安装更新失败'), message })
     }
   },
 

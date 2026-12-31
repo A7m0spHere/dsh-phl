@@ -1,3 +1,4 @@
+import { language, tr } from '@/i18n'
 /** The 随机发现 modal: a stratified sample of the catalog with its own paging. */
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -11,6 +12,7 @@ import { useCatalogStore, useUIStore } from '@/stores'
 import { PLUGIN_CATEGORY_LABELS, type Instance, type Plugin, type PluginCategory } from '@/types'
 import { Badge, Button } from '@/components/ui'
 import {
+  pluginSummary,
   SourceBadge,
   Popularity,
   PluginAvatar,
@@ -91,16 +93,16 @@ export function PluginDiscovery({
             <div className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-3">
               <Shuffle size={15} className="shrink-0 text-ink-faint" />
               <div className="min-w-0 flex-1">
-                <div className="text-base font-medium text-ink">随便看看</div>
+                <div className="text-base font-medium text-ink">{tr('随便看看')}</div>
                 <div className="text-sm text-ink-faint">
-                  从 {formatCount(total)} 个插件里挑了 {picks.length} 个
+                  {tr('从 {0} 个插件里挑了 {1} 个', formatCount(total), picks.length)}
                 </div>
               </div>
               <Button size="sm" variant="secondary" onClick={onReroll}>
                 <RotateCcw size={12} />
-                换一批
+                {tr('换一批')}
               </Button>
-              <Button size="sm" variant="ghost" onClick={onClose} aria-label="关闭">
+              <Button size="sm" variant="ghost" onClick={onClose} aria-label={tr('关闭')}>
                 <X size={14} />
               </Button>
             </div>
@@ -127,7 +129,7 @@ export function PluginDiscovery({
                       >
                         {p.name}
                       </div>
-                      <div className="truncate text-xs text-ink-faint">{p.summary}</div>
+                      <div className="truncate text-xs text-ink-faint">{pluginSummary(p)}</div>
                     </div>
                   </button>
                 ))}
@@ -140,7 +142,7 @@ export function PluginDiscovery({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <h2 className="text-lg font-medium text-ink">{current.name}</h2>
-                        {current.official && <Badge tone="accent">官方</Badge>}
+                        {current.official && <Badge tone="accent">{tr('官方')}</Badge>}
                         <SourceBadge plugin={current} />
                         <Badge tone="outline">
                           {PLUGIN_CATEGORY_LABELS[current.category as PluginCategory] ??
@@ -150,14 +152,14 @@ export function PluginDiscovery({
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-faint">
                         <AuthorBadge plugin={current} />
                         <Popularity plugin={current} />
-                        {current.addedAt && <span>收录于 {formatDate(current.addedAt)}</span>}
+                        {current.addedAt && <span>{tr('收录于')} {formatDate(current.addedAt)}</span>}
                       </div>
                     </div>
                   </div>
 
                   {/* The whole point of this panel: never truncated. */}
-                  <p className="mt-4 text-base leading-relaxed text-ink">{current.summary}</p>
-                  {current.summaryEn && (
+                  <p className="mt-4 text-base leading-relaxed text-ink">{pluginSummary(current)}</p>
+                  {language() === 'zh-CN' && current.summaryEn && (
                     <p className="mt-2 text-sm leading-relaxed text-ink-faint">
                       {current.summaryEn}
                     </p>
@@ -170,7 +172,7 @@ export function PluginDiscovery({
                         onClick={() => void openExternal(current.repoUrl!)}
                       >
                         <Github size={12} />
-                        仓库主页
+                        {tr('仓库主页')}
                       </button>
                     )}
                     {npmPkg && (
@@ -181,14 +183,14 @@ export function PluginDiscovery({
                         }
                       >
                         <Package2 size={12} />
-                        npm 页面
+                        {tr('npm 页面')}
                       </button>
                     )}
                   </div>
 
                   <div className="mt-5 flex items-center gap-2 border-t border-line pt-4">
                     {installedVersion ? (
-                      <Badge tone="neutral">已安装 {installedVersion}</Badge>
+                      <Badge tone="neutral">{tr('已安装')} {installedVersion}</Badge>
                     ) : (
                       <Button
                         variant="primary"
@@ -196,8 +198,8 @@ export function PluginDiscovery({
                           if (!instance) {
                             useUIStore.getState().toast({
                               kind: 'info',
-                              title: '先创建一个实例',
-                              message: '插件安装在实例内部；创建后即可一键安装。',
+                              title: tr('先创建一个实例'),
+                              message: tr('插件安装在实例内部；创建后即可一键安装。'),
                             })
                             return
                           }
@@ -205,7 +207,7 @@ export function PluginDiscovery({
                         }}
                       >
                         <Download size={12} />
-                        安装到{instance ? `「${instance.name}」` : '实例'}
+                        {instance ? tr('安装到「{0}」', instance.name) : tr('安装到实例')}
                       </Button>
                     )}
                     <Button
@@ -215,7 +217,7 @@ export function PluginDiscovery({
                         onClose()
                       }}
                     >
-                      完整详情
+                      {tr('完整详情')}
                     </Button>
                     <span className="ml-auto text-sm text-ink-faint">
                       {cursor + 1} / {picks.length}

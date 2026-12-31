@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import type { DshVersion } from '@/types'
 
 const day = (n: number) => {
@@ -25,7 +26,7 @@ export const versionSeed: DshVersion[] = [
     // sits on the first row. The channel badges (Nightly / Alpha) are what
     // tell the channels apart.
     latest: true,
-    notes: ['每日构建，接口可能随时变化'],
+    get notes() { return [tr('每日构建，接口可能随时变化')] },
     state: { kind: 'available' },
   },
   {
@@ -42,7 +43,7 @@ export const versionSeed: DshVersion[] = [
     requiresNode: [],
     latest: true,
     pendingPublish: true,
-    notes: ['Session 持久化 API 改为 lifecycle-scoped SessionHandle', 'Session 格式升级到 v2'],
+    get notes() { return [tr('Session 持久化 API 改为 lifecycle-scoped SessionHandle'), tr('Session 格式升级到 v2')] },
     state: { kind: 'available' },
   },
   {
@@ -52,11 +53,11 @@ export const versionSeed: DshVersion[] = [
     releasedAt: day(2),
     size: 48_210_000,
     requiresNode: [22, 24],
-    notes: [
-      'Plugin host 重写，插件不再共享全局 require 缓存',
-      '新增 DSH_HOME 覆盖优先级说明',
-      '修复长会话下的内存增长',
-    ],
+    get notes() { return [
+      tr('Plugin host 重写，插件不再共享全局 require 缓存'),
+      tr('新增 DSH_HOME 覆盖优先级说明'),
+      tr('修复长会话下的内存增长'),
+    ] },
     state: { kind: 'available' },
   },
   {
@@ -66,7 +67,7 @@ export const versionSeed: DshVersion[] = [
     releasedAt: day(16),
     size: 47_640_000,
     requiresNode: [20, 22],
-    notes: ['Profile 支持多份并存', 'WebUI 端口可通过 --port 指定'],
+    get notes() { return [tr('Profile 支持多份并存'), tr('WebUI 端口可通过 --port 指定')] },
     state: { kind: 'available' },
   },
   {
@@ -76,7 +77,7 @@ export const versionSeed: DshVersion[] = [
     releasedAt: day(38),
     size: 46_900_000,
     requiresNode: [20, 22],
-    notes: ['插件依赖解析改为按实例隔离'],
+    get notes() { return [tr('插件依赖解析改为按实例隔离')] },
     state: { kind: 'available' },
   },
   {
@@ -87,7 +88,7 @@ export const versionSeed: DshVersion[] = [
     size: 45_120_000,
     requiresNode: [18, 20],
     legacy: true,
-    notes: ['已停止维护，仅用于回归测试'],
+    get notes() { return [tr('已停止维护，仅用于回归测试')] },
     state: { kind: 'available' },
   },
   {
@@ -98,7 +99,7 @@ export const versionSeed: DshVersion[] = [
     size: 44_030_000,
     requiresNode: [18, 20],
     legacy: true,
-    notes: ['旧版 Profile 结构'],
+    get notes() { return [tr('旧版 Profile 结构')] },
     state: { kind: 'available' },
   },
   {
@@ -109,7 +110,7 @@ export const versionSeed: DshVersion[] = [
     size: 41_500_000,
     requiresNode: [18],
     legacy: true,
-    notes: ['最后一个 0.0.x 稳定版'],
+    get notes() { return [tr('最后一个 0.0.x 稳定版')] },
     state: { kind: 'available' },
   },
 ]

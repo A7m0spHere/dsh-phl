@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { PHL_ROOT } from '@/data/instances'
@@ -224,12 +225,12 @@ export async function maybeOfferRootChoice(): Promise<void> {
   if (!summary || summary.hasData) return
 
   const wantsChange = await useUIStore.getState().confirm({
-    title: '选择 PHL 数据目录',
-    message:
-      '实例、DSH 版本与 Runtime 默认存放在下面这个位置。如果系统盘空间紧张，建议现在改到其他分区；之后可以随时在 设置 → 存储 中更改。',
+    showLanguageSwitch: true,
+    get title() { return tr('选择 PHL 数据目录') },
+    get message() { return tr('实例、DSH 版本与 Runtime 默认存放在下面这个位置。如果系统盘空间紧张，建议现在改到其他分区；之后可以随时在 设置 → 存储 中更改。') },
     detail: settings.root,
-    confirmLabel: '选择其他位置…',
-    cancelLabel: '使用默认位置',
+    get confirmLabel() { return tr('选择其他位置…') },
+    get cancelLabel() { return tr('使用默认位置') },
   })
   if (!wantsChange) return
   const picked = await chooseDirectory(settings.root)
@@ -239,8 +240,8 @@ export async function maybeOfferRootChoice(): Promise<void> {
   if (!(await useSettingsStore.getState().setRootVerified(next))) {
     useUIStore.getState().toast({
       kind: 'error',
-      title: '无法使用所选目录',
-      message: `${next} 没有被后端接受，数据目录保持不变。`,
+      title: tr('无法使用所选目录'),
+      message: tr('{0} 没有被后端接受，数据目录保持不变。', next),
       duration: 8000,
     })
     return
@@ -258,11 +259,11 @@ export async function maybeOfferRootChoice(): Promise<void> {
   if (refreshError) {
     useUIStore.getState().toast({
       kind: 'warn',
-      title: '数据目录已切换，但部分列表未能刷新',
-      message: `${refreshError} 新目录 ${next} 已由后端生效；重启 PHL 可恢复显示。`,
+      title: tr('数据目录已切换，但部分列表未能刷新'),
+      message: tr('{0} 新目录 {1} 已由后端生效；重启 PHL 可恢复显示。', refreshError, next),
       duration: 9000,
     })
     return
   }
-  useUIStore.getState().toast({ kind: 'success', title: '数据目录已更新', message: next })
+  useUIStore.getState().toast({ kind: 'success', title: tr('数据目录已更新'), message: next })
 }

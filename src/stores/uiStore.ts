@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 
@@ -199,6 +200,7 @@ export interface Toast {
 }
 
 export interface ConfirmSpec {
+  showLanguageSwitch?: boolean
   title: string
   message: string
   detail?: string
@@ -247,13 +249,13 @@ export type InstanceLayout = 'grid' | 'list'
 export type UIScale = 85 | 90 | 100 | 110 | 125
 
 export const ACCENTS: { id: Accent; label: string }[] = [
-  { id: 'azure', label: '钢蓝' },
-  { id: 'indigo', label: '靛蓝' },
-  { id: 'teal', label: '青' },
-  { id: 'moss', label: '苔绿' },
-  { id: 'amber', label: '琥珀' },
-  { id: 'rose', label: '绯红' },
-  { id: 'graphite', label: '石墨' },
+  { id: 'azure', get label() { return tr('钢蓝') } },
+  { id: 'indigo', get label() { return tr('靛蓝') } },
+  { id: 'teal', get label() { return tr('青') } },
+  { id: 'moss', get label() { return tr('苔绿') } },
+  { id: 'amber', get label() { return tr('琥珀') } },
+  { id: 'rose', get label() { return tr('绯红') } },
+  { id: 'graphite', get label() { return tr('石墨') } },
 ]
 
 interface UIState {

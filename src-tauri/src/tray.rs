@@ -10,7 +10,10 @@ const QUIT: &str = "phl-quit";
 
 struct TrayMenu {
     summary: MenuItem<tauri::Wry>,
+    show: MenuItem<tauri::Wry>,
+    processes: MenuItem<tauri::Wry>,
     stop: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
 }
 
 pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
@@ -63,7 +66,13 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
-    app.manage(TrayMenu { summary, stop });
+    app.manage(TrayMenu {
+        summary,
+        show,
+        processes,
+        stop,
+        quit,
+    });
     Ok(())
 }
 
@@ -78,11 +87,30 @@ pub(crate) fn hide_to_tray(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub(crate) fn update_tray(app: AppHandle, running: usize, busy: bool) -> Result<(), String> {
+pub(crate) fn update_tray(
+    app: AppHandle,
+    running: usize,
+    busy: bool,
+    language: Option<String>,
+) -> Result<(), String> {
     let Some(menu) = app.try_state::<TrayMenu>() else {
         return Ok(());
     };
-    let label = format!("{running} 个实例运行中");
+    let english = language.as_deref() == Some("en");
+    let label = match (english, running) {
+        (true, 1) => "1 instance running".to_string(),
+        (true, _) => format!("{running} instances running"),
+        _ => format!("{running} 个实例运行中"),
+    };
+    for (item, zh, en) in [
+        (&menu.show, "打开 PHL", "Open PHL"),
+        (&menu.processes, "查看实例进程", "View instance processes"),
+        (&menu.stop, "停止所有实例", "Stop all instances"),
+        (&menu.quit, "退出 PHL", "Quit PHL"),
+    ] {
+        item.set_text(if english { en } else { zh })
+            .map_err(|error| error.to_string())?;
+    }
     menu.summary
         .set_text(&label)
         .map_err(|error| error.to_string())?;

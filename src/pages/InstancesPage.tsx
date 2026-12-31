@@ -1,3 +1,4 @@
+import { tr } from '@/i18n'
 import { useSetupStore } from '@/features/setup/setupStore'
 import { parseThrownError } from '@/lib/errorCodes'
 import { useMemo, type ReactNode } from 'react'
@@ -51,10 +52,10 @@ export function InstanceToolPanel() {
   return (
     <PanelShell>
       <PanelGroup>
-        <PanelItem icon={<ArrowLeft size={14} />} label="返回实例" onClick={() => navigate({ name: 'instances' })} />
+        <PanelItem icon={<ArrowLeft size={14} />} label={tr('返回实例')} onClick={() => navigate({ name: 'instances' })} />
         {route === 'sessionBrowser'
-          ? <PanelItem icon={<History size={14} />} label="会话与用量" active />
-          : <PanelItem icon={<FileInput size={14} />} label="导入模板" active />}
+          ? <PanelItem icon={<History size={14} />} label={tr('会话与用量')} active />
+          : <PanelItem icon={<FileInput size={14} />} label={tr('导入模板')} active />}
       </PanelGroup>
     </PanelShell>
   )
@@ -84,10 +85,10 @@ export function InstancesPanel() {
 
 
   const filters: { id: InstanceFilter; label: string; icon: ReactNode; count: number }[] = [
-    { id: 'all', label: '全部实例', icon: <Boxes size={14} />, count: counts.all },
-    { id: 'running', label: '运行中', icon: <CirclePlay size={14} />, count: counts.running },
-    { id: 'stopped', label: '已停止', icon: <CirclePause size={14} />, count: counts.stopped },
-    { id: 'favorite', label: '已置顶', icon: <Star size={14} />, count: counts.favorite },
+    { id: 'all', label: tr('全部实例'), icon: <Boxes size={14} />, count: counts.all },
+    { id: 'running', label: tr('运行中'), icon: <CirclePlay size={14} />, count: counts.running },
+    { id: 'stopped', label: tr('已停止'), icon: <CirclePause size={14} />, count: counts.stopped },
+    { id: 'favorite', label: tr('已置顶'), icon: <Star size={14} />, count: counts.favorite },
   ]
 
   return (
@@ -96,11 +97,11 @@ export function InstancesPanel() {
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索实例"
+          placeholder={tr('搜索实例')}
           prefix={<Search size={13} />}
           suffix={
             query ? (
-              <button onClick={() => setQuery('')} aria-label="清除" className="transition-colors hover:text-ink">
+              <button onClick={() => setQuery('')} aria-label={tr('清除')} className="transition-colors hover:text-ink">
                 <X size={12} />
               </button>
             ) : undefined
@@ -124,24 +125,24 @@ export function InstancesPanel() {
 
       <PanelDivider />
 
-      <PanelGroup title="排序">
+      <PanelGroup title={tr('排序')}>
         <Segmented
           block
           size="sm"
           value={sort}
           onChange={(v) => setSort(v as InstanceSort)}
           options={[
-            { value: 'recent', label: '最近' },
-            { value: 'name', label: '名称' },
-            { value: 'version', label: '版本' },
+            { value: 'recent', label: tr('最近') },
+            { value: 'name', label: tr('名称') },
+            { value: 'version', label: tr('版本') },
           ]}
         />
       </PanelGroup>
 
       <PanelDivider />
 
-      <PanelGroup title="工具">
-        <PanelItem icon={<History size={14} />} label="会话与用量" onClick={() => push({ name: 'sessionBrowser' })} />
+      <PanelGroup title={tr('工具')}>
+        <PanelItem icon={<History size={14} />} label={tr('会话与用量')} onClick={() => push({ name: 'sessionBrowser' })} />
       </PanelGroup>
     </PanelShell>
   )
@@ -182,28 +183,28 @@ export function InstancesPage() {
     } catch (err) {
       ui.toast({
         kind: 'error',
-        title: '无法读取 Bundle',
+        title: tr('无法读取 Bundle'),
         message: parseThrownError(err).message,
       })
       return
     }
     // 凭据值从不随 Bundle 携带:预览里列出导入后需要重新配置的变量,
     // 机器本地变量的值同样会在导入时丢弃。
-    const notes: string[] = ['Bundle 携带配置与插件记录；插件文件请在导入后通过插件页重新安装。']
+    const notes: string[] = [tr('Bundle 携带配置与插件记录；插件文件请在导入后通过插件页重新安装。')]
     if (preview.credentials.length > 0) {
-      notes.push(`导入后需重新配置凭据：${preview.credentials.join('、')}。`)
+      notes.push(tr('导入后需重新配置凭据：{0}。', preview.credentials.join(tr('、'))))
     }
     if (preview.machineOnly.length > 0) {
-      notes.push(`机器本地变量（${preview.machineOnly.join('、')}）的值不随 Bundle 携带。`)
+      notes.push(tr('机器本地变量（{0}）的值不随 Bundle 携带。', preview.machineOnly.join(tr('、'))))
     }
     const ok = await confirm({
-      title: `导入「${preview.name}」`,
+      title: tr('导入「{0}」', preview.name),
       // Resolve the `dsh-<ver>` id against the catalog so the dialog shows
       // the display name like every other version surface; the raw id is
       // only the fallback when the catalog does not know the version.
-      message: `版本 ${versions.find((v) => v.id === preview.versionId)?.name ?? preview.versionId} · Runtime ${preview.runtimeId} · 端口 ${preview.port} · ${preview.pluginCount} 条插件记录。`,
+      message: tr('版本 {0} · Runtime {1} · 端口 {2} · {3} 条插件记录。', versions.find((v) => v.id === preview.versionId)?.name ?? preview.versionId, preview.runtimeId, preview.port, preview.pluginCount),
       detail: notes.join(' '),
-      confirmLabel: '导入',
+      confirmLabel: tr('导入'),
     })
     if (!ok) return
 
@@ -215,20 +216,20 @@ export function InstancesPage() {
       admitInstance(instance)
       const notes: string[] = []
       if (preview.pluginCount > 0) {
-        notes.push(`包含 ${preview.pluginCount} 条插件记录，可在插件页重新安装。`)
+        notes.push(tr('包含 {0} 条插件记录，可在插件页重新安装。', preview.pluginCount))
       }
       if (credentials.length > 0) {
-        notes.push(`需重新配置凭据：${credentials.join('、')}。`)
+        notes.push(tr('需重新配置凭据：{0}。', credentials.join(tr('、'))))
       }
       ui.toast({
         kind: 'success',
-        title: `已导入「${instance.name}」`,
+        title: tr('已导入「{0}」', instance.name),
         message: notes.length > 0 ? notes.join(' ') : undefined,
       })
     } catch (err) {
       ui.toast({
         kind: 'error',
-        title: '导入 Bundle 失败',
+        title: tr('导入 Bundle 失败'),
         message: parseThrownError(err).message,
       })
     }
@@ -276,8 +277,8 @@ export function InstancesPage() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
         <PageShell
-          title="实例"
-          subtitle="管理独立的 DSH 环境，让不同版本与配置并行工作。"
+          title={tr('实例')}
+          subtitle={tr('管理独立的 DSH 环境，让不同版本与配置并行工作。')}
           // 卡片网格页：比默认数据宽度更宽，最大化窗口下 3–4 列方片才摆得开。
           maxWidth={1200}
           actions={
@@ -287,21 +288,21 @@ export function InstancesPage() {
                 align="start"
                 trigger={({ toggle, menuProps }) => (
                   <Button variant="secondary" onClick={toggle} {...menuProps}>
-                    导入 / 接入 <ChevronDown size={12} />
+                    {tr('导入 / 接入')} <ChevronDown size={12} />
                   </Button>
                 )}
                 items={[
-                  { id: 'adopt', label: '接入本机 DSH', icon: <FolderInput size={13} />, onSelect: () => push({ name: 'adopt' }) },
-                  { id: 'pack', label: '安装整合包', icon: <Package size={13} />, onSelect: () => push({ name: 'installPack' }) },
+                  { id: 'adopt', label: tr('接入本机 DSH'), icon: <FolderInput size={13} />, onSelect: () => push({ name: 'adopt' }) },
+                  { id: 'pack', label: tr('安装整合包'), icon: <Package size={13} />, onSelect: () => push({ name: 'installPack' }) },
                   {
                     id: 'template',
-                    label: '导入模板',
+                    label: tr('导入模板'),
                     icon: <FileInput size={13} />,
                     onSelect: () => push({ name: 'importTemplate' }),
                   },
                   {
                     id: 'bundle',
-                    label: '导入配置（Bundle）',
+                    label: tr('导入配置（Bundle）'),
                     icon: <FileUp size={13} />,
                     onSelect: () => void importBundle(),
                   },
@@ -309,14 +310,14 @@ export function InstancesPage() {
               />
               {instances.length > 0 && <Button variant="primary" onClick={() => useSetupStore.getState().show()}>
                 <Plus size={13} />
-                新建实例
+                {tr('新建实例')}
               </Button>}
             </>
           }
           toolbar={instances.length > 0 ? (
             <>
               <span className="text-sm text-ink-faint">
-                共 {visible.length} 个{(filter !== 'all' || query.trim()) && ' · 已筛选'}
+                {tr('共 {0} 个', visible.length)}{(filter !== 'all' || query.trim()) && ' ' + tr('· 已筛选')}
               </span>
               <div className="ml-auto">
                 <Segmented
@@ -327,9 +328,9 @@ export function InstancesPage() {
                     if (value !== 'processes') setLayout(value as 'grid' | 'list')
                   }}
                   options={[
-                    { value: 'grid', label: '', icon: <LayoutGrid size={12} />, hint: '卡片视图' },
-                    { value: 'list', label: '', icon: <Rows3 size={12} />, hint: '列表视图' },
-                    { value: 'processes', label: '进程', icon: <Activity size={12} />, hint: '进程总览' },
+                    { value: 'grid', label: '', icon: <LayoutGrid size={12} />, hint: tr('卡片视图') },
+                    { value: 'list', label: '', icon: <Rows3 size={12} />, hint: tr('列表视图') },
+                    { value: 'processes', label: tr('进程'), icon: <Activity size={12} />, hint: tr('进程总览') },
                   ]}
                 />
               </div>
@@ -353,14 +354,14 @@ export function InstancesPage() {
             ) : visible.length === 0 ? (
               <EmptyState
                 icon={<Boxes size={20} />}
-                title="没有匹配的实例"
-                description="试试其他关键词，或清除搜索与筛选条件。"
+                title={tr('没有匹配的实例')}
+                description={tr('试试其他关键词，或清除搜索与筛选条件。')}
                 action={
                   <Button variant="secondary" onClick={() => {
                     setQuery('')
                     setFilter('all')
                   }}>
-                    显示全部实例
+                    {tr('显示全部实例')}
                   </Button>
                 }
               />
