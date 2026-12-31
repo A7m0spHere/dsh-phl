@@ -134,7 +134,7 @@ TypeScript 开启了 `noUnusedLocals` / `noUnusedParameters`，提交前请确�
 - 规划、评审与各轮真机验收记录统一放在 **`internal/`**（本地专用，不随本仓库发布）：
   `internal/planning/`、`internal/reviews/`、`internal/acceptance/`、`internal/gates/`、
   `internal/checklists/`、`internal/ops/`；`internal/README.md` 是索引。
-- 本仓库只保留与代码同生的公开文档：`README.md`、`SECURITY.md`、`PERF_BASELINE.md`、
+- 本仓库只保留与代码同生的公开文档：`README.md`、`README.en.md`、`SECURITY.md`、`PERF_BASELINE.md`、
   `docs/release-notes.md`、`docs/install-note.md`、`docs/auto-update.md`、`docs/code-signing.md`、
   `docs/adoption-and-migration.md`、`docs/model-metadata-enrichment.md`、`docs/privacy.md`、
   `docs/research/dsh-session-integration.md`、`docs/research/official-desktop-boundary.md`、
